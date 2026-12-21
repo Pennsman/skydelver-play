@@ -1,0 +1,597 @@
+// Shared static data + helpers for Skydelver. All modules import from here.
+// World axes: X right, Z toward camera (screen-down), Y up. yaw: forward = (sin(yaw), cos(yaw)) on (x,z).
+
+export function makeRng(seed = 1) {
+  let s = (seed >>> 0) || 1;
+  const f = () => { s += 0x6D2B79F5; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  f.range = (a, b) => a + (b - a) * f();
+  f.int = (a, b) => Math.floor(a + (b - a + 1) * f());
+  f.pick = (arr) => arr[Math.floor(f() * arr.length)];
+  return f;
+}
+
+export const FIRE_CONE_DEG = 75; // total cone, centred on facing (±37.5°)
+
+// Enemy kinds; cost = threat budget used by the dungeon fight generator.
+export const ENEMY_KINDS = {
+  // faction 'machine' = Warden constructs; 'beast' = hulking mutants; 'ascendant' = open-frame cosmic mages (shielded glass cannons)
+  drone:     { cost: 1, minDepth: 0, faction: 'machine', label: 'Scout Drone' },      // fast flyer, weak, swarms
+  trooper:   { cost: 2, minDepth: 0, faction: 'machine', label: 'Walker Trooper' },   // basic ranged biped
+  turret:    { cost: 2, minDepth: 0, faction: 'machine', label: 'Auto Turret' },      // stationary
+  charger:   { cost: 3, minDepth: 1, faction: 'machine', label: 'Ram Hound' },        // melee dasher
+  spitter:   { cost: 3, minDepth: 1, faction: 'machine', label: 'Plasma Spitter' },   // slow big projectiles, area denial
+  sniper:    { cost: 4, minDepth: 2, faction: 'machine', label: 'Rail Sniper' },      // telegraphed long-range shot
+  artillery: { cost: 5, minDepth: 3, faction: 'machine', label: 'Mortar Crawler' },   // lobs AoE shells at player position
+  heavy:     { cost: 7, minDepth: 3, faction: 'machine', label: 'Siege Heavy' },      // tanky, multi-weapon
+  boss:      { cost: 30, minDepth: 99, faction: 'machine', label: 'Warden Prime' },   // boss; only placed explicitly
+  // --- beasts (mutants)
+  ravager:    { cost: 3, minDepth: 0, faction: 'beast', label: 'Ravager' },           // fast four-legged pouncer
+  gorger:     { cost: 4, minDepth: 1, faction: 'beast', label: 'Acid Gorger' },       // lobs acid globs that leave pools
+  bonecaster: { cost: 5, minDepth: 2, faction: 'beast', label: 'Bone Horror' },       // ground spike-line volleys
+  brute:      { cost: 6, minDepth: 2, faction: 'beast', label: 'Hulk Brute' },        // ground-pound shockwave + shoulder charge
+  titan:      { cost: 10, minDepth: 4, faction: 'beast', big: true, label: 'Mutant Titan' }, // rare mini-boss: stomp, swat, rage roar + calls ravagers
+  // --- ascendants (shielded open-frame mages; also playable chassis tempest/veil/nova)
+  asc_tempest: { cost: 4, minDepth: 1, faction: 'ascendant', label: 'Ascendant Stormcaller' },  // kiting chain lightning + storm strikes
+  asc_veil:    { cost: 4, minDepth: 2, faction: 'ascendant', label: 'Ascendant Veilwalker' },   // blinks, exploding decoys, backstab bolts
+  asc_nova:    { cost: 5, minDepth: 3, faction: 'ascendant', label: 'Ascendant Starcaller' },   // meteors + gravity wells
+};
+
+export const MOD_LABELS = {
+  dmgMult: 'Damage', hpMult: 'Hull', heatCapMult: 'Heat Cap', coolMult: 'Cooling Eff.',
+  speedMult: 'Speed', rangeMult: 'Range', cdrMult: 'Skill Haste',
+};
+export const RARITY = [
+  { id: 'common',    name: 'Common',    color: '#b8c0c8', mult: 1.0, weight: 74 },
+  { id: 'uncommon',  name: 'Uncommon',  color: '#5fd16a', mult: 1.6, weight: 19 },
+  { id: 'rare',      name: 'Rare',      color: '#4aa8ff', mult: 2.4, weight: 5.2 },
+  { id: 'epic',      name: 'Epic',      color: '#b86bff', mult: 3.4, weight: 1.5 },
+  { id: 'legendary', name: 'Legendary', color: '#ffb02e', mult: 5.0, weight: 0.3 },
+];
+
+// Combined multipliers from enabled components (additive fractions -> 1 + sum). Pass the enabled item array.
+export function computeMods(items) {
+  const m = { dmgMult: 1, hpMult: 1, heatCapMult: 1, coolMult: 1, speedMult: 1, rangeMult: 1, cdrMult: 1 };
+  for (const it of Array.isArray(items) ? items : []) for (const k in (it && it.stats) || {}) if (k in m) m[k] += it.stats[k];
+  return m;
+}
+
+// Chassis: three hardpoint weapons (ids defined in combat.js WEAPONS) + three abilities (ids defined in combat.js ABILITIES).
+export const CHASSIS = {
+  bulwark: {
+    name: 'BULWARK', role: 'Tank', color: 0x5f7fa8, accent: 0xb4cce6,
+    crew: ['Cmdr. Okafor (pilot)', 'Reyes (gunner)', 'Tam (engineer)'],
+    hp: 520, speed: 7.6, turn: 1.7, armor: 20, weight: 15, maxWeight: 46, core: { plating: 'none', cooler: 'none', shield: 'aegis' }, heatCap: 100, cool: 14, radius: 1.9, scale: 1.25,
+    drive: [1 / 3, 2 / 3, 1],   // heavy: 3 drive settings (scale accel/brake and movement heat)
+    mass: 5.0, accel: 4.5, brake: 6.25, turnAccel: 3.25,   // ~0.7s to full speed, ~0.5s to stop, slow turn spin-up
+    weapons: ['autocannon', 'autocannon', 'missiles'],
+    utility: 'shield', offense: null, ultimate: 'orbitalStrike',
+    blurb: 'Heavy, slow to turn and stop. Toggle a heat-hungry shield projector; autocannons and missile pods up front; orbital strike ultimate.',
+  },
+  wraith: {
+    name: 'WRAITH', role: 'Stealth / Sniper', color: 0x7a5f96, accent: 0xcdb4e0,
+    crew: ['Vex (pilot)', 'Ilsa (sensors)'],
+    hp: 300, speed: 9.8, turn: 6.0, armor: 4, weight: 6, maxWeight: 26, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 90, cool: 12, radius: 1.5, scale: 0.95,
+    mass: 1.8, accel: 20, brake: 24, turnAccel: 18,
+    weapons: ['railgun', 'pulse', 'pulse'],
+    utility: 'cloak', offense: null, ultimate: null,
+    blurb: 'Fragile and fast. Cloak to reposition (firing reveals you); the railgun does the heavy lifting.',
+  },
+  jackal: {
+    name: 'JACKAL', role: 'Skirmisher', color: 0xbc7a3e, accent: 0xf0cf98,
+    crew: ['Dax (pilot)', 'Mori (gunner)'],
+    hp: 380, speed: 11.0, turn: 6.8, armor: 8, weight: 7, maxWeight: 23, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 110, cool: 15, radius: 1.5, scale: 1.0,
+    mass: 2.2, accel: 22, brake: 26, turnAccel: 20,
+    weapons: ['scatter', 'scatter', 'pulse'],
+    utility: 'dash', offense: 'blastWave', ultimate: 'overdrive',
+    blurb: 'Close-range brawler. Boost thrusters, a shock emitter that shoves enemies back, Overdrive for crazy fire rate.',
+  },
+  mender: {
+    name: 'MENDER', role: 'Support', color: 0x5a9a78, accent: 0xbfe6cf,
+    crew: ['Dr. Sung (medic)', 'Pike (pilot)', 'Ola (drone op)'],
+    hp: 400, speed: 8.3, turn: 4.2, armor: 12, weight: 8, maxWeight: 24, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 120, cool: 18, radius: 1.7, scale: 1.1,
+    drive: [0.5, 1],   // medium: 2 drive settings
+    mass: 3.4, accel: 9, brake: 12.5, turnAccel: 6.5,
+    weapons: ['pulse', 'laser', 'laser'],
+    utility: 'repair', offense: 'coolantBurst', ultimate: 'sanctuary',
+    blurb: 'Best cooling. Repair field grants you and allies a temporary overshield (no hull repair), active cooling vents heat fast, Sanctuary ultimate.',
+  },
+  // ---- ASCENDANTS: open-frame mechs, no plating at all. Pilots fused with ninites and an unexplained cosmic power. Low hull, big innate shields.
+  tempest: {
+    name: 'TEMPEST', role: 'Stormcaller', faction: 'ascendant', color: 0x5d7898, accent: 0x8ff4ff, shieldColor: 0x7fe8ff,
+    crew: ['Ysolde Marr (pilot)', 'Kaito Venn (conduit)', 'The Ninite Choir'],
+    hp: 190, speed: 9.2, turn: 5.2, armor: 0, weight: 5, maxWeight: 22, noPlating: true, core: { plating: 'none', cooler: 'none', shield: 'none' },
+    innateShield: { max: 150, regen: 9, heat: 1.5 }, heatCap: 100, cool: 14, radius: 1.5, scale: 1.0,
+    mass: 1.9, accel: 17, brake: 20, turnAccel: 14,
+    weapons: ['arc', 'arc', 'stormbolt'],
+    utility: 'staticVeil', offense: 'stormSurge', ultimate: 'tempest',
+    blurb: 'Glass-cannon stormcaller. Chain lightning leaps between enemies, Static Veil doubles shield recovery and shocks attackers, Storm Surge arcs lightning on its own, Tempest rains lightning over the field.',
+  },
+  veil: {
+    name: 'VEIL', role: 'Phase Assassin', faction: 'ascendant', color: 0x5a4688, accent: 0xb070ff, shieldColor: 0xb890ff,
+    crew: ['Sable Okoro (pilot)', 'Dr. Ibsen Thule (phasewright)', 'The Voice Beneath'],
+    hp: 160, speed: 10.6, turn: 6.5, armor: 0, weight: 4, maxWeight: 20, noPlating: true, core: { plating: 'none', cooler: 'none', shield: 'none' },
+    innateShield: { max: 120, regen: 7, heat: 1.2 }, heatCap: 90, cool: 13, radius: 1.4, scale: 0.95,
+    mass: 1.5, accel: 22, brake: 26, turnAccel: 20,
+    weapons: ['needle', 'needle', 'voidlash'],
+    utility: 'phaseShift', offense: 'mirage', ultimate: 'eclipse',
+    blurb: 'Fragile illusionist. Phase Shift makes you intangible and unseen (no firing), Mirage conjures decoys that draw fire, Eclipse slows the whole field while you hit harder and faster.',
+  },
+  nova: {
+    name: 'NOVA', role: 'Starfire Pyromancer', faction: 'ascendant', color: 0x84504a, accent: 0xffb040, shieldColor: 0xff7ad0,
+    crew: ['Madam Corvane (pilot)', 'Tobias Ash (stokers\' guild)', 'A Thing Wearing the Stars'],
+    hp: 260, speed: 7.4, turn: 3.4, armor: 0, weight: 7, maxWeight: 26, noPlating: true, core: { plating: 'none', cooler: 'none', shield: 'none' },
+    innateShield: { max: 240, regen: 6, heat: 2.5 }, heatCap: 130, cool: 12, radius: 1.8, scale: 1.2,
+    drive: [0.5, 1],
+    mass: 3.0, accel: 9, brake: 12, turnAccel: 6,
+    weapons: ['starfire', 'starfire', 'cinderlance'],
+    utility: 'gravityWell', offense: 'meteorCall', ultimate: 'supernova',
+    blurb: 'Slow area-denial pyromancer with the biggest shield. Starfire orbs burst wide, Gravity Well drags enemies together, Meteor Call crashes stones on clusters, Supernova ends rooms.',
+  },
+};
+
+// =============================================================================================
+// v4 COMPONENTS: typed, rarity-scaled mech parts. Loot drops components; the player ENABLES any number of owned
+// components per type (limited by COMP_TYPES[type].max and the chassis weight budget) in the LOADOUT tab.
+// component = { id, type, base (model id), name, rarity (RARITY index), weight, stats:{...}, special: null | {id,name,desc,v}, value }
+// stats keys: armor, cool (flat +cooling/s), shieldMax, shieldRegen, shieldHeat (flat) and additive fractions
+// hpMult, heatCapMult, coolMult, speedMult, rangeMult, cdrMult, dmgMult (0.06 = +6%).
+// =============================================================================================
+export const WEAPON_WEIGHT = { autocannon: 3, missiles: 3.5, railgun: 6, pulse: 2, scatter: 2.5, laser: 2,
+  arc: 2, stormbolt: 2.5, needle: 1.5, voidlash: 2.5, starfire: 3, cinderlance: 3.5,
+  sporepod: 3, bonespur: 2.5, acidspitter: 2.5 };
+// weapon CLASS: 'machine' = guns, 'ascendant' = arcane, 'mutant' = bio-weapons
+export const WEAPON_CLASS = { autocannon: 'machine', missiles: 'machine', railgun: 'machine', pulse: 'machine', scatter: 'machine', laser: 'machine',
+  arc: 'ascendant', stormbolt: 'ascendant', needle: 'ascendant', voidlash: 'ascendant', starfire: 'ascendant', cinderlance: 'ascendant',
+  sporepod: 'mutant', bonespur: 'mutant', acidspitter: 'mutant' };
+export const WEAPON_NAMES = { autocannon: 'Autocannon', missiles: 'Missiles', railgun: 'Railgun', pulse: 'Pulse', scatter: 'Scattergun', laser: 'Laser',
+  arc: 'Arc Coil', stormbolt: 'Stormbolt', needle: 'Needles', voidlash: 'Voidlash', starfire: 'Starfire', cinderlance: 'Cinder Lance',
+  sporepod: 'Spore Pod', bonespur: 'Bone Spur', acidspitter: 'Acid Spitter' };
+export const CLASS_LABEL = { machine: 'MECH', ascendant: 'ARCANE', mutant: 'MUTATION' };
+// SUPERS: a chassis' ultimate is a swappable item (slotKind 'super', base = ability id). Class decides who can mount it (same canMount rules as weapons).
+export const ABILITY_CLASS = { orbitalStrike: 'machine', overdrive: 'machine', sanctuary: 'machine', deadeye: 'machine', tempest: 'ascendant', eclipse: 'ascendant', supernova: 'ascendant', rampage: 'mutant' };
+export const SUPER_WEIGHT = { orbitalStrike: 3, overdrive: 1.5, sanctuary: 2, deadeye: 2, tempest: 2, eclipse: 2, supernova: 3, rampage: 2.5 };
+export const SUPER_NAMES = { orbitalStrike: 'Orbital Strike', overdrive: 'Overdrive', sanctuary: 'Sanctuary', deadeye: 'Deadeye', tempest: 'Tempest', eclipse: 'Eclipse', supernova: 'Supernova', rampage: 'Feral Rampage' };
+export const isSuper = (it) => !!it && it.slotKind === 'super';
+const _SYS_HAS = (sys, id) => Array.isArray(sys) ? sys.includes(id) : !!(sys && sys[id]);
+// Why `weapon` (item or base id) cannot be mounted on the chassis with these enabled systems; '' if it can.
+export function mountReason(chassisId, weapon, sys) {
+  const base = typeof weapon === 'string' ? weapon : weapon && weapon.base, cls = WEAPON_CLASS[base] || ABILITY_CLASS[base], ch = CHASSIS[chassisId];
+  if (!cls || !ch) return 'unknown weapon';
+  const fac = ch.faction || 'machine';
+  if (cls === 'mutant') return fac === 'mutant' || _SYS_HAS(sys, 'biograft') ? '' : 'needs Biograft Harness';
+  if (cls === 'machine') return fac !== 'ascendant' || _SYS_HAS(sys, 'gunrig') ? '' : 'needs Gun Mount Rig';
+  if (cls === 'ascendant') return fac === 'ascendant' || (fac === 'machine' && _SYS_HAS(sys, 'aether')) ? '' : fac === 'mutant' ? 'mutants cannot channel arcane' : 'needs Aether Adapter';
+  return 'incompatible';
+}
+export const canMount = (chassisId, weapon, sys) => mountReason(chassisId, weapon, sys) === '';
+export const SHIELD_LOCK = 10; // seconds offline after a shield breaks
+
+export const COMP_TYPES = {
+  plating:   { name: 'Armor Plating', icon: '\u{1F6E1}\uFE0F', max: 2, sec: [['hpMult', 0.03], ['speedMult', 0.02]] },
+  cooling:   { name: 'Cooling System', icon: '\u2744\uFE0F', max: 3, sec: [['heatCapMult', 0.04], ['coolMult', 0.04]] },
+  shield:    { name: 'Shield Generator', icon: '\u{1F535}', max: 2, sec: [['shieldRegen', 1.2], ['hpMult', 0.03]] },
+  reactor:   { name: 'Reactor', icon: '\u2622\uFE0F', max: 2, sec: [['coolMult', 0.04], ['dmgMult', 0.03]] },
+  servo:     { name: 'Servo Frame', icon: '\u2699\uFE0F', max: 2, sec: [['cdrMult', 0.04], ['heatCapMult', 0.03]] },
+  weaponmod: { name: 'Weapon Mod', icon: '\u{1F52B}', max: 3, sec: [['cdrMult', 0.03], ['heatCapMult', 0.03]] },
+  system:    { name: 'Device', icon: '\u{1F4BE}', max: 4, sec: [] },   // secondary systems (radar, reader...): found as loot; rarity = stronger effect + less heat
+  weapon:    { name: 'Weapon', icon: '\u{1F52B}', max: 99, sec: [] },   // equipped per hardpoint (profile.loadouts[c].weapons), not enabled via toggleItem
+};
+export const COMP_ORDER = ['plating', 'cooling', 'shield', 'reactor', 'servo', 'weaponmod', 'system'];   // enable-able dropdown types ('weapon' is separate)
+// drop weights per type
+export const COMP_DROP = { plating: 22, cooling: 22, shield: 18, reactor: 12, servo: 14, weaponmod: 12, system: 16, weapon: 20 };
+
+// base models: stats are the common-rarity numbers (old CORE_PARTS numbers reused as the starting point)
+export const MODELS = {
+  plating: [
+    { id: 'light', name: 'Light Plating', weight: 3, stats: { armor: 10 } },
+    { id: 'reinforced', name: 'Reinforced Plating', weight: 7, stats: { armor: 22 } },
+    { id: 'siege', name: 'Siege Plating', weight: 13, stats: { armor: 38 } },
+  ],
+  cooling: [
+    { id: 'light', name: 'Light Cooling System', weight: 1.2, stats: { cool: 1.8 } },
+    { id: 'fins', name: 'Radiator Fins', weight: 2, stats: { cool: 3 } },
+    { id: 'loop', name: 'Coolant Loop', weight: 4.5, stats: { cool: 6 } },
+    { id: 'cryo', name: 'Cryo Core', weight: 8.5, stats: { cool: 10 } },
+  ],
+  shield: [
+    { id: 'buckler', name: 'Buckler Cell', weight: 2.5, stats: { shieldMax: 90, shieldRegen: 3, shieldHeat: 2 } },
+    { id: 'regen', name: 'Regen Cell', weight: 4, stats: { shieldMax: 70, shieldRegen: 9, shieldHeat: 3.5 } },
+    { id: 'aegis', name: 'Aegis Generator', weight: 5.5, stats: { shieldMax: 180, shieldRegen: 4, shieldHeat: 4 } },
+    { id: 'bastion', name: 'Bastion Matrix', weight: 10, stats: { shieldMax: 320, shieldRegen: 5.5, shieldHeat: 7 } },
+  ],
+  reactor: [
+    { id: 'tap', name: 'Auxiliary Tap', weight: 2, stats: { cdrMult: 0.06 } },
+    { id: 'fusion', name: 'Fusion Core', weight: 5, stats: { cdrMult: 0.04, heatCapMult: 0.08 } },
+    { id: 'zeropoint', name: 'Zero-Point Cell', weight: 8, stats: { cdrMult: 0.1, heatCapMult: 0.04 } },
+  ],
+  servo: [
+    { id: 'frame', name: 'Servo Frame', weight: 2, stats: { speedMult: 0.05 } },
+    { id: 'myomer', name: 'Myomer Bundle', weight: 4, stats: { speedMult: 0.07, hpMult: 0.05 } },
+    { id: 'gyro', name: 'Gyro Actuators', weight: 3, stats: { speedMult: 0.04, cdrMult: 0.04 } },
+  ],
+  weaponmod: [
+    { id: 'lens', name: 'Focus Lens', weight: 1.5, stats: { rangeMult: 0.08 } },
+    { id: 'barrel', name: 'Overbored Barrel', weight: 3, stats: { dmgMult: 0.08 } },
+    { id: 'feed', name: 'Feed Assembly', weight: 2.5, stats: { dmgMult: 0.05, rangeMult: 0.04 } },
+  ],
+  system: [],   // filled from SYSTEMS below
+  // weapons: base stats are neutral (modifiers are generated per item by makeWeapon); weight from WEAPON_WEIGHT
+  weapon: Object.keys(WEAPON_WEIGHT).map(id => ({ id, name: WEAPON_NAMES[id], weight: WEAPON_WEIGHT[id], wclass: WEAPON_CLASS[id], stats: {} })),
+};
+
+// Specials: legendary (rarely epic) components carry one. Implemented in combat.js (all keyed off Mech.st.sp[id] = v).
+export const SPECIALS = {
+  plating: [{ id: 'reactive', name: 'Reactive Plating', desc: (v) => `Hits that reach the hull detonate outward: ${Math.round(v * 100)}% of the damage is thrown back at enemies within 7m.`, v: [0.5, 0.8] }],
+  cooling: [{ id: 'flameConv', name: 'Flame Converter', desc: (v) => `Routes waste heat into the guns: up to +${Math.round(v * 100)}% weapon damage as the mech runs hot (scales with heat).`, v: [0.3, 0.5] }],
+  shield: [{ id: 'overcharge', name: 'Overcharge Capacitor', desc: (v) => `When the shield breaks it discharges a shockwave for ${Math.round(v)} damage to everything within 10m.`, v: [90, 160] }],
+  reactor: [{ id: 'siphon', name: 'Heat Siphon', desc: (v) => `Every kill vents ${Math.round(v)} heat from the mech.`, v: [8, 14] }],
+  servo: [{ id: 'phase', name: 'Phase Servos', desc: (v) => `A heavy hit phases the mech out: ${v.toFixed(1)}s of invulnerability (10s recharge).`, v: [0.5, 0.9] }],
+  weaponmod: [{ id: 'rampage', name: 'Rampage Loader', desc: (v) => `Each kill grants +${Math.round(v * 100)}% damage for 4s, stacking up to 5 times.`, v: [0.06, 0.1] }],
+};
+
+export const STAT_LABEL = {
+  armor: ['Armor', 0], cool: ['Cooling/s', 1], shieldMax: ['Shield', 0], shieldRegen: ['Recharge/s', 1], shieldHeat: ['Heat/s', 1],
+  hpMult: ['Hull', 2], heatCapMult: ['Heat Cap', 2], coolMult: ['Cooling Eff.', 2], speedMult: ['Speed', 2], rangeMult: ['Range', 2], cdrMult: ['Skill Haste', 2], dmgMult: ['Damage', 2],
+  sysPower: ['System Effect', 2], sysHeat: ['System Heat', 2],
+  rateMult: ['Fire Rate', 2], heatMult: ['Weapon Heat', 2], powerMult: ['Power', 2], chargeMult: ['Charge Rate', 2],
+};
+export function statLines(stats) {
+  const out = [], sg = (v) => (v < 0 ? '\u2212' : '+');
+  for (const k in stats || {}) { const l = STAT_LABEL[k]; if (!l) continue; const v = stats[k]; if (!v) continue; out.push(l[1] === 2 ? `${sg(v)}${Math.abs(Math.round(v * 100))}% ${l[0]}` : l[1] === 1 ? `${sg(v)}${Math.abs(+v.toFixed(1))} ${l[0]}` : `${sg(v)}${Math.abs(Math.round(v))} ${l[0]}`); }
+  return out;
+}
+
+const PREFIX = [[''], ['Salvaged', 'Refurbished', 'Standard-Issue', 'Field-Patched'], ['Military-Grade', 'Prototype', 'Tuned', 'Hardened'],
+  ['Experimental', 'Black-Ops', 'Kharon-Forged', 'Overbuilt'], ["Warden's", 'Ancestral', 'Apex', 'Starforged']];
+const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
+const R3 = (v) => Math.round(v * 1000) / 1000;
+let COMP_N = 0;
+const _rscale = (ri) => 1 + (RARITY[ri].mult - 1) * 0.4; // damped rarity scaling: x1, 1.24, 1.56, 1.96, 2.6
+
+// Build a component. r = rng function (0..1). opts: {id, special: false to forbid, vary: false for deterministic numbers}
+export function makeComponent(type, baseId, ri, tier, r, opts = {}) {
+  r = r || Math.random; ri = Math.max(0, Math.min(RARITY.length - 1, ri | 0)); tier = Math.max(1, tier | 0 || 1);
+  if (type === 'weapon') return ABILITY_CLASS[baseId] ? makeSuper(baseId, ri, tier, r, opts) : makeWeapon(baseId, ri, tier, r, opts);
+  const list = MODELS[type], m = list.find(x => x.id === baseId) || list[0];
+  const sc = _rscale(ri) * (1 + 0.05 * (tier - 1)), vary = opts.vary === false ? () => 1 : () => 0.92 + r() * 0.16;
+  const stats = {};
+  for (const k in m.stats) { const v = m.stats[k] * sc * vary(); stats[k] = (STAT_LABEL[k][1] === 0) ? Math.round(v) : R3(v); }
+  if (type === 'system' && ri > 0) { stats.sysPower = [0, 0.15, 0.3, 0.5, 0.8][ri]; stats.sysHeat = -[0, 0.08, 0.16, 0.24, 0.32][ri]; }
+  const nSec = ri >= 4 ? 2 : ri >= 2 ? 1 : 0, pool = COMP_TYPES[type].sec.filter(s => !(s[0] in stats));
+  for (let i = 0; i < nSec && pool.length; i++) { const s = pool.splice(Math.floor(r() * pool.length), 1)[0]; stats[s[0]] = R3(s[1] * (0.6 + 0.25 * ri) * vary()); }
+  let special = null;
+  if (opts.special !== false && SPECIALS[type] && (ri >= 4 || (ri === 3 && r() < 0.15))) {
+    const sp = SPECIALS[type][Math.floor(r() * SPECIALS[type].length)], v = R3(sp.v[0] + (sp.v[1] - sp.v[0]) * (ri >= 4 ? 0.4 + r() * 0.6 : r() * 0.5));
+    special = { id: sp.id, name: sp.name, desc: sp.desc(v), v };
+  }
+  const weight = Math.round(m.weight * (1 - 0.035 * ri) * 10) / 10;
+  const pre = PREFIX[ri][Math.floor(r() * PREFIX[ri].length)];
+  const name = (pre ? pre + ' ' : '') + m.name + ' Mk.' + ROMAN[Math.min(9, Math.max(0, tier - 1 + (ri >> 1)))];
+  const value = Math.max(5, Math.round((4 + m.weight * 1.5) * [1, 1.8, 3, 5, 8][ri] * (1 + 0.1 * (tier - 1)) * (special ? 1.4 : 1)));
+  return { id: opts.id || ('c' + Date.now().toString(36) + '_' + (COMP_N++) + '_' + Math.floor(r() * 1e6).toString(36)), type, base: m.id, name, rarity: ri, weight, stats, special, value };
+}
+// Weapon item. stats are ADDITIVE fractions (dmgMult 0.12 = +12% damage; heatMult -0.1 = 10% less heat per shot; rateMult +0.1 = +10% fire rate).
+// Commons are neutral; mid rarities carry a tradeoff profile; legendary stacks gains with little cost. Epic (15%) / legendary roll a special.
+const _WPROF = [   // [stat, factor of magnitude]
+  [['dmgMult', 1], ['heatMult', 0.5]],                  // hot rounds: +dmg, +heat
+  [['heatMult', -0.9], ['dmgMult', 0.15]],              // efficient: cooler, a touch stronger
+  [['rateMult', 1], ['heatMult', 0.4]],                 // rapid: +rate, +heat
+  [['rangeMult', 1], ['dmgMult', 0.25], ['rateMult', -0.15]],   // long barrel: +range, slower
+];
+const _WPROF_TOP = [[['dmgMult', 1], ['rateMult', 0.5], ['heatMult', -0.3]], [['dmgMult', 0.8], ['rangeMult', 0.6], ['heatMult', -0.4]], [['rateMult', 0.9], ['dmgMult', 0.6], ['heatMult', -0.2]]];
+export function makeWeapon(baseId, ri, tier, r, opts = {}) {
+  r = r || Math.random; ri = Math.max(0, Math.min(RARITY.length - 1, ri | 0)); tier = Math.max(1, tier | 0 || 1);
+  const list = MODELS.weapon, m = list.find(x => x.id === baseId) || list[0], vary = opts.vary === false ? () => 1 : () => 0.9 + r() * 0.2;
+  const stats = {};
+  if (ri > 0) {
+    const mag = [0, 0.07, 0.12, 0.2, 0.32][ri] * (1 + 0.03 * (tier - 1));
+    const prof = ri >= 4 ? _WPROF_TOP[Math.floor(r() * _WPROF_TOP.length)] : _WPROF[Math.floor(r() * _WPROF.length)];
+    for (const [k, f] of prof) { const v = R3(mag * f * vary()); if (v) stats[k] = v; }
+  }
+  let special = null;
+  const tbl = typeof WEAPON_SPECIALS !== 'undefined' && WEAPON_SPECIALS ? Object.values(WEAPON_SPECIALS) : [];
+  if (opts.special !== false && tbl.length && (ri >= 4 || (ri === 3 && r() < 0.15))) {
+    const pool = tbl.filter(s => !s.classes || s.classes.includes(m.wclass));
+    if (pool.length) { const sp = pool[Math.floor(r() * pool.length)]; special = { id: sp.id, name: sp.name, desc: typeof sp.desc === 'function' ? sp.desc(1) : sp.desc }; }
+  }
+  const weight = Math.round(m.weight * (0.95 + r() * 0.1) * 10) / 10;
+  const pre = PREFIX[ri][Math.floor(r() * PREFIX[ri].length)];
+  const name = (pre ? pre + ' ' : '') + m.name + ' Mk.' + ROMAN[Math.min(9, Math.max(0, tier - 1 + (ri >> 1)))];
+  const value = Math.max(5, Math.round((4 + m.weight * 1.5) * [1, 1.8, 3, 5, 8][ri] * (1 + 0.1 * (tier - 1)) * (special ? 1.4 : 1)));
+  return { id: opts.id || ('w' + Date.now().toString(36) + '_' + (COMP_N++) + '_' + Math.floor(r() * 1e6).toString(36)), type: 'weapon', base: m.id, wclass: m.wclass, name, rarity: ri, weight: opts.vary === false ? m.weight : weight, stats, special, value };
+}
+// Super (ultimate) item: stats are additive fractions: powerMult (damage / duration / area scaling), chargeMult (faster meter charge).
+export const SUPER_MODELS = Object.keys(ABILITY_CLASS).filter(id => id !== 'deadeye').map(id => ({ id, name: SUPER_NAMES[id], weight: SUPER_WEIGHT[id], wclass: ABILITY_CLASS[id] }));
+export function makeSuper(baseId, ri, tier, r, opts = {}) {
+  r = r || Math.random; ri = Math.max(0, Math.min(RARITY.length - 1, ri | 0)); tier = Math.max(1, tier | 0 || 1);
+  const m = SUPER_MODELS.find(x => x.id === baseId) || SUPER_MODELS[0], vary = opts.vary === false ? () => 1 : () => 0.9 + r() * 0.2;
+  const stats = {};
+  if (ri > 0) { const mag = [0, 0.08, 0.15, 0.25, 0.4][ri] * (1 + 0.03 * (tier - 1)); stats.powerMult = R3(mag * vary()); stats.chargeMult = R3(mag * (ri >= 4 ? 0.8 : 0.5) * vary()); }
+  const weight = opts.vary === false ? m.weight : Math.round(m.weight * (0.95 + r() * 0.1) * 10) / 10;
+  const pre = PREFIX[ri][Math.floor(r() * PREFIX[ri].length)];
+  const name = (pre ? pre + ' ' : '') + m.name + ' Mk.' + ROMAN[Math.min(9, Math.max(0, tier - 1 + (ri >> 1)))];
+  const value = Math.max(10, Math.round((8 + m.weight * 4) * [1, 1.8, 3, 5, 8][ri] * (1 + 0.1 * (tier - 1))));
+  return { id: opts.id || ('s' + Date.now().toString(36) + '_' + (COMP_N++) + '_' + Math.floor(r() * 1e6).toString(36)), type: 'weapon', slotKind: 'super', base: m.id, wclass: m.wclass, name, rarity: ri, weight, stats, special: null, value };
+}
+// Combat loadout entry for a super item: real multipliers
+export const superEntry = (it) => ({ id: it.base, powerMult: 1 + ((it.stats || {}).powerMult || 0), chargeMult: 1 + ((it.stats || {}).chargeMult || 0), rarity: it.rarity | 0 });
+// Combat loadout entry for one weapon item (multipliers, not fractions)
+export function weaponEntry(it) {
+  const s = it.stats || {};
+  return { id: it.base, dmgMult: 1 + (s.dmgMult || 0), rateMult: 1 + (s.rateMult || 0), heatMult: Math.max(0.2, 1 + (s.heatMult || 0)), rangeMult: 1 + (s.rangeMult || 0), special: it.special ? it.special.id : null, rarity: it.rarity | 0 };
+}
+export function modelName(it) { const l = MODELS[it.type]; const m = l && l.find(x => x.id === it.base); return m ? m.name : it.name; }
+
+// Chassis defaults (CHASSIS[x].core = {plating, cooler, shield}) become common starter items, auto-enabled.
+const _CORE_TYPE = { plating: 'plating', cooler: 'cooling', shield: 'shield' };
+export function starterItemsFor(chassisId) {
+  const ch = CHASSIS[chassisId], out = [];
+  for (const k in (ch && ch.core) || {}) { const t = _CORE_TYPE[k], b = ch.core[k]; if (t && b && b !== 'none') out.push(makeComponent(t, b, 0, 1, () => 0.5, { id: `st_${chassisId}_${t}`, vary: false, special: false })); }
+  return out;
+}
+
+// Weight model: speed falls 30% as load goes 0 -> max. Past max, speed AND turn drop by (overload% x2): 1.5x max = immobile.
+// items = array of ENABLED components (undefined -> the chassis' starter defaults, used for allies). Respects per-type max,
+// ch.noPlating (plating ignored) and ch.innateShield {max,regen,heat} (added to component shields).
+// wItems = per-hardpoint equipped weapon items (item|null each); omitted -> the chassis' default weapons (allies). Result.weapons is the
+// combat loadout shape: [{id, dmgMult, rateMult, heatMult, rangeMult, special, rarity} | null] per hardpoint.
+export function computeStats(chassisId, items, wItems, sItem) {
+  const ch = CHASSIS[chassisId];
+  if (!Array.isArray(items)) items = starterItemsFor(chassisId);
+  const used = [], cnt = {};
+  for (const it of items) {
+    if (!it || !COMP_TYPES[it.type] || (it.type === 'plating' && ch.noPlating)) continue;
+    if ((cnt[it.type] = (cnt[it.type] || 0) + 1) > COMP_TYPES[it.type].max) continue;
+    used.push(it);
+  }
+  const sh = { max: 0, regen: 0, heat: 0 }, sp = {}; let armor = 0, coolAdd = 0, cw = 0;
+  for (const it of used) {
+    const s = it.stats || {}; cw += it.weight || 0;
+    armor += s.armor || 0; coolAdd += s.cool || 0; sh.max += s.shieldMax || 0; sh.regen += s.shieldRegen || 0; sh.heat += s.shieldHeat || 0;
+    if (it.special && it.special.id) sp[it.special.id] = Math.max(sp[it.special.id] || 0, it.special.v || 1);
+  }
+  const inn = ch.innateShield; if (inn) { sh.max += inn.max || 0; sh.regen += inn.regen || 0; sh.heat += inn.heat || 0; }
+  const mods = computeMods(used);
+  const sys = used.filter(it => it.type === 'system').map(it => ({ id: it.base, power: (it.stats || {}).sysPower || 0, heatMul: 1 + ((it.stats || {}).sysHeat || 0), rarity: it.rarity }));
+  let wpn = 0, weapons;
+  if (Array.isArray(wItems)) { weapons = ch.weapons.map((_, i) => { const w = wItems[i]; if (!w) return null; wpn += w.weight || 0; return weaponEntry(w); }); }
+  else { wpn = ch.weapons.reduce((a, w) => a + (WEAPON_WEIGHT[w] || 2), 0); weapons = ch.weapons.map(id => ({ id, dmgMult: 1, rateMult: 1, heatMult: 1, rangeMult: 1, special: null, rarity: 0 })); }
+  if (sItem) wpn += sItem.weight || 0;   // equipped super (ultimate) weighs the mech down too
+  const ultimate = sItem === undefined ? undefined : sItem ? superEntry(sItem) : null;   // undefined = chassis default, null = none
+  const weight = ch.weight + wpn + cw, load = weight / ch.maxWeight;
+  const pen = Math.min(1, Math.max(0, (load - 1) * 2));
+  return { sys, items: used, weapons, ultimate, superId: sItem === undefined ? ch.ultimate : sItem ? sItem.base : null, sh, sp, mods, weight, wpn, compWeight: cw, maxWeight: ch.maxWeight, load, over: load > 1, pen,
+    spdMul: (1 - 0.3 * Math.min(1, load)) * (1 - pen), turnMul: 1 - pen, armor: ch.armor + armor, coolAdd, noPlating: !!ch.noPlating };
+}
+
+// ---- profile helpers (profile.stash = owned components; profile.loadouts[chassisId] = {type:[itemIds]} enabled ones)
+export const enabledIds = (profile, chassisId) => { const lo = (profile.loadouts || {})[chassisId] || {}; return [].concat(...Object.values(lo)); };
+export function enabledItems(profile, chassisId) {
+  const lo = (profile.loadouts || {})[chassisId] || {}, out = [];
+  for (const t of COMP_ORDER) for (const id of lo[t] || []) { const it = profile.stash.find(x => x.id === id); if (it) out.push(it); }
+  return out;
+}
+export function enabledOn(profile, itemId) { for (const c of Object.keys(profile.loadouts || {})) if (enabledIds(profile, c).includes(itemId)) return c; return null; }
+// toggle an owned component on a chassis; enabling moves it from any other chassis. returns {ok, reason}
+export function toggleItem(profile, chassisId, itemId) {
+  const it = profile.stash.find(x => x.id === itemId); if (!it) return { ok: false, reason: 'missing' };
+  const lo = (profile.loadouts || (profile.loadouts = {}))[chassisId] || (profile.loadouts[chassisId] = {}), arr = lo[it.type] || (lo[it.type] = []);
+  const i = arr.indexOf(itemId);
+  if (i >= 0) { arr.splice(i, 1); return { ok: true, on: false }; }
+  if (it.type === 'plating' && CHASSIS[chassisId].noPlating) return { ok: false, reason: 'OPEN FRAME - plating would choke the aether flow' };
+  if (it.type === 'system') {
+    const own = (id) => profile.stash.find(x => x.id === id), grp = SYSTEMS[it.base] && SYSTEMS[it.base].group;
+    if (arr.some(id => { const o = own(id); return o && o.base === it.base; })) return { ok: false, reason: `${SYSTEMS[it.base] ? SYSTEMS[it.base].name : it.name} is already running - disable it first` };
+    if (grp) for (let j = arr.length - 1; j >= 0; j--) { const o = own(arr[j]); if (o && SYSTEMS[o.base] && SYSTEMS[o.base].group === grp) arr.splice(j, 1); }   // one radar at a time
+  }
+  if (arr.length >= COMP_TYPES[it.type].max) return { ok: false, reason: `Max ${COMP_TYPES[it.type].max} ${COMP_TYPES[it.type].name.toLowerCase()} components - disable one first` };
+  for (const c of Object.keys(profile.loadouts)) { const a = profile.loadouts[c][it.type]; if (a) { const j = a.indexOf(itemId); if (j >= 0) a.splice(j, 1); } }
+  arr.push(itemId); return { ok: true, on: true };
+}
+// ---- weapons: profile.loadouts[chassisId].weapons = [itemId|null per hardpoint]; weapon items live in profile.stash (type 'weapon')
+export const sysIdsOf = (profile, chassisId) => (profile ? enabledItems(profile, chassisId || profile.lastChassis).filter(x => x.type === 'system').map(x => x.base) : []);
+export function weaponItems(profile, chassisId) {
+  const ch = CHASSIS[chassisId], arr = (((profile.loadouts || {})[chassisId]) || {}).weapons || [];
+  return ch.weapons.map((_, i) => (arr[i] && profile.stash.find(x => x.id === arr[i] && x.type === 'weapon')) || null);
+}
+export function superItem(profile, chassisId) {
+  const id = (((profile.loadouts || {})[chassisId]) || {}).super;
+  return (id && profile.stash.find(x => x.id === id && x.type === 'weapon' && isSuper(x))) || null;
+}
+// where a weapon/super item is equipped: {cid, slot: hardpoint index | 'super'} or null
+export function weaponLoc(profile, itemId) {
+  for (const cid of Object.keys(profile.loadouts || {})) {
+    const lo = profile.loadouts[cid] || {}, i = Array.isArray(lo.weapons) ? lo.weapons.indexOf(itemId) : -1;
+    if (i >= 0) return { cid, slot: i };
+    if (lo.super === itemId) return { cid, slot: 'super' };
+  }
+  return null;
+}
+// starter weapons (common items for the chassis' default hardpoints), equipped. Only fills missing/short loadouts.
+export function ensureWeapons(p) {
+  if (!p.loadouts) p.loadouts = {}; if (!Array.isArray(p.stash)) p.stash = [];
+  if (p.systems !== undefined) delete p.systems;
+  if (!p.rogue && !p.sysStarter) {   // systems are loot now: drop the old always-available list; one common Health Reader to start
+    p.sysStarter = true;
+    if (!p.stash.some(x => x.type === 'system')) p.stash.push(makeComponent('system', 'reader', 0, 1, () => 0.5, { id: 'st_sys_reader', vary: false, special: false }));
+  }
+  for (const cid of Object.keys(CHASSIS)) {
+    const ch = CHASSIS[cid], had = !!p.loadouts[cid], lo = p.loadouts[cid] || (p.loadouts[cid] = {});
+    if (!had)   // chassis added after the save: starter components too
+      for (const it of starterItemsFor(cid)) if (!p.stash.some(x => x.id === it.id)) { p.stash.push(it); lo[it.type] = [it.id]; }
+    if (!Array.isArray(lo.weapons)) lo.weapons = [];
+    const fresh = lo.weapons.length === 0;
+    ch.weapons.forEach((b, i) => {
+      if (!fresh) { if (lo.weapons[i] === undefined) lo.weapons[i] = null; return; }
+      const id = `st_w_${cid}_${i}`; let it = p.stash.find(x => x.id === id);
+      if (!it) { it = makeWeapon(b, 0, 1, () => 0.5, { id, vary: false, special: false }); p.stash.push(it); }
+      lo.weapons[i] = id;
+    });
+    lo.weapons.length = ch.weapons.length;
+    if (lo.super === undefined) {   // new slot (older saves): the chassis' default ultimate becomes a starter super item, equipped; chassis without one start empty
+      if (ch.ultimate) { const id = `st_s_${cid}`; let it = p.stash.find(x => x.id === id); if (!it) { it = makeSuper(ch.ultimate, 0, 1, () => 0.5, { id, vary: false }); p.stash.push(it); } lo.super = id; }
+      else lo.super = null;
+    }
+  }
+  return p;
+}
+// next group number for a new weapon: the group of an identical base elsewhere, else the lowest group not used by other weapons
+function _groupFor(bases, grp, i) {
+  const j = bases.findIndex((b, k) => k !== i && b && b === bases[i]); if (j >= 0) return grp[j];
+  const used = new Set(grp.filter((g, k) => k !== i && k < bases.length && bases[k])); for (let g = 1; g <= 4; g++) if (!used.has(g)) return g;
+  return 4;
+}
+// put weapon item (or null) on hardpoint idx; it moves from any other hardpoint/chassis. returns {ok, reason}
+export function equipWeapon(profile, chassisId, idx, itemId) {
+  const ch = CHASSIS[chassisId]; if (!ch || idx < 0 || idx >= ch.weapons.length) return { ok: false, reason: 'no such hardpoint' };
+  const lo = ((profile.loadouts || (profile.loadouts = {}))[chassisId] || (profile.loadouts[chassisId] = {}));
+  if (!Array.isArray(lo.weapons)) lo.weapons = ch.weapons.map(() => null);
+  syncGroups(profile, chassisId);   // baseline groups from the CURRENT equipment before it changes
+  if (itemId) {
+    const it = profile.stash.find(x => x.id === itemId && x.type === 'weapon'); if (!it) return { ok: false, reason: 'missing' };
+    if (isSuper(it)) return equipSuper(profile, chassisId, itemId);
+    const why = mountReason(chassisId, it, sysIdsOf(profile)); if (why) return { ok: false, reason: `${it.name}: ${why}` };
+    for (const c of Object.keys(profile.loadouts)) { const a = profile.loadouts[c].weapons; if (a) for (let k = 0; k < a.length; k++) if (a[k] === itemId) a[k] = null; }
+  }
+  lo.weapons[idx] = itemId || null;
+  syncGroups(profile, chassisId, idx);
+  return { ok: true };
+}
+// regroup hardpoint idx (a changed one) from the equipped bases; other hardpoints keep their user-chosen groups
+export function syncGroups(profile, chassisId, idx) {
+  const ch = CHASSIS[chassisId], g = ((profile.groups || (profile.groups = {}))[chassisId] || (profile.groups[chassisId] = defaultGroups(ch.weapons)));
+  const bases = weaponItems(profile, chassisId).map(w => w && w.base), dg = defaultGroups(bases);
+  for (let i = 0; i < dg.length; i++) if (g[i] === undefined || g[i] === null) g[i] = dg[i];   // 0 = cleared (disabled hardpoint)
+  if (idx !== undefined && bases[idx]) g[idx] = _groupFor(bases, g, idx);
+  return g;
+}
+// unequip weapons the chassis can no longer mount (e.g. adapter disabled); returns the removed items
+export function sanitizeWeapons(profile, chassisId) {
+  const lo = ((profile.loadouts || {})[chassisId]) || {}, out = [], ws = weaponItems(profile, chassisId);
+  ws.forEach((it, i) => { if (it && !canMount(chassisId, it, sysIdsOf(profile, chassisId))) { lo.weapons[i] = null; out.push(it); } });
+  const su = superItem(profile, chassisId); if (su && !canMount(chassisId, su, sysIdsOf(profile, chassisId))) { lo.super = null; out.push(su); }
+  return out;
+}
+// equip a super (ultimate) item (or null to empty the slot); a previously equipped super just returns to the list. Group = existing ultimate group index.
+export function equipSuper(profile, chassisId, itemId) {
+  const ch = CHASSIS[chassisId]; if (!ch) return { ok: false, reason: 'unknown chassis' };
+  const lo = ((profile.loadouts || (profile.loadouts = {}))[chassisId] || (profile.loadouts[chassisId] = {}));
+  if (itemId) {
+    const it = profile.stash.find(x => x.id === itemId && x.type === 'weapon' && isSuper(x)); if (!it) return { ok: false, reason: 'missing' };
+    const why = mountReason(chassisId, it, sysIdsOf(profile)); if (why) return { ok: false, reason: `${it.name}: ${why}` };
+    for (const c of Object.keys(profile.loadouts)) if (profile.loadouts[c].super === itemId) profile.loadouts[c].super = null;
+  }
+  lo.super = itemId || null;
+  const g = syncGroups(profile, chassisId), k = ch.weapons.length + 1; if (!g[k]) g[k] = defaultGroups(ch.weapons)[k] || 1;
+  return { ok: true };
+}
+// generic: equip a weapon into the first free hardpoint, or a super into the super slot. returns {ok, reason, idx}
+export function equipItem(profile, chassisId, itemId) {
+  const it = profile.stash.find(x => x.id === itemId && x.type === 'weapon'); if (!it) return { ok: false, reason: 'missing' };
+  if (isSuper(it)) return equipSuper(profile, chassisId, itemId);
+  const idx = weaponItems(profile, chassisId).findIndex(w => !w);
+  if (idx < 0) return { ok: false, reason: 'no free hardpoint - disable one first' };
+  const r = equipWeapon(profile, chassisId, idx, itemId); r.idx = idx; return r;
+}
+// disable (unequip) a weapon/super on this chassis: it returns to the list; a weapon's group is cleared (0)
+export function unequipItem(profile, chassisId, itemId) {
+  const loc = weaponLoc(profile, itemId); if (!loc || loc.cid !== chassisId) return { ok: false, reason: 'not equipped here' };
+  if (loc.slot === 'super') return equipSuper(profile, chassisId, null);
+  const r = equipWeapon(profile, chassisId, loc.slot, null);
+  const g = profile.groups && profile.groups[chassisId]; if (g) g[loc.slot] = 0;
+  return r;
+}
+export function newProfile() {
+  const p = { v: 5, scrap: 0, stash: [], loadouts: {}, lastChassis: 'bulwark', lastDungeon: 'outpost', runs: 0, extractions: 0 };
+  for (const id of Object.keys(CHASSIS)) for (const it of starterItemsFor(id)) { p.stash.push(it); (p.loadouts[id] || (p.loadouts[id] = {}))[it.type] = [it.id]; }
+  const mk = (t, b, n) => p.stash.push(makeComponent(t, b, 0, 1, () => 0.5, { id: `st_extra_${t}_${b}`, vary: false, special: false }));
+  mk('plating', 'light'); mk('cooling', 'light'); mk('cooling', 'fins'); mk('shield', 'buckler'); mk('servo', 'frame'); mk('weaponmod', 'lens');
+  ensureWeapons(p);
+  return p;
+}
+// Old v1 profile (equipped slots, stash of {slot,mods}, cores) -> v4. Unknown slots are scrapped for their value.
+const _OLD_SLOT = { armor: 'plating', coolant: 'cooling', weapon: 'weaponmod', reactor: 'reactor', servo: 'servo' };
+export function migrateProfile(old) {
+  const p = newProfile(); if (!old || typeof old !== 'object') return p;
+  if (old.v === 4 || old.v === 5) {   // in place: keep stash/loadouts, add starter weapon items + equipped starters where missing
+    Object.assign(p, old); p.sysStarter = old.sysStarter; p.v = 5; if (!Array.isArray(p.stash)) p.stash = []; if (!p.loadouts) p.loadouts = {};
+    return ensureWeapons(p);
+  }
+  for (const k of ['scrap', 'lastChassis', 'lastDungeon', 'runs', 'extractions', 'systems', 'groups', 'bestRuns']) if (old[k] !== undefined) p[k] = old[k];
+  const olds = [...(old.stash || []), ...Object.values(old.equipped || {}).filter(Boolean)];
+  for (const it of olds) {
+    const t = _OLD_SLOT[it.slot];
+    if (!t) { p.scrap += it.value | 0; continue; }
+    const c = makeComponent(t, MODELS[t][Math.floor(Math.random() * MODELS[t].length)].id, it.rarity | 0, 1, Math.random, { special: false });
+    if (it.name) c.name = it.name; c.value = Math.max(c.value, it.value | 0); p.stash.push(c);
+  }
+  // old per-chassis core picks replace the starter defaults
+  for (const cid of Object.keys(old.cores || {})) {
+    if (!CHASSIS[cid]) continue; p.loadouts[cid] = {};
+    p.stash = p.stash.filter(x => !x.id.startsWith(`st_${cid}_`));
+    for (const k in old.cores[cid]) { const t = _CORE_TYPE[k], b = old.cores[cid][k]; if (!t || !b || b === 'none') continue; const c = makeComponent(t, b, 0, 1, () => 0.5, { id: `mig_${cid}_${t}`, vary: false, special: false }); p.stash.push(c); p.loadouts[cid][t] = [c.id]; }
+  }
+  return ensureWeapons(p);
+}
+
+export const DUNGEONS = {
+  outpost: {
+    id: 'outpost', name: 'RELAY OUTPOST 9', kind: 'Military Facility', fights: 2, rooms: 5, size: [8, 1],
+    theme: { floor: 0x4a4034, wall: 0x7a6650, trim: 0xe8892c, fog: 0x2a2018, light: 0xffc890 },
+    blurb: 'Small site, 7-9 rooms. A good warm-up.', lootTierBase: 1, seed: 11,
+  },
+  bunker: {
+    id: 'bunker', name: 'BUNKER SEVEN', kind: 'Underground Bunker', fights: 5, rooms: 11, size: [15, 2],
+    theme: { floor: 0x2c2420, wall: 0x5e4636, trim: 0xd9601c, fog: 0x140c08, light: 0xff9a58 },
+    blurb: 'Medium site, 13-17 rooms of branching halls, with a vault.', lootTierBase: 2, seed: 29,
+  },
+  station: {
+    id: 'station', name: 'STATION KHARON', kind: 'Ruined Space Station', fights: 15, rooms: 28, size: [27, 3],
+    theme: { floor: 0x2a2924, wall: 0x4e4a42, trim: 0xc89a3c, fog: 0x080706, light: 0xffd8a0 },
+    blurb: 'Vast, non-linear, 24-30 rooms with a boss deep inside. Push your luck, then extract.', lootTierBase: 3, seed: 47,
+  },
+};
+
+export const SAVE_KEY = 'skydelver.profile.v4';
+export const OLD_SAVE_KEYS = ['skydelver.profile.v1'];
+
+// ---- Optional mech systems: toggled in the SYSTEMS tab; each draws `heat` per second while the run lasts (energy -> heat).
+// group: only one system of a group may be enabled (radar ranges).
+export const SYSTEMS = {
+  radarClose: { id: 'radarClose', name: 'Radar: Close', icon: '\u{1F4E1}', heat: 0.5, group: 'radar', range: 30, desc: 'Red floor pulses mark moving enemies within 30m, even through walls.' },
+  radarMid:   { id: 'radarMid', name: 'Radar: Medium', icon: '\u{1F4E1}', heat: 1.0, group: 'radar', range: 52, desc: 'Same pulses out to 52m.' },
+  radarFar:   { id: 'radarFar', name: 'Radar: Far', icon: '\u{1F4E1}', heat: 1.8, group: 'radar', range: 80, desc: 'Same pulses out to 80m.' },
+  reader:     { id: 'reader', name: 'Health Reader', icon: '\u2764\uFE0F', heat: 0.7, desc: 'Health bars over every enemy you can see.' },
+  visualizer: { id: 'visualizer', name: 'Visualizer', icon: '\u{1F47E}', heat: 2.0, desc: 'Holographic outlines of enemies out of sight: where they are, which way they face, and whether they are hunting you. Only works on enemies you have already seen or pinged on radar.' },
+  scrambler:  { id: 'scrambler', name: 'Scrambler', icon: '\u{1F4F6}', heat: 1.2, desc: 'Jams enemy sensors. Common: enemies only pick you up within 28m (hides you at long range). Uncommon: 15m (medium). Rare: 7m (short). Epic: also, hunters that lose sight of you give up after 3s. Legendary: they give up after 0.5s and cannot track your noise at all.' },
+  bypass:     { id: 'bypass', name: 'Systems Bypass', icon: '\u{1F50C}', heat: 1.5, desc: 'Weapons keep firing while a repair bay has the mech powered down (powering up, repairing and powering down).' },
+  actuators:  { id: 'actuators', name: 'Drive Actuators', icon: '\u2699\uFE0F', heat: 1.0, desc: '+40% acceleration and braking.' },
+  servos:     { id: 'servos', name: 'Overclocked Servos', icon: '\u{1F3C3}', heat: 1.2, desc: '+12% top speed.' },
+  stabilizers:{ id: 'stabilizers', name: 'Chassis Stabilizers', icon: '\u{1F300}', heat: 1.2, desc: 'Smoother, faster turning (+20% turn rate, +50% turn acceleration) and faster recovery from spins.' },
+  targeting:  { id: 'targeting', name: 'Targeting Computer', icon: '\u{1F3AF}', heat: 1.4, desc: '-35% weapon spread.' },
+  // weapon-compatibility augmentations (see canMount): a little crossover between the three weapon classes
+  aether:     { id: 'aether', name: 'Aether Adapter', icon: '\u2728', heat: 1.5, desc: 'Ninite-spun resonator couplings let a machine chassis mount arcane (Ascendant) weapons. Draws constant heat.' },
+  biograft:   { id: 'biograft', name: 'Biograft Harness', icon: '\u{1F9EC}', heat: 1.2, desc: 'Living tissue sleeves and nerve-cable grafts: any chassis can mount Mutant bio-weapons, spore pods, spurs and spitters included.' },
+  gunrig:     { id: 'gunrig', name: 'Gun Mount Rig', icon: '\u{1F529}', heat: 0.8, desc: 'A crude clamp-and-cable cradle that lets an open-frame Ascendant chassis bolt on conventional guns.' },
+};
+export const DEFAULT_SYSTEMS = [];
+export const SYS_WEIGHT = { radarClose: 0.8, radarMid: 1.2, radarFar: 1.8, reader: 0.4, visualizer: 1.5, scrambler: 1.2, bypass: 1, actuators: 1.5, servos: 1.2, stabilizers: 1.5, targeting: 1, aether: 2, biograft: 2, gunrig: 1.5 };
+for (const id in SYSTEMS) MODELS.system.push({ id, name: SYSTEMS[id].name, weight: SYS_WEIGHT[id] || 1, stats: {} });
+
+// weapon -> group (1..4). Default: identical weapons share a group, in order of first appearance.
+export function defaultGroups(weaponIds) {
+  const seen = []; const g = weaponIds.map(id => { if (!id) return 1; let i = seen.indexOf(id); if (i < 0) { seen.push(id); i = seen.length - 1; } return Math.min(4, i + 1); });   // null = empty hardpoint
+  const mx = Math.max(0, ...g.filter((_, i) => weaponIds[i])); g.push(Math.min(4, mx + 1), Math.min(4, mx + 2)); // + offense system, ultimate
+  return g;
+}
+
+// ---- WEAPON_SPECIALS (implemented in combat.js; weapon instance carries `special: <id>`; classes = who may roll it)
+export const WEAPON_SPECIALS = {
+  overpen:   { id: 'overpen',   name: 'Overpenetrator', desc: 'Shots punch through 2 additional targets.', classes: ['machine', 'mutant'] },
+  siphon:    { id: 'siphon',    name: 'Heat Siphon',    desc: 'Every hit vents heat from the mech.', classes: ['machine'] },
+  volley:    { id: 'volley',    name: 'Volley Rig',     desc: '+50% projectiles per shot (single shots fire a pair at 65% damage each).' },
+  ember:     { id: 'ember',     name: 'Ember Rounds',   desc: 'Hits set targets ablaze.', classes: ['machine', 'mutant'] },
+  overload:  { id: 'overload',  name: 'Overload Cycle', desc: 'Every 6th shot deals double damage.', classes: ['machine', 'ascendant'] },
+  bloodrush: { id: 'bloodrush', name: 'Bloodrush',      desc: 'Kills drive this weapon into a frenzy: +40% fire rate for 3s.', classes: ['mutant'] },
+  conduit:   { id: 'conduit',   name: 'Conduit',        desc: 'Hits arc to 1 extra target, and chains reach 30% further.', classes: ['ascendant'] },
+};

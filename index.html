@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#04070b">
+<title>SKYDELVER</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cinzel+Decorative:wght@700;900&family=Cinzel:wght@500;700&family=Uncial+Antiqua&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
+</head>
+<body>
+<div id="rotate"><div><b>&#8635;</b><br>ROTATE YOUR DEVICE<br>TO LANDSCAPE</div></div>
+<div id="stage">
+  <div id="game">
+    <canvas id="view"></canvas>
+    <div id="vignette"></div>
+    <div id="grain"></div><div id="deathflash"></div>
+    <div id="lowhp"></div>
+
+    <div id="hud" class="hidden">
+      <div id="topbar">
+        <div id="info">
+          <span id="dName">--</span>
+          <span id="dScrap">&#9881; 0</span>
+          <span id="dLoot">&#9670; 0</span>
+        </div>
+        <div class="bars">
+        <div class="bar hp" id="hpBar">
+          <div class="fill" id="hpFill"></div>
+          <div class="shieldfill" id="shFill"></div>
+          <span class="lbl"><b>HULL</b><i id="hpTxt">0/0</i></span>
+        </div>
+        <div class="bar heat" id="heatBar">
+          <div class="fill" id="heatFill"></div>
+          <span class="lbl"><b id="heatLbl">HEAT</b><i id="heatTxt">0%</i></span>
+        </div>
+        </div>
+        <div class="bar boss hidden" id="bossBar">
+          <div class="fill" id="bossFill"></div>
+          <span class="lbl"><b id="bossName">BOSS</b><i id="bossTxt"></i></span>
+        </div>
+      </div>
+
+      <div id="toasts"></div>
+
+      <div id="extract" class="hidden">
+        <div class="ring" id="extractRing"></div>
+        <span>EXTRACTING</span>
+      </div>
+
+      <canvas id="minimap" class="noStick" title="Tap to expand"></canvas>
+
+      <div id="stickL" class="stick"><div class="knob" id="knobL"></div><span class="hint">MOVE</span></div>
+      <div id="drive" class="hidden noStick"><small>DRIVE</small>
+        <div class="dbtn" data-btn="d3"><b></b><i>C</i></div>
+        <div class="dbtn" data-btn="d2"><b></b><i>X</i></div>
+        <div class="dbtn" data-btn="d1"><b></b><i>Z</i></div>
+      </div>
+      <div id="stickR" class="stick"><div class="knob" id="knobR"></div><span class="hint">AIM</span></div>
+
+      <div class="ctl noStick" id="btnUtility" data-btn="utility">
+        <div class="ring"></div><div class="cd"></div>
+        <div class="ico">&#128737;</div><div class="nm">UTILITY</div><div class="key">Q</div>
+      </div>
+      <div class="ctl noStick grp hidden" id="btnG1" data-btn="g1"><div class="ico"></div><div class="nm"></div><div class="key">1</div><div class="ammo"><u></u></div></div>
+      <div class="ctl noStick rld hidden" id="btnRl1" data-btn="rl1"><div class="ico">&#8635;</div><div class="nm">RELOAD</div></div>
+      <div class="ctl noStick grp hidden" id="btnG2" data-btn="g2"><div class="ico"></div><div class="nm"></div><div class="key">2</div><div class="ammo"><u></u></div></div>
+      <div class="ctl noStick rld hidden" id="btnRl2" data-btn="rl2"><div class="ico">&#8635;</div><div class="nm">RELOAD</div></div>
+      <div class="ctl noStick grp hidden" id="btnG3" data-btn="g3"><div class="ico"></div><div class="nm"></div><div class="key">3</div><div class="ammo"><u></u></div></div>
+      <div class="ctl noStick rld hidden" id="btnRl3" data-btn="rl3"><div class="ico">&#8635;</div><div class="nm">RELOAD</div></div>
+      <div class="ctl noStick grp hidden" id="btnG4" data-btn="g4"><div class="ico"></div><div class="nm"></div><div class="key">4</div><div class="ammo"><u></u></div></div>
+      <div class="ctl noStick rld hidden" id="btnRl4" data-btn="rl4"><div class="ico">&#8635;</div><div class="nm">RELOAD</div></div>
+    </div>
+
+    <div id="menu" class="overlay hidden"></div>
+    <div id="result" class="overlay hidden"></div>
+    <div id="menuBtn" class="hidden" title="Menu (Esc)">&#9776;</div>
+    <div id="pause" class="overlay hidden"></div>
+  </div>
+</div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
