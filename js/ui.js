@@ -1,26 +1,40 @@
 // Skydelver UI: HUD, minimap, menus, results. DOM lives in index.html (HUD) and is built here (menu/result).
 import { CHASSIS, DUNGEONS, RARITY, COMP_TYPES, COMP_ORDER, computeStats, enabledItems, enabledOn, statLines, SYSTEMS, defaultGroups, DEFAULT_SYSTEMS,
-  WEAPON_NAMES, WEAPON_CLASS, CLASS_LABEL, weaponItems, mountReason, sanitizeWeapons, sysIdsOf, syncGroups, SUPER_NAMES, isSuper, weaponLoc, superItem } from './data.js';
+  WEAPON_NAMES, WEAPON_CLASS, CLASS_LABEL, weaponItems, mountReason, sanitizeWeapons, sysIdsOf, syncGroups, SUPER_NAMES, isSuper, weaponLoc, superItem, chassisFor, mechOf, mechRarity } from './data.js';
 import { sfx, unlockAudio } from './audio.js';
+import { icon, hasIcon, glyph } from './icons.js';
 import { WEAPONS, ABILITIES } from './combat.js';
+import { renderMap, renderCampaignResult, abortCard, mechTag } from './starmap.js';
 
 const ABIL = {
-  shield: ['Shield Bubble', '\u{1F6E1}\uFE0F'], cloak: ['Cloak', '\u{1F47B}'], dash: ['Dash', '\u{1F4A8}'], repair: ['Repair Burst', '\u{1F527}'],
-  blastWave: ['Blast Wave', '\u{1F4A5}'], coolantBurst: ['Coolant Burst', '\u2744\uFE0F'],
-  orbitalStrike: ['Orbital Strike', '\u2604\uFE0F'], overdrive: ['Overdrive', '\u{1F525}'], sanctuary: ['Sanctuary', '\u{1F54A}\uFE0F'],
-  staticVeil: ['Static Veil', '\u26A1'], phaseShift: ['Phase Shift', '\u{1F300}'], gravityWell: ['Gravity Well', '\u{1F573}\uFE0F'], stormSurge: ['Storm Surge', '\u{1F329}\uFE0F'], mirage: ['Mirage', '\u{1F47E}'], meteorCall: ['Meteor Call', '\u2604\uFE0F'], tempest: ['Tempest', '\u{1F300}'], eclipse: ['Eclipse', '\u{1F311}'], supernova: ['Supernova', '\u{1F31F}'],
-  rampage: ['Feral Rampage', '\u{1F98D}'], deadeye: ['Deadeye', '\u{1F3AF}'],
+  shield: 'Shield Bubble', cloak: 'Cloak', dash: 'Dash', repair: 'Repair Burst',
+  blastWave: 'Blast Wave', coolantBurst: 'Coolant Burst',
+  orbitalStrike: 'Orbital Strike', overdrive: 'Overdrive', sanctuary: 'Sanctuary',
+  staticVeil: 'Static Veil', phaseShift: 'Phase Shift', gravityWell: 'Gravity Well', stormSurge: 'Storm Surge', mirage: 'Mirage', meteorCall: 'Meteor Call', tempest: 'Tempest', eclipse: 'Eclipse', supernova: 'Supernova',
+  rampage: 'Feral Rampage', deadeye: 'Deadeye',
 };
 const CLASS_NAME = { machine: 'Mech gun', ascendant: 'Arcane', mutant: 'Mutation' };
 const MOUNT_TXT = { machine: 'Mounts on Mech chassis and Mutants. Ascendants need the Gun Mount Rig system.', ascendant: 'Mounts on Ascendants. Mech chassis need the Aether Adapter system. Mutants cannot channel it.', mutant: 'Mounts on Mutants. Any other chassis needs the Biograft Harness system.' };
 // fallback descriptions for supers whose ability is missing from combat.js ABILITIES
 const SUPER_FALLBACK = { rampage: { name: 'Feral Rampage', icon: '\u{1F98D}', drain: 0.12, desc: 'The mutant frenzy: faster, harder-hitting and resistant to damage while the meter drains.' } };
 const CLASS_COL = { machine: '#8fb8d8', ascendant: '#c89cff', mutant: '#9fd47a' };
-const gIcon = (id) => id.startsWith('ab:') ? ((ABIL[id.slice(3)] || [])[1] || '\u2022') : (WEAPON_ICON[id] || '\u2022');
-const gName = (id) => id.startsWith('ab:') ? ((ABIL[id.slice(3)] || [id])[0]) : (WEAPON_NAMES[id] || id);
-const WEAPON_ICON = { autocannon: '\u{1F52B}', missiles: '\u{1F680}', railgun: '\u26A1', pulse: '\u{1F4A0}', scatter: '\u{1F4A5}', laser: '\u{1F506}', arc: '\u{1F329}\uFE0F', stormbolt: '\u26C8\uFE0F', needle: '\u{1F5E1}\uFE0F', voidlash: '\u{1F300}', starfire: '\u{1F320}', cinderlance: '\u{1F531}', sporepod: '\u{1F344}', bonespur: '\u{1F9B4}', acidspitter: '\u{1F9EA}' };
+const gIcon = (id) => icon(id.startsWith('ab:') ? id.slice(3) : id);
+const gName = (id) => id.startsWith('ab:') ? (ABIL[id.slice(3)] || id.slice(3)) : (WEAPON_NAMES[id] || id);
+const compIcon = (t) => icon(t === 'shield' ? 'shieldgen' : t);
+// little blueprint for a site card: a seeded random walk of rooms, so bigger sites visibly sprawl
+function sitePlan(n, seed) {
+  let s = seed * 9301 + 7; const r = () => (s = (s * 9301 + 49297) % 233280) / 233280, cells = [[0, 0]], used = new Set(['0,0']), links = [];
+  for (let g = 0; cells.length < n && g < 900; g++) {
+    const f = cells[Math.floor(r() * cells.length)], a = Math.floor(r() * 4), x = f[0] + [1, -1, 0, 0][a], y = f[1] + [0, 0, 1, -1][a];
+    if (Math.abs(y) > 2 || used.has(x + ',' + y)) continue; used.add(x + ',' + y); links.push([f, [x, y]]); cells.push([x, y]);
+  }
+  const xs = cells.map(c => c[0]), x0 = Math.min(...xs), w = Math.max(...xs) - x0, sc = Math.min(20, 170 / (w + 1)), X = (x) => 100 + (x - x0 - w / 2) * sc, ys = cells.map(c => c[1]), ym = (Math.min(...ys) + Math.max(...ys)) / 2, sy = Math.min(sc, 11), Y = (y) => 30 + (y - ym) * sy;
+  return `<svg class="plan" viewBox="0 0 200 60" aria-hidden="true">${links.map(([a, b]) => `<path d="M${X(a[0])} ${Y(a[1])}L${X(b[0])} ${Y(b[1])}"/>`).join('')}${cells.map((c, i) => `<rect class="${i === 0 ? 's' : i === cells.length - 1 ? 'e' : ''}" x="${X(c[0]) - sc * 0.32}" y="${Y(c[1]) - sy * 0.32}" width="${sc * 0.64}" height="${sy * 0.64}"/>`).join('')}</svg>`;
+}
 const hex = (n) => '#' + n.toString(16).padStart(6, '0');
 const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+const pop = (el) => { el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop'); };
 
 export class UI {
   constructor(root, handlers = {}) {
@@ -29,7 +43,7 @@ export class UI {
     this.el = {};
     for (const id of ['hud', 'hpFill', 'shFill', 'hpBar', 'hpTxt', 'heatBar', 'heatFill', 'heatTxt', 'heatLbl', 'dName', 'dScrap', 'dLoot',
       'bossBar', 'bossFill', 'bossName', 'bossTxt', 'toasts', 'extract', 'extractRing', 'minimap', 'vignette', 'lowhp', 'menu', 'result',
-      'btnUtility', 'menuBtn', 'pause']) this.el[id] = $(id);
+      'btnUtility', 'menuBtn', 'pause', 'dLeft', 'dFuel', 'dPort', 'padLock']) this.el[id] = $(id);
     this.cache = {};
     this.btns = {};
     for (const k of ['Utility']) {
@@ -48,6 +62,9 @@ export class UI {
     this.el.menuBtn.addEventListener('click', (e) => { e.stopPropagation(); sfx('ui'); this.togglePause(); });
     this.el.menuBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
     this._lowSfx = 0; this._vigTimer = 0;
+    { const g = document.createElement('div'); g.className = 'ghost'; this.el.hpBar.insertBefore(g, this.el.hpFill); this.el.hpGhost = g; }   // recent damage drains behind the bar
+    this.el.menuBtn.innerHTML = icon('menu'); for (const b of this.gb) b.rl.querySelector('.ico').innerHTML = icon('reload');
+    this.el.wipe = document.createElement('div'); this.el.wipe.id = 'wipe'; root.appendChild(this.el.wipe);
   }
 
   // ---------------------------------------------------------------- HUD
@@ -59,7 +76,7 @@ export class UI {
   showHud(show) {
     this.hudOn = !!show; this._syncBtn();
     this.el.hud.classList.toggle('hidden', !show);
-    if (!show) { this.setMinimapExpanded(false); this.el.lowhp.classList.remove('on'); this.el.toasts.innerHTML = ''; }
+    if (!show) { clearTimeout(this._padT); this._padWas = 0; this.cache.pad = undefined; this.el.padLock.classList.add('hidden'); this.setMinimapExpanded(false); this.el.lowhp.classList.remove('on'); this.el.toasts.innerHTML = ''; }
   }
 
   updateHud(hud, run = {}) {
@@ -78,7 +95,7 @@ export class UI {
       });
     }
     const hpF = hud.maxHp > 0 ? Math.max(0, Math.min(1, hud.hp / hud.maxHp)) : 0;
-    set('hp', Math.round(hpF * 200), () => { E.hpFill.style.transform = `scaleX(${hpF})`; });
+    set('hp', Math.round(hpF * 200), () => { E.hpFill.style.transform = `scaleX(${hpF})`; E.hpGhost.style.transform = `scaleX(${hpF})`; });
     set('hpt', Math.ceil(hud.hp) + '|' + Math.ceil(hud.maxHp), () => { E.hpTxt.textContent = `${Math.ceil(hud.hp)} / ${Math.ceil(hud.maxHp)}`; });
     const low = hpF < 0.3 && hud.hp > 0;
     set('low', low, (v) => { E.hpBar.classList.toggle('low', v); E.lowhp.classList.toggle('on', v); });
@@ -92,8 +109,17 @@ export class UI {
     set('over', !!hud.overheated, (v) => { E.heatBar.classList.toggle('over', v); E.heatLbl.textContent = v ? 'OVERHEAT' : 'HEAT'; });
 
     set('dn', run.dungeonName, (v) => { E.dName.textContent = v || ''; });
-    set('sc', hud.scrap ?? run.scrap, (v) => { E.dScrap.textContent = '\u2699 ' + (v | 0); });
-    set('lc', run.lootCount, (v) => { E.dLoot.textContent = '\u25C6 ' + (v | 0); });
+    set('sc', hud.scrap ?? run.scrap, (v) => { E.dScrap.innerHTML = icon('scrap') + (v | 0); pop(E.dScrap); });
+    set('lc', run.lootCount, (v) => { E.dLoot.innerHTML = icon('loot') + (v | 0); pop(E.dLoot); });
+
+    // campaign: hostiles left, what this map holds (lit once taken), locked take-off pad
+    set('left', run.remaining == null ? -1 : run.remaining, (v) => { E.dLeft.classList.toggle('hidden', v < 0); if (v >= 0) { E.dLeft.innerHTML = icon('mechs') + v; E.dLeft.classList.toggle('clear', v === 0); } });
+    for (const [k, el, ic] of [['fuelHere', E.dFuel, 'fuel'], ['portHere', E.dPort, 'mechport']]) set(k, run[k] || 'none', (v) => { el.classList.toggle('hidden', v === 'none'); el.classList.toggle('got', v === 'taken'); el.innerHTML = icon(ic); if (v === 'taken') pop(el); });
+    set('pad', run.padLocked ? (run.boss ? 2 : 1) : 0, (v) => {
+      const was = this._padWas; this._padWas = v; clearTimeout(this._padT); E.padLock.classList.toggle('hidden', v !== 1); E.padLock.classList.remove('open');
+      if (v === 1) E.padLock.innerHTML = icon('lock') + 'DESTROY THE BOSS';
+      else if (v === 0 && was) { E.padLock.innerHTML = icon('pad') + 'PAD OPEN'; E.padLock.classList.remove('hidden'); E.padLock.classList.add('open'); this._padT = setTimeout(() => E.padLock.classList.add('hidden'), 4000); }
+    });
 
     // abilities
     this._btn('utility', hud.utility);
@@ -105,8 +131,8 @@ export class UI {
       set('gv' + i, !!g, (v) => { B.el.classList.toggle('hidden', !v); if (!v) B.rl.classList.add('hidden'); });
       if (!g) continue;
       set('gk' + i, g.ids.join(), () => {
-        const u = [...new Set(g.ids)]; B.ico.textContent = u.map(gIcon).join('');
-        B.nm.textContent = u.map(w => (w.startsWith('ab:') ? gName(w).split(' ').pop() : gName(w)).slice(0, 7).toUpperCase()).join('+') + (g.ids.length > 1 && u.length === 1 ? ' x' + g.ids.length : '');
+        const u = [...new Set(g.ids)]; B.ico.innerHTML = u.map(gIcon).join(''); B.ico.classList.toggle('many', u.length > 1);
+        B.nm.textContent = u.map(w => (w.startsWith('ab:') ? gName(w).split(' ').pop() : gName(w)).slice(0, u.length > 1 ? 5 : g.ids.length > 1 ? 7 : 9).toUpperCase()).join('+') + (g.ids.length > 1 && u.length === 1 ? ' x' + g.ids.length : '');
       });
       set('go' + i, !!g.on, (v) => B.el.classList.toggle('on', v));
       const hasBar = g.ammoMax > 0 || g.bar !== undefined;
@@ -120,7 +146,7 @@ export class UI {
     if (b) {
       const f = Math.max(0, Math.min(1, b.hp / b.max));
       set('bf', Math.round(f * 300), () => { E.bossFill.style.transform = `scaleX(${f})`; });
-      set('bn', b.name, (v) => { E.bossName.textContent = (v || 'BOSS').toUpperCase(); });
+      set('bn', (b.name || 'BOSS') + (b.name2 ? ' \u00B7 ' + b.name2 : ''), (v) => { E.bossName.textContent = v.toUpperCase(); });
       set('bt', Math.ceil(b.hp), (v) => { E.bossTxt.textContent = v; });
     }
     // extraction
@@ -132,7 +158,7 @@ export class UI {
   _btn(key, a, isUlt) {
     const B = this.btns[key]; if (!a) return;
     const set = this._set.bind(this);
-    set(key + 'i', a.icon, (v) => { B.ico.textContent = v || '\u2022'; });
+    set(key + 'i', a.id, (v) => { B.ico.innerHTML = icon(v); });
     set(key + 'n', a.name, (v) => { B.nm.textContent = (v || key).toUpperCase().split(' ')[0].slice(0, 9); B.el.title = v || ''; });
     // meter ring: ultimate charge, or shield integrity for the shield projector
     const meter = isUlt || a.id === 'shield';
@@ -146,9 +172,15 @@ export class UI {
     set(key + 'lt', a.locked ? Math.ceil(a.lockT) : 0, (v) => { B.lock.textContent = v > 0 ? v : ''; });
   }
 
-  toast(text, kind = 'info', ms = 2200) {
+  // iris-style cover that clears when a run starts or ends
+  wipe() { const w = this.el.wipe; w.classList.remove('go'); void w.offsetWidth; w.classList.add('go'); }
+  lootToast(it) {
+    const r = RARITY[it.rarity] || RARITY[0], ic = it.type === 'weapon' || it.type === 'system' ? it.base : it.type;
+    this.toast('', 'loot r' + it.rarity, 2000 + it.rarity * 450, `${it.type === 'weapon' || it.type === 'system' ? icon(hasIcon(ic) ? ic : it.type) : compIcon(ic)}<span><small>${r.name}${it.type === 'weapon' && CLASS_LABEL[it.wclass] ? ' ' + CLASS_LABEL[it.wclass] : ''}${isSuper(it) ? ' super' : ''}</small>${esc(it.name)}${this._lvl(it)}</span>`, r.color);
+  }
+  toast(text, kind = 'info', ms = 2200, html = '', color = '') {
     const t = document.createElement('div');
-    t.className = 'toast ' + kind; t.textContent = text;
+    t.className = 'toast ' + kind; if (html) t.innerHTML = html; else t.textContent = text; if (color) t.style.setProperty('--c', color);
     const box = this.el.toasts;
     box.appendChild(t);
     while (box.children.length > 3) box.removeChild(box.firstChild);
@@ -200,7 +232,7 @@ export class UI {
           case 'combat': col = room.cleared ? 'rgba(60,170,90,.65)' : 'rgba(210,60,60,.7)'; break;
           case 'boss': col = room.cleared ? 'rgba(60,170,90,.65)' : 'rgba(230,50,130,.75)'; break;
           case 'loot': col = 'rgba(220,170,40,.65)'; break;
-          case 'exit': case 'start': col = 'rgba(235,222,190,.6)'; break;
+          case 'exit': col = 'rgba(235,222,190,.6)'; break;
           case 'rest': col = 'rgba(140,190,80,.6)'; break;
           default: col = 'rgba(130,112,88,.6)';
         }
@@ -224,8 +256,11 @@ export class UI {
     const explored = (rid) => { const r = mm.roomById.get(rid); return r && r.explored; };
     const dot = (x, z, r, col) => { c.fillStyle = col; c.beginPath(); c.arc(X(x), Z(z), r, 0, 7); c.fill(); };
     const u = Math.max(2, W / 80) * (big ? 1.6 : 1);
-    for (const p of dungeon.exitPads || []) { if (!big && Math.hypot(p.x - ox, p.z - oz) > 60) continue; c.strokeStyle = '#f0c878'; c.lineWidth = 2; c.beginPath(); c.arc(X(p.x), Z(p.z), u * 1.6, 0, 7); c.stroke(); dot(p.x, p.z, u * 0.6, '#f0c878'); }
-    for (const n of dungeon.lootNodes || []) if (!n.taken && explored(n.roomId)) dot(n.x, n.z, u, n.kind === 'vault' ? '#ffffff' : '#ffc030');
+    const mark = (x, z, id, col) => { const q = u * (big ? 1.8 : 8) / 24, px = X(x), py = Z(z); c.fillStyle = 'rgba(14,8,4,.85)'; c.beginPath(); c.arc(px, py, q * 14, 0, 7); c.fill(); c.save(); c.translate(px - q * 12, py - q * 12); c.scale(q, q); c.strokeStyle = col; c.lineWidth = 2; c.stroke(glyph(id)); c.restore(); };
+    for (const p of dungeon.exitPads || []) { if (!big && Math.hypot(p.x - ox, p.z - oz) > 60) continue; const pc = p.locked ? '#ff5a3c' : '#f0c878'; c.strokeStyle = pc; c.lineWidth = 2; c.beginPath(); c.arc(X(p.x), Z(p.z), u * 1.6, 0, 7); if (p.locked) { const q = u * 1.1; c.moveTo(X(p.x) - q, Z(p.z) - q); c.lineTo(X(p.x) + q, Z(p.z) + q); c.moveTo(X(p.x) + q, Z(p.z) - q); c.lineTo(X(p.x) - q, Z(p.z) + q); } c.stroke(); if (!p.locked) dot(p.x, p.z, u * 0.6, pc); }
+    for (const n of dungeon.lootNodes || []) if (!n.taken && explored(n.roomId)) { if (n.kind === 'depot') mark(n.x, n.z, 'depot', '#4aa8ff'); else dot(n.x, n.z, u, n.kind === 'vault' ? '#ffffff' : '#ffc030'); }
+    for (const n of dungeon.fuelNodes || []) if (!n.taken && explored(n.roomId)) mark(n.x, n.z, 'fuel', '#ffb02e');
+    if (dungeon.mechPort && !dungeon.mechPort.taken && explored(dungeon.mechPort.roomId)) mark(dungeon.mechPort.x, dungeon.mechPort.z, 'mechport', '#5fe0c0');
     for (const n of dungeon.repairNodes || []) if (!n.used && explored(n.roomId)) { c.fillStyle = '#5fe07a'; c.fillRect(X(n.x) - u, Z(n.z) - u * 0.35, u * 2, u * 0.7); c.fillRect(X(n.x) - u * 0.35, Z(n.z) - u, u * 0.7, u * 2); }
     if (ents) {
       for (const p of ents.pickups || []) dot(p.x, p.z, u * 0.5, '#a0ffd0');
@@ -276,30 +311,35 @@ export class UI {
       return;
     }
     M.onclick = null;
+    M.dataset.tab = S.screen; M.classList.toggle('stage', true); if (S.screen !== 'game') M._tab = '';
     if (S.screen === 'mode') return this._renderMode(M);
     if (S.screen === 'pick') return this._renderPick(M);
     if (p.owned && !p.owned.includes(S.chassis)) S.chassis = p.owned[0];
     if (p.openDungeons && !p.openDungeons.includes(S.dungeon)) S.dungeon = p.openDungeons[0];
-    const tabs = [['mech', 'MECH'], ['dungeon', 'DUNGEON'], ['loadout', 'LOADOUT'], ['systems', 'DEVICES']];
+    const tabs = [['mech', 'MECH'], ['dungeon', p.camp ? 'MAP' : 'DUNGEON'], ['loadout', 'LOADOUT'], ['systems', 'DEVICES']];
     M.innerHTML = '';
     const tabBar = document.createElement('div'); tabBar.className = 'tabs';
     tabs.forEach(([id, label]) => { const t = document.createElement('div'); t.className = 'tab' + (S.tab === id ? ' on' : ''); t.textContent = label; if ((id === 'loadout' || id === 'systems') && S.profile && S.profile.stash.some(x => x.isNew && ((x.type === 'system') === (id === 'systems')))) { const d = document.createElement('i'); d.className = 'ndot'; t.appendChild(d); } this._on(t, () => { S.tab = id; S.sel = null; this._renderMenu(); }); tabBar.appendChild(t); });
     const topRow = document.createElement('div'); topRow.className = 'topRow'; topRow.appendChild(tabBar); M.appendChild(topRow);
     const head = document.createElement('div'); head.className = 'head';
-    const titles = { mech: 'SELECT CHASSIS', dungeon: 'SELECT TARGET', loadout: 'MECH LOADOUT', systems: 'DEVICES' };
-    head.innerHTML = `<b>${titles[S.tab]}</b><span>\u2699 ${p.scrap | 0}</span>`;
+    head.innerHTML = `<b></b><span>${icon('scrap')}${p.scrap | 0}</span>`;
     topRow.appendChild(head);
-    const isRow = S.tab === 'mech' || S.tab === 'dungeon';
-    const sc = document.createElement('div'); sc.className = 'scroll' + (S.tab === 'mech' ? ' row' : S.tab === 'dungeon' ? ' row three' : '');
+    if (p.camp && S.tab === 'dungeon') { M.dataset.tab = 'map'; const fresh = M._tab !== 'map'; renderMap(this, M); if (fresh) { M.classList.remove('enter'); void M.offsetWidth; M.classList.add('enter'); } M._tab = 'map'; return; }
+    const isRow = S.tab === 'dungeon';
+    const sc = document.createElement('div'); sc.className = S.tab === 'mech' ? 'mstage' : 'scroll' + (isRow ? ' row three' : ' side');
+    M.dataset.tab = S.tab; this._preview(S.chassis, weaponItems(p, S.chassis).map(w => (w ? w.base : null)), S.tab === 'mech' ? -0.06 : S.tab === 'dungeon' ? 0 : -0.335);
     if (isRow) { const wrap = document.createElement('div'); wrap.className = 'rowwrap'; wrap.appendChild(sc); M.appendChild(wrap); this._rowScroll(sc, wrap); } else M.appendChild(sc);
     if (S.tab === 'mech') this._tabMech(sc); else if (S.tab === 'dungeon') this._tabDungeon(sc); else if (S.tab === 'systems') this._tabSystems(sc); else this._tabLoadout(sc);
     const ch = CHASSIS[S.chassis], dg = DUNGEONS[S.dungeon];
     const dep = document.createElement('div'); dep.className = 'deploy'; dep.textContent = 'DEPLOY';
     this._on(dep, () => { p.lastChassis = S.chassis; p.lastDungeon = S.dungeon; this.h.onStart && this.h.onStart(S.chassis, S.dungeon); });
     const foot = document.createElement('div'); foot.className = 'foot';
-    const sum = document.createElement('div'); sum.className = 'sum'; sum.textContent = `${ch.name} \u2192 ${dg.name}`;
-    foot.append(sum, dep); M.appendChild(foot);
-    sc.scrollTop = prevScroll; sc.scrollLeft = prevLeft;
+    const sum = document.createElement('div'); sum.className = 'sum'; sum.innerHTML = `<b>${esc(ch.name)}</b> to ${esc(dg.name)}`;
+    if (p.camp) { sum.innerHTML = mechTag(S.chassis, mechOf(p, S.chassis)); const map = document.createElement('div'); map.className = 'deploy'; map.innerHTML = 'STAR MAP'; this._on(map, () => { S.tab = 'dungeon'; S.sel = null; this._renderMenu(); }); foot.append(sum, map); }
+    else foot.append(sum, dep);
+    M.appendChild(foot);
+    const se = M.querySelector('.scroll'); if (se && M._tab === S.tab) { se.scrollTop = prevScroll; se.scrollLeft = prevLeft; }
+    if (M._tab !== S.tab) { M.classList.remove('enter'); void M.offsetWidth; M.classList.add('enter'); } M._tab = S.tab;
   }
 
   // mouse-only PCs: wheel -> sideways scroll, click-drag panning, and edge arrows (touch scrolling is untouched)
@@ -331,37 +371,32 @@ export class UI {
     requestAnimationFrame(() => { upd(); requestAnimationFrame(upd); }); setTimeout(upd, 120);
   }
 
+  // MECH: roster rail on the left, the live mech in the middle (hangar.js draws it behind the menu), its sheet on the right
   _tabMech(sc) {
-    const S = this.state;
-    for (const id of Object.keys(CHASSIS)) {
-      if (S.profile.owned && !S.profile.owned.includes(id)) continue;
-      const card = this._mechCard(id, computeStats(id, enabledItems(S.profile, id)).mods);
-      this._on(card, () => { S.chassis = id; this._renderMenu(); });
-      sc.appendChild(card);
-    }
+    const S = this.state, ids = Object.keys(CHASSIS).filter(id => !S.profile.owned || S.profile.owned.includes(id));
+    const mech = (id) => mechOf(S.profile, id);
+    this._mechStage(sc, ids, S.chassis, computeStats(S.chassis, enabledItems(S.profile, S.chassis), undefined, undefined, mech(S.chassis)).mods, mech, (id) => { S.chassis = id; this._renderMenu(); });
   }
-  _mechCard(id, mods) {
-    const S = this.state, maxHp = 520, maxSpd = 9, maxHeat = 120, maxCool = 18;
-    {
-      const c = CHASSIS[id];
-      const card = document.createElement('div'); card.className = 'card' + (S.chassis === id && S.screen !== 'pick' ? ' sel' : '');
-      const col = hex(c.color), acc = hex(c.accent);
-      const st = (lab, val, frac) => `<div class="stat" style="color:${acc}"><small>${lab}</small>${val}<i><u style="width:${Math.round(frac * 100)}%"></u></i></div>`;
-      card.innerHTML = `<h3 style="color:${acc}">${c.name}<small>${esc(c.role)}</small></h3>
-        <p>${esc(c.blurb)}</p>
-        <div class="stats">${st('HULL', Math.round(c.hp * mods.hpMult), c.hp / maxHp)}${st('SPEED', (c.speed * mods.speedMult).toFixed(1), c.speed / maxSpd)}${st('HEAT', Math.round(c.heatCap * mods.heatCapMult), c.heatCap / maxHeat)}${st('COOL', Math.round(c.cool * mods.coolMult), c.cool / maxCool)}</div>
-        <div class="tags"><span class="tag">STARTS WITH</span>${c.weapons.map(w => `<span class="tag w">${esc(WEAPON_NAMES[w] || w)}</span>`).join('')}${c.ultimate ? `<span class="tag w">\u2605 ${esc(SUPER_NAMES[c.ultimate] || c.ultimate)}</span>` : ''}</div>
-        <div class="tags">${[c.utility, c.offense, c.ultimate].filter(Boolean).map(a => `<span class="tag">${ABIL[a] ? ABIL[a][1] + ' ' + ABIL[a][0] : esc(a)}</span>`).join('')}</div>
-        <div class="tags">${c.crew.map(n => `<span class="tag c">${esc(n)}</span>`).join('')}</div>`;
-      card.style.borderLeft = `4px solid ${col}`;
-      return card;
+  _mechStage(sc, ids, cur, mods, mechFor, pick) {
+    const rar = (id) => RARITY[mechRarity(id, mechFor(id))];
+    const rail = document.createElement('div'); rail.className = 'chips scroll';
+    for (const id of ids) {
+      const c = CHASSIS[id], b = document.createElement('div'); b.className = 'chip' + (id === cur ? ' on' : ''); b.style.setProperty('--c', rar(id).color);
+      b.innerHTML = `<b>${esc(c.name)}</b><small><em>${rar(id).name}</em> ${esc(c.role)}</small>`; this._on(b, () => pick(id)); rail.appendChild(b);
     }
+    const c = chassisFor(cur, mechFor(cur)), d = document.createElement('div'); d.className = 'mdetail'; d.style.setProperty('--c', hex(c.accent));
+    const st = (ic, lab, val, frac) => `<div class="sbar">${icon(ic)}<span>${lab}</span><i><u style="width:${Math.round(Math.min(1, frac) * 100)}%"></u></i><b>${val}</b></div>`;
+    const kit = [...c.weapons.map(w => [w, WEAPON_NAMES[w] || w]), ...[c.utility, c.offense, c.ultimate].filter(Boolean).map(a => [a, ABIL[a] || SUPER_NAMES[a] || a, a === c.ultimate])];
+    d.innerHTML = `<h2>${esc(c.name)}</h2><div class="role"><span class="rtag" style="--c:${rar(cur).color}">${rar(cur).name}</span>${esc(c.role)}</div><p>${esc(c.blurb)}</p>
+      <div class="sbars">${st('hull', 'HULL', Math.round(c.hp * mods.hpMult), c.hp * mods.hpMult / 700)}${st('speed', 'SPEED', (c.speed * mods.speedMult).toFixed(1), c.speed * mods.speedMult / 13.5)}${st('heat', 'HEAT', Math.round(c.heatCap * mods.heatCapMult), c.heatCap * mods.heatCapMult / 160)}${st('cooling', 'COOL', Math.round(c.cool * mods.coolMult), c.cool * mods.coolMult / 26)}</div>
+      <div class="kit">${kit.map(([i, n, u]) => `<div class="k${u ? ' u' : ''}">${icon(i)}<span>${esc(n)}</span></div>`).join('')}</div>`;
+    sc.append(rail, d);
   }
 
   // stats + weight budget for the chassis with its currently enabled components (live: every toggle re-renders it)
   _statBox(sc) {
-    const S = this.state, p = S.profile, ch = CHASSIS[S.chassis];
-    const st = computeStats(S.chassis, enabledItems(p, S.chassis), weaponItems(p, S.chassis), superItem(p, S.chassis)), mods = st.mods, pc = (v) => Math.round(v * 100);
+    const S = this.state, p = S.profile, mech = mechOf(p, S.chassis), ch = chassisFor(S.chassis, mech);
+    const st = computeStats(S.chassis, enabledItems(p, S.chassis), weaponItems(p, S.chassis), superItem(p, S.chassis), mech), mods = st.mods, pc = (v) => Math.round(v * 100);
     const box = document.createElement('div'); box.className = 'heatbox';
     const fill = Math.min(1, st.weight / (st.maxWeight * 1.5)), mark = 1 / 1.5;
     const warn = st.over ? `<div class="wwarn">\u26A0 OVERWEIGHT +${pc(st.load - 1)}%  \u2014  SPEED AND TURN \u2212${pc(st.pen)}%${st.pen >= 1 ? '  (IMMOBILE)' : ''}</div>` : '';
@@ -375,15 +410,12 @@ export class UI {
   }
 
   _tabDungeon(sc) {
-    const S = this.state, best = S.profile.bestRuns || {};
+    const S = this.state;
     for (const id of Object.keys(DUNGEONS)) {
-      const d = DUNGEONS[id], locked = !!(S.profile.openDungeons && !S.profile.openDungeons.includes(id));
-      const card = document.createElement('div'); card.className = 'card' + (S.dungeon === id ? ' sel' : ''); if (locked) card.style.opacity = '.45';
-      const b = best[id];
-      const diff = '\u25C6'.repeat(d.lootTierBase) + '\u25C7'.repeat(3 - d.lootTierBase);
-      card.innerHTML = `<h3>${esc(d.name)}<small>${esc(d.kind)}</small></h3><p>${esc(d.blurb)}</p>
-        <div class="tags"><span class="tag">${d.size ? (d.size[0] - d.size[1]) + '-' + (d.size[0] + d.size[1]) : d.rooms} ROOMS</span>${locked ? '<span class="tag c">\u{1F512} EXTRACT FROM THE PREVIOUS SITE</span>' : ''}<span class="tag">LOOT ${diff}</span>${b != null ? `<span class="tag c">BEST ${typeof b === 'object' ? esc(JSON.stringify(b)) : esc(b)}</span>` : ''}</div>`;
-      card.style.borderLeft = `4px solid ${hex(d.theme.trim)}`;
+      const d = DUNGEONS[id], locked = !!(S.profile.openDungeons && !S.profile.openDungeons.includes(id)), n = d.size ? d.size[0] : d.rooms;
+      const card = document.createElement('div'); card.className = 'card site' + (S.dungeon === id ? ' sel' : '') + (locked ? ' lockd' : ''); card.style.setProperty('--c', hex(d.theme.trim));
+      card.innerHTML = `${sitePlan(n, d.seed || n)}<h3>${esc(d.name)}</h3><div class="role">${esc(d.kind)}</div><p>${esc(d.blurb)}</p>
+        <div class="facts"><span>${icon('room')}${d.size ? (d.size[0] - d.size[1]) + '\u2013' + (d.size[0] + d.size[1]) : d.rooms} rooms</span><span class="lt">${icon('loot')}${[1, 2, 3].map(i => `<i class="${i <= d.lootTierBase ? 'on' : ''}"></i>`).join('')}</span></div>${locked ? `<div class="lk">${icon('lock')}Extract from the previous site first</div>` : ''}`;
       if (!locked) this._on(card, () => { S.dungeon = id; this._renderMenu(); });
       sc.appendChild(card);
     }
@@ -394,37 +426,46 @@ export class UI {
     const S = this.state; M.innerHTML = '';
     const saved = !!(this.h.onRogueInfo && this.h.onRogueInfo().saved);
     const wrap = document.createElement('div'); wrap.className = 'modes';
-    const mk = (title, sub, text, btns) => {
-      const c = document.createElement('div'); c.className = 'card';
-      c.innerHTML = `<h3>${title}<small>${sub}</small></h3><p>${text}</p>`;
-      const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:1.6cqh;justify-content:center;flex-wrap:wrap';
-      for (const [t, cls, fn] of btns) { const b = document.createElement('div'); b.className = 'btn ' + cls; b.style.flex = '0 1 auto'; b.style.minWidth = '16cqh'; b.textContent = t; this._on(b, fn); row.appendChild(b); }
+    const mk = (title, sub, text, btns, cls) => {
+      const c = document.createElement('div'); c.className = 'card ' + cls;
+      c.innerHTML = `<div class="role">${sub}</div><h3>${title}</h3><p>${text}</p>`;
+      const row = document.createElement('div'); row.className = 'mrow';
+      for (const [t, bc, fn] of btns) { const b = document.createElement('div'); b.className = 'btn ' + bc; b.textContent = t; this._on(b, fn); row.appendChild(b); }
       c.appendChild(row); return c;
     };
-    const btns = [[saved ? 'NEW RUN (REPLACES SAVE)' : 'NEW RUN', 'solid', () => { S.choices = (this.h.onRogueNew && this.h.onRogueNew()) || []; S.screen = 'pick'; this._renderMenu(); }]];
-    if (saved) btns.unshift(['CONTINUE RUN', 'solid', () => { const p = this.h.onRogueContinue && this.h.onRogueContinue(); if (p) { S.chassis = (p.owned && p.owned[0]) || p.lastChassis; S.dungeon = p.lastDungeon || 'outpost'; S.screen = 'game'; S.tab = 'mech'; this.showMenu(p); } }]);
-    wrap.appendChild(mk('ROGUELITE RUN', 'MAIN MODE', 'Pick one of three mechs with minimum equipment. Delve, extract, and build up what you find. If your mech is lost, the run is over.', btns));
-    wrap.appendChild(mk('ARMORY', 'FREE PLAY', 'Your permanent collection: every mech, your whole stash and loadouts.', [['ENTER ARMORY', '', () => { const p = this.h.onArmory && this.h.onArmory(); S.screen = 'game'; this.showMenu(p || S.profile); }]]));
+    const start = () => { S.choices = (this.h.onRogueNew && this.h.onRogueNew()) || []; S.pick = S.choices[0]; S.screen = 'pick'; this._renderMenu(); };
+    const btns = [[saved ? 'NEW RUN' : 'START A RUN', saved ? '' : 'solid', (e) => {
+      if (saved && !S.confirmNew) { S.confirmNew = true; e.currentTarget.textContent = 'REPLACE SAVED RUN?'; return; }   // one extra tap before a saved run is thrown away
+      S.confirmNew = false; start();
+    }]];
+    S.confirmNew = false;
+    if (saved) btns.unshift(['CONTINUE', 'solid', () => { const p = this.h.onRogueContinue && this.h.onRogueContinue(); if (p) { S.chassis = (p.owned && p.owned[0]) || p.lastChassis; S.dungeon = p.lastDungeon || 'outpost'; S.screen = 'game'; S.tab = p.camp ? 'dungeon' : 'mech'; this.showMenu(p); } }]);
+    wrap.appendChild(mk('THREE WORLDS', 'CAMPAIGN', 'Pick a route. Take the fuel. Beat the last boss.', btns, 'main'));
+    wrap.appendChild(mk('ARMORY', 'FREE PLAY', 'Every mech and your permanent stash.', [['ENTER ARMORY', '', () => { const p = this.h.onArmory && this.h.onArmory(); S.screen = 'game'; this.showMenu(p || S.profile); }]], ''));
     M.appendChild(wrap);
+    this._preview(CHASSIS[S.chassis] ? S.chassis : 'bulwark', null, -0.24);
   }
   _renderPick(M) {
     const S = this.state; M.innerHTML = '';
-    const head = document.createElement('div'); head.className = 'head'; head.style.cssText = 'flex:none;margin-bottom:2cqh;padding-right:9cqh'; head.innerHTML = '<b>CHOOSE YOUR MECH</b><span>1 OF 3</span>'; M.appendChild(head);
-    const row = document.createElement('div'); row.className = 'picks';
-    for (const id of S.choices || []) {
-      const card = this._mechCard(id, computeStats(id, []).mods);
-      this._on(card, () => { const p = this.h.onRoguePick && this.h.onRoguePick(id); S.chassis = id; S.dungeon = 'outpost'; S.screen = 'game'; S.tab = 'mech'; this.showMenu(p || S.profile); });
-      row.appendChild(card);
-    }
-    M.appendChild(row);
+    if (!S.choices.includes(S.pick)) S.pick = S.choices[0];
+    const top = document.createElement('div'); top.className = 'topRow'; top.innerHTML = '<div class="head"><b>CHOOSE YOUR MECH</b></div>'; M.appendChild(top);
+    const st = document.createElement('div'); st.className = 'mstage'; M.appendChild(st);
+    this._mechStage(st, S.choices, S.pick, computeStats(S.pick, []).mods, () => null, (id) => { S.pick = id; this._renderMenu(); });
     const foot = document.createElement('div'); foot.className = 'foot';
-    const back = document.createElement('div'); back.className = 'btn'; back.textContent = 'BACK'; this._on(back, () => { S.screen = 'mode'; this._renderMenu(); }); foot.appendChild(back);
-    M.appendChild(foot);
+    const back = document.createElement('div'); back.className = 'btn back'; back.textContent = 'BACK'; this._on(back, () => { S.screen = 'mode'; this._renderMenu(); });
+    const sum = document.createElement('div'); sum.className = 'sum';
+    const go = document.createElement('div'); go.className = 'deploy'; go.textContent = 'TAKE ' + CHASSIS[S.pick].name;
+    this._on(go, () => { const id = S.pick, p = this.h.onRoguePick && this.h.onRoguePick(id); S.chassis = id; S.dungeon = 'outpost'; S.screen = 'game'; S.tab = p && p.camp ? 'dungeon' : 'mech'; this.showMenu(p || S.profile); });
+    foot.append(back, sum, go); M.appendChild(foot);
+    this._preview(S.pick, null, -0.06);
   }
+  // hangar.js draws the mech behind the menu; weapons null = the chassis' stock guns
+  _preview(cid, weapons, offset) { this.h.onPreview && this.h.onPreview(cid, weapons || CHASSIS[cid].weapons, offset); }
+  wantsStage() { return this.state.titleSeen; }
 
   // ---- menu panel: settings, abandon, debug
   togglePause() { if (!this.el.pause.classList.contains('hidden')) this.closePause(); else if (!this.el.menuBtn.classList.contains('hidden')) this.openPause(); }
-  openPause() { this.pauseMsg = ''; this.h.onPause && this.h.onPause(true); this.el.pause.classList.remove('hidden'); this._renderPause(); }
+  openPause() { this.pauseMsg = ''; this._confirmAb = false; this.h.onPause && this.h.onPause(true); this.el.pause.classList.remove('hidden'); this._renderPause(); }
   closePause(silent) { if (this.el.pause.classList.contains('hidden')) return; this.el.pause.classList.add('hidden'); if (!silent) this.h.onPause && this.h.onPause(false); }
   _renderPause() {
     const P = this.el.pause, h = this.h, S = this.state, st = (h.getSettings && h.getSettings()) || {};
@@ -445,14 +486,17 @@ export class UI {
       const r = row('VOLUME'); const rg = document.createElement('input'); rg.type = 'range'; rg.min = 0; rg.max = 100; rg.value = Math.round((st.volume == null ? 0.6 : st.volume) * 100);
       rg.addEventListener('input', () => h.onSetting && h.onSetting('volume', rg.value / 100)); rg.addEventListener('click', (e) => e.stopPropagation()); r.appendChild(rg);
       const m = row('MUSIC'); const mb = btn(m, st.music === false ? 'OFF' : 'ON', st.music === false ? '' : 'solid', () => { h.onSetting && h.onSetting('music', st.music === false); this._renderPause(); });
+      const opt = (label, key, opts) => { const r = row(label), seg = document.createElement('div'); seg.className = 'seg'; for (const [v, t] of opts) { const b = btn(r, t, st[key] === v ? 'solid' : '', () => { h.onSetting && h.onSetting(key, v); this._renderPause(); }); seg.appendChild(b); } r.appendChild(seg); };
+      opt('GRAPHICS', 'gfx', [['auto', 'AUTO'], ['low', 'LOW'], ['medium', 'MEDIUM'], ['high', 'HIGH']]);
+      opt('SCREEN SHAKE', 'shake', [[1, 'FULL'], [0.4, 'REDUCED'], [0, 'OFF']]);
+      if (navigator.vibrate) opt('VIBRATION', 'buzz', [[true, 'ON'], [false, 'OFF']]);
       if (inRun) {
-        sec('RUN');
-        const a = row(); const ab = btn(a, 'ABANDON RUN', 'rd', () => { if (!this._confirmAb) { this._confirmAb = true; ab.textContent = 'TAP AGAIN TO ABANDON'; return; } this._confirmAb = false; this.closePause(true); h.onAbandon && h.onAbandon(); });
-        const rg2 = this.state.profile && this.state.profile.rogue;
-        note(rg2 ? 'Abandoning ends the roguelite run: the mech and everything it carries is lost.' : 'Abandoning leaves the dungeon at once. Loot collected this run is lost; half the scrap is kept.');
+        if (S.profile && S.profile.camp) abortCard(this, body);
+        else { sec('RUN'); const a = row(); const ab = btn(a, 'ABANDON RUN', 'rd', () => { if (!this._confirmAb) { this._confirmAb = true; ab.textContent = 'TAP AGAIN TO ABANDON'; return; } this._confirmAb = false; this.closePause(true); h.onAbandon && h.onAbandon(); });
+        note('Loot from this run is lost; half the scrap is kept.'); }
       } else if (S.screen === 'game') {
         sec('MODE'); const a = row(); btn(a, 'MODE SELECT', '', () => { this.closePause(); h.onModeSelect && h.onModeSelect(); });
-        note('A roguelite run is saved automatically and can be continued from the mode screen.');
+        note('Runs save automatically.');
       }
     } else {
       note('Debug tools change the active profile (roguelite run or armory). They apply immediately.');
@@ -478,16 +522,17 @@ export class UI {
     P.__ui = this;
   }
 
+  _lvl(it) { return it.lvl ? ` <b class="lvl">+${it.lvl}</b>` : ''; }
   _itemHtml(it, compact) {
     const r = RARITY[it.rarity] || RARITY[0], ct = COMP_TYPES[it.type];
     const sp = it.special ? `<div class="sp" style="color:${r.color}">\u2605 ${esc(it.special.name)}<small>${esc(it.special.desc)}</small></div>` : '';
     const kind = it.type === 'weapon' ? `<span style="color:${CLASS_COL[it.wclass] || '#ccc'}">${CLASS_LABEL[it.wclass] || ''}</span> ${isSuper(it) ? '<span class="stag">SUPER</span> ' : ''}${esc((SUPER_NAMES[it.base] || WEAPON_NAMES[it.base] || 'Weapon').toUpperCase())}` : esc((ct ? ct.name : it.type).toUpperCase());
-    return `<div class="nm" style="color:${r.color}">${esc(it.name)}</div><div class="sub">${r.name.toUpperCase()} ${kind} \u00B7 ${it.weight}t${compact ? '' : ' \u00B7 \u2699' + (it.value | 0)}</div><div class="mt">${statLines(it.stats).join('  ')}</div>${it.type === 'system' && SYSTEMS[it.base] ? `<div class="sub">${esc(SYSTEMS[it.base].desc)}</div>` : ''}${sp}`;
+    return `<div class="nm" style="color:${r.color}">${it.type === 'weapon' || it.type === 'system' ? icon(it.base) : compIcon(it.type)} ${esc(it.name)}${this._lvl(it)}</div><div class="sub">${r.name.toUpperCase()} ${kind} \u00B7 ${it.weight}t${compact ? '' : ' \u00B7 \u2699' + (it.value | 0)}</div><div class="mt">${statLines(it.stats, it.base).join('  ')}</div>${it.type === 'system' && SYSTEMS[it.base] ? `<div class="sub">${esc(SYSTEMS[it.base].desc)}</div>` : ''}${sp}`;
   }
 
   // LOADOUT: stat box, heat panel, weapon groups, then one collapsible dropdown per component type (enable one or more owned parts)
   _tabLoadout(sc) {
-    const S = this.state, p = S.profile, ch = CHASSIS[S.chassis], cid = S.chassis;
+    const S = this.state, p = S.profile, cid = S.chassis, ch = chassisFor(cid, mechOf(p, cid));
     const gone = sanitizeWeapons(p, cid);   // an adapter/rig was switched off in SYSTEMS: weapons that no longer fit go back to the stash
     if (gone.length) { S.note = `${gone.map(w => w.name).join(', ')} unequipped: no longer mountable on ${ch.name} (system disabled)`; this.h.onSave && this.h.onSave(); }
     const grp = syncGroups(p, cid), wi = weaponItems(p, cid), sysIds = sysIdsOf(p, cid);
@@ -497,7 +542,7 @@ export class UI {
     const open = S.open || (S.open = {});
     const mkHead = (key, title, info) => {
       const h = document.createElement('div'); h.className = 'dhead' + (open[key] ? ' open' : '');
-      h.innerHTML = `<span class="ar">${open[key] ? '\u25BE' : '\u25B8'}</span><b>${esc(title)}</b>${this.state.profile.stash.some(x => x.isNew && x.type === (key === 'weapons' ? 'weapon' : key)) ? '<i class="ndot"></i>' : ''}<em>${info}</em>`;
+      h.innerHTML = `<span class="ar">${open[key] ? '\u25BE' : '\u25B8'}</span>${compIcon(key === 'weapons' ? 'weapon' : key)}<b>${esc(title)}</b>${this.state.profile.stash.some(x => x.isNew && x.type === (key === 'weapons' ? 'weapon' : key)) ? '<i class="ndot"></i>' : ''}<em>${info}</em>`;
       this._on(h, () => { open[key] = !open[key]; this._renderMenu(); }); sc.appendChild(h);
     };
     this._weaponsSection(sc, mkHead, open, grp, wi, sysIds);
@@ -566,7 +611,7 @@ export class UI {
     for (const it of list) this._weaponRow(sc, it, locs.get(it.id), grp, wi, sysIds);
     [ch.offense && 'ab:' + ch.offense].forEach((w) => { if (!w) return;
       const row = document.createElement('div'); row.className = 'grow';
-      const nm = document.createElement('div'); nm.className = 'gn'; nm.textContent = `${gIcon(w)} ${gName(w)} \u00B7 group`; row.appendChild(nm);
+      const nm = document.createElement('div'); nm.className = 'gn'; nm.innerHTML = `${gIcon(w)} ${esc(gName(w))} group`; row.appendChild(nm);
       for (let g = 1; g <= 4; g++) { const b = document.createElement('div'); b.className = 'gbtn' + (grp[nw] === g ? ' on' : ''); b.textContent = g; this._on(b, () => { grp[nw] = g; this.h.onSave && this.h.onSave(); this._renderMenu(); }); row.appendChild(b); }
       sc.appendChild(row);
     });
@@ -641,7 +686,7 @@ export class UI {
         out.push(row('Fire rate', `${f(W.rate * (1 + rm))}/s${dl(rm)} <small>base ${f(W.rate)}</small>`));
         out.push(row('Dmg/sec (approx)', f(W.dmg * (1 + dm) * n * W.rate * (1 + rm))));
         out.push(row('Range', `${f(W.range * (1 + gm))}m${dl(gm)} <small>base ${f(W.range)}</small>`));
-        out.push(row('Heat/shot', `${f(W.heat * 2 * (1 + hm))}${dl(hm, true)} <small>base ${f(W.heat * 2)}</small>`));
+        out.push(row('Heat/shot', `${(W.heat * 2 * (1 + hm)).toFixed(1)}${dl(hm, true)} <small>base ${(W.heat * 2).toFixed(1)}</small>`));
         if (W.ammo) out.push(row('Ammo', `${W.ammo} rounds \u00B7 ${W.reloadT}s reload`));
         const notes = [W.pierce ? `pierces ${W.pierce}` : '', W.chain ? `chains to ${W.chain} more (${W.chainR}m)` : '', W.aoe ? `blast radius ${W.aoe}m` : '', W.homing ? 'homing' : '', W.lob ? 'lobbed shell' : '', W.linger ? `leaves a ${W.linger.r}m ${W.linger.slow ? 'slowing ' : ''}pool (${W.linger.dps} dps, ${W.linger.life}s)` : '', n > 1 ? `${n} projectiles per shot` : ''].filter(Boolean);
         if (notes.length) out.push(row('Projectile', esc(notes.join(' \u00B7 '))));
@@ -656,11 +701,11 @@ export class UI {
   _tabSystems(sc) {
     const S = this.state, p = S.profile, cid = S.chassis, ct = COMP_TYPES.system;
     const owned = p.stash.filter(x => x.type === 'system'), lo = ((p.loadouts || {})[cid] || {}).system || [];
-    const st = computeStats(cid, enabledItems(p, cid), weaponItems(p, cid), superItem(p, cid));
+    const st = computeStats(cid, enabledItems(p, cid), weaponItems(p, cid), superItem(p, cid), mechOf(p, cid));
     let heat = 0; for (const se of st.sys) if (SYSTEMS[se.id]) heat += SYSTEMS[se.id].heat * se.heatMul;
     if (S.note) { const n = document.createElement('div'); n.className = 'note'; n.textContent = '\u26A0 ' + S.note; sc.appendChild(n); S.note = null; }
     const h2 = document.createElement('div'); h2.className = 'sect'; h2.textContent = `DEVICES \u2014 ${lo.length}/${ct.max} RUNNING \u00B7 POWER DRAW +${heat.toFixed(1)} HEAT/s  (found in crates, caches and vaults; drawn constantly during a run)`; sc.appendChild(h2);
-    this._heatPanel(sc, CHASSIS[cid], syncGroups(p, cid), null, st);
+    this._heatPanel(sc, chassisFor(cid, mechOf(p, cid)), syncGroups(p, cid), null, st);
     if (!owned.length) { const n = document.createElement('div'); n.className = 'empty-note'; n.textContent = 'No devices yet. Delve and extract with loot.'; sc.appendChild(n); return; }
     sc.appendChild(this._rarSelect('system'));
     const mr = this._minRar('system'), shown = owned.filter(x => x.rarity >= mr || lo.includes(x.id));
@@ -670,7 +715,7 @@ export class UI {
       const on = lo.includes(it.id), elsewhere = on ? null : enabledOn(p, it.id), r = RARITY[it.rarity] || RARITY[0], def = SYSTEMS[it.base] || {};
       const row = document.createElement('div'); row.className = 'crow' + (on ? ' on' : '') + (S.sel === it.id ? ' sel' : ''); row.style.borderLeftColor = r.color;
       const body = document.createElement('div'); body.className = 'cb';
-      body.innerHTML = this._dot(it) + `<div class="nm" style="color:${r.color}">${def.icon || ''} ${esc(it.name)}</div><div class="sub">${r.name.toUpperCase()} DEVICE \u00B7 ${it.weight}t \u00B7 heat +${((def.heat || 0) * (1 + ((it.stats || {}).sysHeat || 0))).toFixed(1)}/s</div><div class="mt">${statLines(it.stats).join('  ')}</div><div class="sub">${esc(def.desc || '')}</div>` + (elsewhere ? `<div class="sub">enabled on ${esc(CHASSIS[elsewhere] ? CHASSIS[elsewhere].name : elsewhere)} \u2014 enabling here moves it</div>` : '');
+      body.innerHTML = this._dot(it) + `<div class="nm" style="color:${r.color}">${icon(it.base)} ${esc(it.name)}${this._lvl(it)}</div><div class="sub">${r.name.toUpperCase()} DEVICE \u00B7 ${it.weight}t \u00B7 heat +${((def.heat || 0) * (1 + ((it.stats || {}).sysHeat || 0))).toFixed(1)}/s</div><div class="mt">${statLines(it.stats, it.base).join('  ')}</div><div class="sub">${esc(def.desc || '')}</div>` + (elsewhere ? `<div class="sub">enabled on ${esc(CHASSIS[elsewhere] ? CHASSIS[elsewhere].name : elsewhere)} \u2014 enabling here moves it</div>` : '');
       const tg = document.createElement('div'); tg.className = 'tgl' + (on ? ' on' : ''); tg.textContent = on ? 'ON' : 'OFF';
       this._on(tg, () => { this._seen(it); const res = this.h.onToggle && this.h.onToggle(cid, it.id); if (res && !res.ok) S.note = res.reason; this._renderMenu(); });
       row.append(body, tg);
@@ -691,21 +736,21 @@ export class UI {
     const on = (k, d) => (sim[k] === undefined ? d : sim[k]);
     const cool0 = (ch.cool + stc.coolAdd) * mods.coolMult, cap = ch.heatCap * mods.heatCapMult;
     const WCOL = ['#e8742a', '#f0a030', '#d9502a', '#ffcf60'], items = [];
-    items.push({ k: 'move', label: 'MOVE', icon: '\u{1F463}', col: '#a8946c', def: true, kind: 'move' });
+    items.push({ k: 'move', label: 'MOVE', icon: icon('move'), col: '#a8946c', def: true, kind: 'move' });
     for (let g = 1; g <= 4; g++) {
       const ws = (stc.weapons || []).filter((w, i) => w && grp[i] === g); if (!ws.length) continue;   // equipped weapons only, with their item modifiers
       items.push({ k: 'g' + g, label: 'G' + g, icon: gIcon(ws[0].id), col: WCOL[g - 1], def: true, kind: 'weapon', ws: ws.filter(w => WEAPONS[w.id]).map(w => ({ d: WEAPONS[w.id], rm: w.rateMult || 1, hm: w.heatMult || 1 })), tip: ws.map(w => gName(w.id)).join(' + ') });
     }
-    for (const se of (stc.sys || [])) if (SYSTEMS[se.id]) { const id = se.id; items.push({ k: 's' + id, label: SYSTEMS[id].name.replace(/^Radar: /, 'Radar ').replace('Chassis ', '').replace('Overclocked ', '').replace('Drive ', '').replace('Targeting Computer', 'Targeting').replace('Health Reader', 'Reader'), icon: SYSTEMS[id].icon, col: '#8fb86a', def: true, kind: 'sys', heat: SYSTEMS[id].heat * se.heatMul }); }
+    for (const se of (stc.sys || [])) if (SYSTEMS[se.id]) { const id = se.id; items.push({ k: 's' + id, label: SYSTEMS[id].name.replace(/^Radar: /, 'Radar ').replace('Chassis ', '').replace('Overclocked ', '').replace('Drive ', '').replace('Targeting Computer', 'Targeting').replace('Health Reader', 'Reader'), icon: icon(id), col: '#8fb86a', def: true, kind: 'sys', heat: SYSTEMS[id].heat * se.heatMul }); }
     for (const id of [ch.utility, ch.offense, stc.superId]) {
       const a = id && ABILITIES[id]; if (!a) continue;
       if (id === 'shield' && !stc.sh.max) continue;
       const heat = id === 'shield' ? stc.sh.heat : (a.upkeep || 0) + (a.pulseHeat && a.interval ? a.pulseHeat / a.interval : 0);
-      if (id === 'coolantBurst') items.push({ k: 'a' + id, label: a.name, icon: a.icon, col: '#6ab0c8', def: false, kind: 'cool', tag: '\u00D73 COOL' });
-      else if (id === 'overdrive') items.push({ k: 'a' + id, label: a.name, icon: a.icon, col: '#6ab0c8', def: false, kind: 'od', tag: '\u00BD HEAT' });
-      else if (heat > 0) items.push({ k: 'a' + id, label: a.name, icon: a.icon, col: '#6ab0c8', def: false, kind: 'abil', heat });
+      if (id === 'coolantBurst') items.push({ k: 'a' + id, label: a.name, icon: icon(id), col: '#6ab0c8', def: false, kind: 'cool', tag: '\u00D73 COOL' });
+      else if (id === 'overdrive') items.push({ k: 'a' + id, label: a.name, icon: icon(id), col: '#6ab0c8', def: false, kind: 'od', tag: '\u00BD HEAT' });
+      else if (heat > 0) items.push({ k: 'a' + id, label: a.name, icon: icon(id), col: '#6ab0c8', def: false, kind: 'abil', heat });
     }
-    if (ch.utility !== 'shield' && stc.sh.max) items.push({ k: 'sh', label: 'Shield', icon: '\u{1F6E1}\uFE0F', col: '#6ab0c8', def: true, kind: 'sys', heat: stc.sh.heat });
+    if (ch.utility !== 'shield' && stc.sh.max) items.push({ k: 'sh', label: 'Shield', icon: icon('shield'), col: '#6ab0c8', def: true, kind: 'sys', heat: stc.sh.heat });
     const isOn = (it) => on(it.k, it.def);
     const coolMul = items.some(i => i.kind === 'cool' && isOn(i)) ? 3 : 1, od = items.some(i => i.kind === 'od' && isOn(i));
     const wMul = (coolMul > 1 ? 0.6 : 1) * (od ? 2.5 : 1), hMul = od ? 0.5 : 1;
@@ -740,18 +785,20 @@ export class UI {
 
   // --------------------------------------------------------------- Result
   showResult(res) {
+    if (res.camp) { this.setMinimapExpanded(false); this.root.classList.add('inmenu'); renderCampaignResult(this, res); this._syncBtn(); this.wipe(); return; }
     const R = this.el.result, ok = res.type === 'extracted';
     this.setMinimapExpanded(false);
     R.classList.remove('hidden');
     this.root.classList.add('inmenu'); this._syncBtn();
-    const loot = res.loot || [];
-    R.innerHTML = `<div class="result ${ok ? 'ok' : 'dead'}"><h2>${ok ? 'EXTRACTED' : 'MECH LOST'}</h2>
+    const loot = (res.loot || []).slice().sort((a, b) => b.rarity - a.rarity); this.wipe();
+    R.innerHTML = `<div class="result ${ok ? 'ok' : 'dead'}${ok && loot.length ? '' : ' solo'}"><h2>${ok ? 'EXTRACTED' : 'MECH LOST'}</h2>
       <div class="rs">${esc(res.dungeonName || '')}${ok ? '' : ' \u2014 LOOT LOST'}</div>
-      <div class="row"><div><small>KILLS</small>${res.kills | 0}</div><div><small>SCRAP</small><span style="color:var(--am)">\u2699${res.scrap | 0}</span></div><div><small>${ok ? 'LOOT' : 'RECOVERED'}</small>${ok ? loot.length : 0}</div></div>
+      <div class="row"><div>${icon('kills')}<em data-n="${res.kills | 0}">0</em><small>KILLS</small></div><div>${icon('scrap')}<em data-n="${res.scrap | 0}">0</em><small>SCRAP</small></div><div>${icon('loot')}<em data-n="${ok ? loot.length : 0}">0</em><small>LOOT</small></div></div>
       <div class="lootlist"></div><div class="acts"></div></div>`;
     const list = R.querySelector('.lootlist'), acts = R.querySelector('.acts');
-    if (ok && loot.length) loot.forEach(it => { const d = document.createElement('div'); d.className = 'item'; d.style.borderLeftColor = (RARITY[it.rarity] || RARITY[0]).color; d.innerHTML = this._itemHtml(it); if (it.type === 'weapon') { const ib = this._infoBtn(it); ib.btn.classList.add('corner'); d.style.position = 'relative'; d.append(ib.btn, ib.panel); } list.appendChild(d); });
-    else list.innerHTML = `<div class="empty-note">${ok ? 'No loot recovered.' : 'The wreck is lost to the dark.'}</div>`;
+    if (ok && loot.length) loot.forEach((it, i) => { const d = document.createElement('div'); d.className = 'item rev r' + it.rarity; d.style.setProperty('--c', (RARITY[it.rarity] || RARITY[0]).color); d.style.animationDelay = (0.45 + Math.min(i, 10) * 0.11) + 's'; d.style.borderLeftColor = (RARITY[it.rarity] || RARITY[0]).color; d.innerHTML = this._itemHtml(it); if (it.type === 'weapon') { const ib = this._infoBtn(it); ib.btn.classList.add('corner'); d.style.position = 'relative'; d.append(ib.btn, ib.panel); } list.appendChild(d); });
+    else list.remove();
+    { const t0 = performance.now() + 250, els = [...R.querySelectorAll('[data-n]')], step = () => { if (!R.contains(els[0])) return; const k = Math.max(0, Math.min(1, (performance.now() - t0) / 900)), e = 1 - Math.pow(1 - k, 3); for (const x of els) x.textContent = Math.round(+x.dataset.n * e); if (k < 1) requestAnimationFrame(step); }; step(); }
     const mk = (txt, cls, fn) => { const b = document.createElement('div'); b.className = 'btn ' + cls; b.textContent = txt; this._on(b, fn); acts.appendChild(b); };
     if (ok) { mk('REDEPLOY', '', () => this.h.onRetry && this.h.onRetry()); mk('BASE', 'solid', () => (this.h.onExtractContinue || this.h.onMenu || (() => {}))()); }
     else if (res.rogue) mk('NEW RUN', 'solid', () => this.h.onMenu && this.h.onMenu());

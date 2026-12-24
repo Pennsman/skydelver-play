@@ -1,10 +1,9 @@
 // Skydelver combat: player mech, allies, weapons/heat/autofire, abilities, projectiles, fx, pickups.
-import { getTex } from './tex.js';
 import * as THREE from 'three';
-import { CHASSIS, FIRE_CONE_DEG, computeMods, computeStats, SYSTEMS, defaultGroups, SHIELD_LOCK } from './data.js';
+import { CHASSIS, FIRE_CONE_DEG, computeMods, computeStats, chassisFor, SYSTEMS, defaultGroups, SHIELD_LOCK } from './data.js';
 import { SysFx } from './sysfx.js';
 import { createEnemy, rollDrops } from './enemies.js';
-import { sfx } from './audio.js';
+import { sfx, sfxAt } from './audio.js';
 
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -13,6 +12,7 @@ function angDiff(a, b) { let d = (b - a) % TAU; if (d > Math.PI) d -= TAU; if (d
 // ---------------------------------------------------------------------------------------------
 // Tables
 // ---------------------------------------------------------------------------------------------
+const ESFX = { bullet: 'eshot', laser: 'eshot', plasma: 'eplasma', rail: 'erail', missile: 'missile', shell: 'spore' };   // enemy guns by projectile kind
 export const WEAPONS = {
   autocannon: { id: 'autocannon', name: 'Autocannon', dmg: 5, rate: 10, range: 30, heat: 0.2, ammo: 120, reloadT: 10, speed: 62, kind: 'bullet', color: 0xffd060, size: 1, spread: 0.03, count: 1, hitR: 0.45, sfx: 'autocannon', muzzleZ: 2.2, minChance: 0.3, accK: 1.0, burst: [0.5, 0.9] },
   missiles:   { shake: 0.1, id: 'missiles', name: 'Missile Pod', dmg: 20, rate: 1.2, range: 38, heat: 5, speed: 26, kind: 'missile', color: 0xff7a40, size: 1, spread: 0.35, count: 2, homing: true, aoe: 3, hitR: 0.7, sfx: 'missile', muzzleZ: 0.9, minChance: 0.2, accK: 0.45, burst: [0.4, 0.6] },
@@ -21,16 +21,16 @@ export const WEAPONS = {
   scatter:    { shake: 0.14, id: 'scatter', name: 'Scatter Cannon', dmg: 4, rate: 1.6, range: 16, heat: 3.5, speed: 52, kind: 'bullet', color: 0xffa050, size: 0.8, spread: 0.32, count: 6, hitR: 0.45, sfx: 'scatter', muzzleZ: 1.6, minChance: 0.25, accK: 0.6, burst: [0.4, 0.7] },
   laser:      { id: 'laser', name: 'Laser Array', dmg: 4, rate: 10, range: 22, heat: 0.9, speed: 95, kind: 'laser', color: 0xff5070, size: 1, spread: 0.02, count: 1, hitR: 0.4, sfx: 'laser', muzzleZ: 1.7, minChance: 0.35, accK: 0.8, burst: [0.5, 0.9] },
   // ---- Ascendant magic. chain = extra enemies a hit arcs to (chainR range, -25% each jump).
-  arc:        { id: 'arc', name: 'Arc Coil', dmg: 7, rate: 5, range: 24, heat: 0.9, speed: 120, kind: 'laser', color: 0x9ff6ff, size: 1.3, spread: 0.04, count: 1, hitR: 0.5, chain: 3, chainR: 9, sfx: 'laser', muzzleZ: 1.5, minChance: 0.3, accK: 0.8, burst: [0.5, 0.9] },
-  stormbolt:  { shake: 0.2, id: 'stormbolt', name: 'Stormbolt', dmg: 32, rate: 0.9, range: 36, heat: 6, speed: 55, kind: 'plasma', color: 0xe8ffff, size: 1.3, spread: 0.03, count: 1, pierce: 1, chain: 2, chainR: 11, hitR: 0.75, sfx: 'pulse', muzzleZ: 1.5, minChance: 0.3, accK: 0.5, burst: [0.4, 0.6] },
-  needle:     { id: 'needle', name: 'Phase Needles', dmg: 4.5, rate: 9, range: 17, heat: 0.5, speed: 85, kind: 'bullet', color: 0xd0a0ff, size: 0.9, spread: 0.05, count: 1, pierce: 1, hitR: 0.45, sfx: 'pulse', muzzleZ: 1.6, minChance: 0.3, accK: 0.8, burst: [0.5, 0.9] },
-  voidlash:   { shake: 0.15, id: 'voidlash', name: 'Voidlash', dmg: 26, rate: 1.3, range: 15, heat: 3.5, speed: 90, kind: 'rail', color: 0x9040ff, size: 1, spread: 0.02, count: 1, pierce: 5, hitR: 0.85, sfx: 'rail', muzzleZ: 1.5, minChance: 0.35, accK: 0.4, burst: [0.4, 0.6] },
-  starfire:   { shake: 0.15, id: 'starfire', name: 'Starfire Orb', dmg: 34, rate: 0.9, range: 34, heat: 6.5, speed: 20, kind: 'plasma', color: 0xff9a40, size: 2.0, spread: 0.05, count: 1, aoe: 4.5, hitR: 0.9, sfx: 'missile', muzzleZ: 1.4, minChance: 0.3, accK: 0.5, burst: [0.4, 0.6] },
-  cinderlance:{ id: 'cinderlance', name: 'Cinder Lance', dmg: 22, rate: 1.7, range: 32, heat: 3, speed: 75, kind: 'rail', color: 0xffd060, size: 1, spread: 0.02, count: 1, pierce: 2, hitR: 0.6, sfx: 'laser', muzzleZ: 3.7, minChance: 0.4, accK: 0.5, burst: [0.4, 0.6] },
+  arc:        { id: 'arc', name: 'Arc Coil', dmg: 7, rate: 5, range: 24, heat: 0.9, speed: 120, kind: 'laser', color: 0x9ff6ff, size: 1.3, spread: 0.04, count: 1, hitR: 0.5, chain: 3, chainR: 9, sfx: 'arc', muzzleZ: 1.5, minChance: 0.3, accK: 0.8, burst: [0.5, 0.9] },
+  stormbolt:  { shake: 0.2, id: 'stormbolt', name: 'Stormbolt', dmg: 32, rate: 0.9, range: 36, heat: 6, speed: 55, kind: 'plasma', color: 0xe8ffff, size: 1.3, spread: 0.03, count: 1, pierce: 1, chain: 2, chainR: 11, hitR: 0.75, sfx: 'storm', muzzleZ: 1.5, minChance: 0.3, accK: 0.5, burst: [0.4, 0.6] },
+  needle:     { id: 'needle', name: 'Phase Needles', dmg: 4.5, rate: 9, range: 17, heat: 0.5, speed: 85, kind: 'bullet', color: 0xd0a0ff, size: 0.9, spread: 0.05, count: 1, pierce: 1, hitR: 0.45, sfx: 'needle', muzzleZ: 1.6, minChance: 0.3, accK: 0.8, burst: [0.5, 0.9] },
+  voidlash:   { shake: 0.15, id: 'voidlash', name: 'Voidlash', dmg: 26, rate: 1.3, range: 15, heat: 3.5, speed: 90, kind: 'rail', color: 0x9040ff, size: 1, spread: 0.02, count: 1, pierce: 5, hitR: 0.85, sfx: 'void', muzzleZ: 1.5, minChance: 0.35, accK: 0.4, burst: [0.4, 0.6] },
+  starfire:   { shake: 0.15, id: 'starfire', name: 'Starfire Orb', dmg: 34, rate: 0.9, range: 34, heat: 6.5, speed: 20, kind: 'plasma', color: 0xff9a40, size: 2.0, spread: 0.05, count: 1, aoe: 4.5, hitR: 0.9, sfx: 'starfire', muzzleZ: 1.4, minChance: 0.3, accK: 0.5, burst: [0.4, 0.6] },
+  cinderlance:{ id: 'cinderlance', name: 'Cinder Lance', dmg: 22, rate: 1.7, range: 32, heat: 3, speed: 75, kind: 'rail', color: 0xffd060, size: 1, spread: 0.02, count: 1, pierce: 2, hitR: 0.6, sfx: 'cinder', muzzleZ: 3.7, minChance: 0.4, accK: 0.5, burst: [0.4, 0.6] },
   // ---- Mutant growths. lob = shell lands on the aimed point; linger = damaging pool left where it lands.
-  sporepod:   { shake: 0.1, id: 'sporepod', name: 'Spore Pod', dmg: 14, rate: 1.1, range: 26, heat: 2.6, speed: 18, kind: 'shell', lob: true, color: 0x9acd32, size: 1, spread: 0.05, count: 1, aoe: 3.6, hitR: 0.8, linger: { r: 3.2, dps: 7, life: 4, color: 0x9acd32, slow: true }, sfx: 'missile', muzzleZ: 1.3, minChance: 0.2, accK: 0.5, burst: [0.4, 0.7] },
-  bonespur:   { shake: 0.05, id: 'bonespur', name: 'Bone Spur', dmg: 6, rate: 1.8, range: 19, heat: 1.1, ammo: 36, reloadT: 7, speed: 70, kind: 'bullet', color: 0xe8dcc0, size: 1.2, spread: 0.12, count: 4, pierce: 1, hitR: 0.45, sfx: 'scatter', muzzleZ: 2.0, minChance: 0.25, accK: 0.6, burst: [0.4, 0.7] },
-  acidspitter:{ id: 'acidspitter', name: 'Acid Spitter', dmg: 3, rate: 7, range: 21, heat: 0.7, speed: 40, kind: 'plasma', color: 0xb4ff3c, size: 0.8, spread: 0.06, count: 1, hitR: 0.5, linger: { r: 1.9, dps: 4, life: 3, color: 0xb4ff3c, slow: false }, sfx: 'pulse', muzzleZ: 1.7, minChance: 0.25, accK: 0.9, burst: [0.5, 0.9] },
+  sporepod:   { shake: 0.1, id: 'sporepod', name: 'Spore Pod', dmg: 14, rate: 1.1, range: 26, heat: 2.6, speed: 18, kind: 'shell', lob: true, color: 0x9acd32, size: 1, spread: 0.05, count: 1, aoe: 3.6, hitR: 0.8, linger: { r: 3.2, dps: 7, life: 4, color: 0x9acd32, slow: true }, sfx: 'spore', muzzleZ: 1.3, minChance: 0.2, accK: 0.5, burst: [0.4, 0.7] },
+  bonespur:   { shake: 0.05, id: 'bonespur', name: 'Bone Spur', dmg: 6, rate: 1.8, range: 19, heat: 1.1, ammo: 36, reloadT: 7, speed: 70, kind: 'bullet', color: 0xe8dcc0, size: 1.2, spread: 0.12, count: 4, pierce: 1, hitR: 0.45, sfx: 'bone', muzzleZ: 2.0, minChance: 0.25, accK: 0.6, burst: [0.4, 0.7] },
+  acidspitter:{ id: 'acidspitter', name: 'Acid Spitter', dmg: 3, rate: 7, range: 21, heat: 0.7, speed: 40, kind: 'plasma', color: 0xb4ff3c, size: 0.8, spread: 0.06, count: 1, hitR: 0.5, linger: { r: 1.9, dps: 4, life: 3, color: 0xb4ff3c, slow: false }, sfx: 'acid', muzzleZ: 1.7, minChance: 0.25, accK: 0.9, burst: [0.5, 0.9] },
 };
 // balance: all weapon damage (direct hits, chain, splash, lingering pools) is halved
 for (const w of Object.values(WEAPONS)) { w.dmg *= 0.5; if (w.linger) w.linger.dps *= 0.5; }
@@ -42,7 +42,7 @@ export const ABILITIES = {
   none:          { id: 'none', slot: 'none', name: '', icon: '', cd: 0, upkeep: 0, drain: 0, desc: '' },
   // utility
   shield:        { id: 'shield', slot: 'utility', name: 'Shield Projector', icon: '🛡️', cd: 0, upkeep: 4, regen: 0.02, lock: 10, desc: 'Absorbs damage while on. Capacity, recharge and heat come from the installed shield unit. Recharges slowly only while projecting; if it breaks it is offline for 10s.' },
-  cloak:         { id: 'cloak', slot: 'utility', name: 'Ghost Cloak', icon: '👻', cd: 0, upkeep: 5, reveal: 2, desc: 'Invisible while on. Firing weapons reveals you for 2s.' },
+  cloak:         { id: 'cloak', slot: 'utility', name: 'Ghost Cloak', icon: '👻', cd: 0, upkeep: 5, reveal: 2, maxT: 3, lock: 5, desc: 'Invisible for up to 3s, then it burns out and recharges for 5s (ending early recharges proportionally). Firing weapons reveals you for 2s.' },
   dash:          { id: 'dash', slot: 'utility', name: 'Boost', icon: '💨', cd: 0, upkeep: 10, speed: 1.6, desc: 'Speed x1.6 with reduced inertia, but you cannot out-turn. Heavy heat upkeep.' },
   repair:        { id: 'repair', slot: 'utility', name: 'Repair Field', icon: '🔧', cd: 0, upkeep: 6, radius: 14, rate: 0.03, desc: 'Grants you and allies a temporary overshield (no hull repair) in radius.' },
   // offense
@@ -66,6 +66,11 @@ export const ABILITIES = {
   rampage:       { id: 'rampage', slot: 'ultimate', name: 'Feral Rampage', icon: '\u{1F98D}', cd: 0, upkeep: 0, drain: 1 / 7, speedMult: 1.35, rateMult: 1.5, dmgMult: 1.25, heatMult: 0.7, killExt: 0.5, extMax: 4, interval: 1.5, radius: 6, dmg: 30, desc: 'Go berserk for ~7s: +35% speed, +50% fire rate, +25% damage and 30% less heat. Kills extend it (+0.5s each, up to 4s) and your stomps send shockwaves that knock enemies back.' },
 };
 
+import { Particles, RING_GEO, ringMat, coneMat, BlobShadows, Scorch } from './fxkit.js';
+import { fxLight, fxShock, fxTick, fxReset } from './levelfx.js';
+import { ScrapFx } from './scrapfx.js';
+import { buildSuit, buildSuitWreck, poseLegs } from './mechs.js';
+
 // ---------------------------------------------------------------------------------------------
 // Shared geometry / material caches (module level; tiny)
 // ---------------------------------------------------------------------------------------------
@@ -76,50 +81,11 @@ function sphGeo(r, w = 8, h = 6) { const k = 's' + r + ',' + w + ',' + h; let g 
 function octGeo(r) { const k = 'o' + r; let g = geoCache.get(k); if (!g) { g = new THREE.OctahedronGeometry(r, 0); geoCache.set(k, g); } return g; }
 function torusGeo(R, r, tub = 5, rad = 20) { const k = 't' + R + ',' + r + ',' + tub + ',' + rad; let g = geoCache.get(k); if (!g) { g = new THREE.TorusGeometry(R, r, tub, rad); geoCache.set(k, g); } return g; }function addBox(parent, w, h, d, mat, x = 0, y = 0, z = 0) { const m = new THREE.Mesh(boxGeo(w, h, d), mat); m.position.set(x, y, z); parent.add(m); return m; }
 const basicMats = new Map();
-function basicMat(color) { let m = basicMats.get(color); if (!m) { m = new THREE.MeshBasicMaterial({ color }); basicMats.set(color, m); } return m; }
+function basicMat(color) { let m = basicMats.get(color); if (!m) { m = new THREE.MeshBasicMaterial({ color }); m.color.multiplyScalar(1.7); m.userData.shared = true; basicMats.set(color, m); /* >1: tracers and pickups bloom */ } return m; }
 
 // ---------------------------------------------------------------------------------------------
 // Mech models
 // ---------------------------------------------------------------------------------------------
-const PROFILE = {
-  bulwark: { legL: 1.25, legW: 0.75, tw: 3.0, th: 1.7, td: 2.3, hip: 1.1 },
-  wraith:  { legL: 1.65, legW: 0.4, tw: 1.9, th: 1.4, td: 1.8, hip: 0.75 },
-  jackal:  { legL: 1.4, legW: 0.5, tw: 2.2, th: 1.3, td: 1.9, hip: 0.85 },
-  mender:  { legL: 1.3, legW: 0.55, tw: 2.5, th: 1.6, td: 2.1, hip: 0.95 },
-};
-
-// flickering lightning bits at a barrel tip (animated through barrel.userData.arcs in _animateMech)
-function addArcs(barrel, glow, orbR) {
-  const o = new THREE.Mesh(sphGeo(orbR), glow); o.position.set(0, 0, 1.55); barrel.add(o);
-  const arcs = []; for (let i = 0; i < 3; i++) { const a = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.035, 0.42), glow); a.position.set(0, 0, 1.55); a.visible = false; barrel.add(a); arcs.push(a); }
-  barrel.userData.arcs = arcs;
-}
-let ORG = null;
-function orgMats() { return ORG || (ORG = { flesh: new THREE.MeshLambertMaterial({ color: 0x5a3e4a, flatShading: true }), bone: new THREE.MeshLambertMaterial({ color: 0xd8ceb0, flatShading: true }), sac: new THREE.MeshBasicMaterial({ color: 0x9acd32 }), vein: new THREE.MeshBasicMaterial({ color: 0x8a3fb0 }), acid: new THREE.MeshBasicMaterial({ color: 0xb4ff3c }) }); }
-function buildWeaponModel(wid, mats) {
-  const g = new THREE.Group(); const barrel = new THREE.Group(); g.add(barrel);
-  const { dark, accent, glow } = mats;
-  switch (wid) {
-    case 'autocannon': addBox(barrel, 0.55, 0.55, 1.0, dark, 0, 0, 0.2); addBox(barrel, 0.22, 0.22, 1.9, dark, 0, 0, 1.3); addBox(barrel, 0.3, 0.3, 0.25, accent, 0, 0, 2.15); break;
-    case 'missiles': addBox(barrel, 1.0, 0.75, 1.1, dark, 0, 0, 0.2); for (let i = 0; i < 4; i++) addBox(barrel, 0.3, 0.3, 0.1, glow, (i % 2 - 0.5) * 0.45, (i >> 1 ? 0.18 : -0.18), 0.78); addBox(barrel, 1.05, 0.12, 0.6, accent, 0, 0.4, 0.2); break;
-    case 'railgun': addBox(barrel, 0.5, 0.5, 1.2, dark, 0, 0, 0.1); addBox(barrel, 0.16, 0.3, 3.0, dark, -0.17, 0, 1.6); addBox(barrel, 0.16, 0.3, 3.0, dark, 0.17, 0, 1.6); addBox(barrel, 0.1, 0.1, 2.8, glow, 0, 0, 1.6); break;
-    case 'pulse': addBox(barrel, 0.5, 0.5, 0.8, dark, 0, 0, 0.2); addBox(barrel, 0.28, 0.28, 1.0, dark, 0, 0, 1.0); { const o = new THREE.Mesh(sphGeo(0.14), glow); o.position.set(0, 0, 1.55); barrel.add(o); const arcs = []; for (let i = 0; i < 3; i++) { const a = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.035, 0.42), glow); a.position.set(0, 0, 1.55); a.visible = false; barrel.add(a); arcs.push(a); } barrel.userData.arcs = arcs; } break;
-    case 'scatter': addBox(barrel, 0.8, 0.6, 0.8, dark, 0, 0, 0.2); addBox(barrel, 0.28, 0.28, 1.2, dark, -0.22, 0, 1.0); addBox(barrel, 0.28, 0.28, 1.2, dark, 0.22, 0, 1.0); addBox(barrel, 0.9, 0.12, 0.2, accent, 0, 0, 1.6); break;
-    case 'laser': addBox(barrel, 0.45, 0.45, 0.8, dark, 0, 0, 0.2); addBox(barrel, 0.14, 0.14, 1.3, accent, 0, 0, 1.1); { const o = new THREE.Mesh(sphGeo(0.16), glow); o.position.set(0, 0, 1.75); barrel.add(o); } break;
-    case 'arc': addBox(barrel, 0.28, 0.28, 0.8, dark, 0, 0, 0.2); addBox(barrel, 0.1, 0.1, 1.4, accent, 0, 0, 1.0); for (const z of [0.6, 0.95, 1.3]) { const r = new THREE.Mesh(torusGeo(0.2, 0.03), glow); r.position.z = z; barrel.add(r); } addArcs(barrel, glow, 0.14); break;
-    case 'stormbolt': addBox(barrel, 0.5, 0.5, 0.8, dark, 0, 0, 0.2); for (const sx of [-1, 1]) for (const sy of [-1, 1]) addBox(barrel, 0.07, 0.07, 1.1, dark, sx * 0.28, sy * 0.28, 1.1); { const r = new THREE.Mesh(torusGeo(0.5, 0.05), accent); r.position.z = 1.2; barrel.add(r); } addArcs(barrel, glow, 0.34); break;
-    case 'needle': addBox(barrel, 0.14, 0.14, 0.7, dark, 0, 0, 0.2); addBox(barrel, 0.05, 0.05, 1.8, glow, 0, 0, 1.3); addBox(barrel, 0.34, 0.03, 0.25, accent, 0, 0, 0.55); addBox(barrel, 0.03, 0.34, 0.25, accent, 0, 0, 0.55); break;
-    case 'voidlash': { const r = new THREE.Mesh(torusGeo(0.36, 0.07), dark); r.position.z = 0.6; barrel.add(r); const o = new THREE.Mesh(sphGeo(0.2), glow); o.position.z = 0.6; barrel.add(o); addBox(barrel, 0.06, 0.06, 1.5, glow, 0, 0, 1.4); const t1 = addBox(barrel, 0.05, 0.05, 1.0, accent, 0.18, 0.1, 1.1); t1.rotation.y = -0.25; const t2 = addBox(barrel, 0.05, 0.05, 1.0, accent, -0.18, -0.1, 1.1); t2.rotation.y = 0.25; } break;
-    case 'starfire': { const o = new THREE.Mesh(sphGeo(0.42, 8, 6), glow); o.position.z = 0.9; barrel.add(o); const r = new THREE.Mesh(torusGeo(0.58, 0.05), accent); r.position.z = 0.9; barrel.add(r); for (const a of [0, 2.1, 4.2]) addBox(barrel, 0.12, 0.12, 0.7, dark, Math.cos(a) * 0.4, Math.sin(a) * 0.4, 0.3); } break;
-    case 'cinderlance': addBox(barrel, 0.3, 0.3, 1.0, dark, 0, 0, 0.2); addBox(barrel, 0.09, 0.09, 3.0, glow, 0, 0, 2.0); { const c = new THREE.Mesh(cylGeo(0, 0.14, 0.6, 4), glow); c.rotation.x = Math.PI / 2; c.position.z = 3.7; barrel.add(c); } addBox(barrel, 0.5, 0.04, 0.5, accent, 0, 0, 0.8); addBox(barrel, 0.04, 0.5, 0.5, accent, 0, 0, 0.8); break;
-    case 'sporepod': { const O = orgMats(); addBox(barrel, 0.6, 0.6, 0.9, O.flesh, 0, 0, 0.2); const sac = new THREE.Mesh(sphGeo(0.5, 7, 5), O.sac); sac.position.z = 0.95; barrel.add(sac); for (const [x, y] of [[0.3, 0.3], [-0.35, 0.1], [0.05, -0.4]]) { const b = new THREE.Mesh(sphGeo(0.17, 5, 4), O.vein); b.position.set(x, y, 0.95); barrel.add(b); } const mo = new THREE.Mesh(torusGeo(0.3, 0.07), O.flesh); mo.position.z = 1.35; barrel.add(mo); } break;
-    case 'bonespur': { const O = orgMats(); addBox(barrel, 0.55, 0.5, 0.9, O.flesh, 0, 0, 0.2); addBox(barrel, 0.2, 0.2, 2.0, O.bone, 0, 0, 1.3); for (let i = 0; i < 4; i++) { const a = i / 4 * TAU + 0.4, c = new THREE.Mesh(cylGeo(0, 0.09, 0.55, 4), O.bone); c.position.set(Math.cos(a) * 0.22, Math.sin(a) * 0.22, 0.9 + i * 0.35); c.rotation.x = -Math.PI / 2; c.rotation.z = Math.cos(a) * 0.5; barrel.add(c); } const rb = new THREE.Mesh(torusGeo(0.22, 0.05), O.vein); rb.position.z = 0.7; barrel.add(rb); } break;
-    case 'acidspitter': { const O = orgMats(); addBox(barrel, 0.5, 0.5, 0.8, O.flesh, 0, 0, 0.2); const sc2 = new THREE.Mesh(sphGeo(0.32, 6, 5), O.acid); sc2.position.set(0, -0.35, 0.3); barrel.add(sc2); for (const sx of [-1, 1]) { const t = new THREE.Mesh(cylGeo(0, 0.1, 1.3, 5), O.bone); t.rotation.x = Math.PI / 2; t.position.set(sx * 0.2, 0, 1.2); t.rotation.y = -sx * 0.08; barrel.add(t); } const o = new THREE.Mesh(sphGeo(0.14, 5, 4), O.acid); o.position.z = 1.7; barrel.add(o); } break;
-    default: addBox(barrel, 0.4, 0.4, 1.4, dark, 0, 0, 0.7);
-  }
-  return { group: g, barrel };
-}
-
 // ---- organic-energy helpers (visual only): cheap smooth 1D noise, and ragged ring/disc meshes whose radius wanders by angle
 const nz1 = (x) => (Math.sin(x) + Math.sin(x * 2.17 + 1.3) * 0.6 + Math.sin(x * 4.31 + 2.1) * 0.35) / 1.95;
 const ARC_COL = new Set([0xe8ffff, 0xd0a0ff, 0x9040ff, 0xff9a40, 0xffd060]);
@@ -139,288 +105,28 @@ function raggedUpdate(m, t, amp, ph) {
   m.geometry.attributes.position.needsUpdate = true;
 }
 
-// ---- Ascendant open-frame mechs: a skeleton of struts and conduits, glowing core, orbiting rune rings and shards, floating weapon pods.
-const ASC_LOOK = {
-  tempest: { legL: 1.5, tw: 1.5, th: 1.7, hip: 0.5, glow: 0xdffcff, glow2: 0x3ab8ff },
-  veil:    { legL: 1.55, tw: 1.25, th: 1.8, hip: 0.45, glow: 0xe6c8ff, glow2: 0x7a2cff },
-  nova:    { legL: 1.4, tw: 1.9, th: 1.7, hip: 0.65, glow: 0xffe9a0, glow2: 0xff3da0 },
-};
+// ---- Ascendant mechs: the same armoured frame with an exposed reactor that pulses and throws the odd stray spark.
+const ASC_LOOK = { tempest: { glow: 0xdffcff, k: 1 }, veil: { glow: 0xd8b0ff, k: 0.8 }, nova: { glow: 0xffc870, k: 1.25 } };
 function buildAscendant(chId, ch, isAlly, wl) {
-  const L = ASC_LOOK[chId] || ASC_LOOK.tempest, { legL, tw, th, hip: hipX } = L, td = 1.1;
-  const body = new THREE.MeshLambertMaterial({ color: ch.color, flatShading: true, emissive: 0x000000 });
-  const accent = new THREE.MeshLambertMaterial({ color: ch.accent, emissive: ch.accent, emissiveIntensity: 0.6, flatShading: true });
-  const dark = new THREE.MeshLambertMaterial({ color: 0x15151f, flatShading: true });
-  const glow = new THREE.MeshBasicMaterial({ color: ch.accent });
-  const canopy = new THREE.MeshBasicMaterial({ color: L.glow });
-  const crewM = new THREE.MeshBasicMaterial({ color: 0xfff2b0 });
-  const mats = { body, accent, dark, glow, canopy, crewM };
-  const matList = [body, accent, dark, glow, canopy, crewM];
-  const mkFx = (c, o) => { const m = new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }); m.userData.base = o; return m; };
-  const fx1 = mkFx(ch.accent, 0.8), fx2 = mkFx(L.glow2, 0.65), fxMats = [fx1, fx2];
-  const root = new THREE.Group(), legsG = new THREE.Group(); root.add(legsG);
-  const H = legL * 2 + 0.2, legs = [];
-  for (const s of [-1, 1]) {
-    const hip = new THREE.Group(); hip.position.set(s * hipX, H, 0); legsG.add(hip);
-    addBox(hip, 0.2, legL, 0.22, body, 0, -legL / 2, 0.04);
-    const ho = new THREE.Mesh(sphGeo(0.17, 6, 5), glow); hip.add(ho);
-    const knee = new THREE.Group(); knee.position.y = -legL; hip.add(knee);
-    const ko = new THREE.Mesh(sphGeo(0.15, 6, 5), glow); knee.add(ko);
-    addBox(knee, 0.15, legL, 0.17, dark, 0, -legL / 2, -0.07);
-    addBox(knee, 0.04, legL * 0.9, 0.04, glow, 0, -legL / 2, 0.03);
-    addBox(knee, 0.3, 0.12, 0.7, dark, 0, -legL + 0.06, 0.2); addBox(knee, 0.32, 0.03, 0.5, glow, 0, -legL + 0.13, 0.25);
-    legs.push({ hip, knee, side: s });
-  }
-  { const pr = new THREE.Mesh(torusGeo(hipX + 0.25, 0.06, 5, 16), accent); pr.rotation.x = Math.PI / 2; pr.position.y = H + 0.25; legsG.add(pr); addBox(legsG, 0.5, 0.3, 0.45, dark, 0, H + 0.2, 0); }
-  const torso = new THREE.Group(); torso.position.y = H + 0.5; torso.rotation.order = 'YXZ'; root.add(torso);
-  { const sp = new THREE.Mesh(cylGeo(0.07, 0.07, th * 1.1, 6), glow); sp.position.y = th * 0.5; torso.add(sp); }
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) addBox(torso, 0.07, th, 0.07, body, sx * tw * 0.4, th / 2, sz * td * 0.45);
-  for (const y of [0.05, th]) { const r = new THREE.Mesh(torusGeo(tw * 0.5, 0.045, 4, 14), accent); r.rotation.x = Math.PI / 2; r.position.y = y; torso.add(r); }
-  const core = new THREE.Mesh(sphGeo(0.36, 6, 4), canopy); core.position.y = th * 0.55; torso.add(core);
-  const nCrew = (ch.crew || []).length;
-  for (let i = 0; i < nCrew; i++) { const o = new THREE.Mesh(sphGeo(0.1, 6, 4), crewM); o.position.set((i - (nCrew - 1) / 2) * 0.28, th * 0.28, td * 0.45); torso.add(o); }
-  { const cr = new THREE.Mesh(octGeo(0.24), canopy); cr.position.y = th + 0.85; torso.add(cr); const hl = new THREE.Mesh(torusGeo(0.5, 0.025, 4, 18), fx1); hl.rotation.x = Math.PI / 2 + 0.2; hl.position.y = th + 0.55; torso.add(hl); }
-  const vents = [];
-  for (const s of [-1, 1]) { addBox(torso, 0.3, 0.1, 0.1, glow, s * 0.4, th * 0.9, -td / 2 - 0.2); vents.push({ x: s * 0.4, y: th * 1.0, z: -td / 2 - 0.3 }); }
-  if (chId === 'tempest') {
-    for (const s of [-1, 1]) { const a = addBox(torso, 0.05, 1.5, 0.05, body, s * (tw / 2 + 0.2), th + 0.4, -0.1); a.rotation.z = -s * 0.18; const t = new THREE.Mesh(sphGeo(0.09, 5, 4), canopy); t.position.set(s * (tw / 2 + 0.2 + 0.27), th + 1.15, -0.1); torso.add(t); }
-    for (let i = 0; i < 3; i++) { const r = new THREE.Mesh(torusGeo(0.22 + i * 0.04, 0.03, 4, 12), fx2); r.rotation.x = Math.PI / 2; r.position.y = 0.35 + i * 0.3; r.position.z = -td * 0.55; torso.add(r); }
-  } else if (chId === 'veil') {
-    const cowl = new THREE.Mesh(octGeo(1), dark); cowl.scale.set(0.9, 1.3, 0.22); cowl.position.set(0, th + 0.15, -0.6); torso.add(cowl);
-    for (const x of [-0.4, 0, 0.4]) { const b = addBox(torso, 0.12, 1.4, 0.03, dark, x, th * 0.35, -0.75); b.rotation.x = 0.22; addBox(torso, 0.03, 1.35, 0.035, glow, x, th * 0.35, -0.76).rotation.x = 0.22; }
-  } else if (chId === 'nova') {
-    for (let i = 0; i < 7; i++) { const a = i / 7 * TAU, c = new THREE.Mesh(cylGeo(0, 0.1, 0.55, 4), glow); c.position.set(Math.cos(a) * 0.6, th + 0.6, Math.sin(a) * 0.6); c.rotation.z = -Math.cos(a) * 0.5; c.rotation.x = Math.sin(a) * 0.5; torso.add(c); }
-    for (const s of [-1, 1]) { const o = new THREE.Mesh(sphGeo(0.26, 7, 5), glow); o.position.set(s * (tw / 2 + 0.15), th + 0.1, -0.25); torso.add(o); const r = new THREE.Mesh(torusGeo(0.36, 0.035, 4, 14), fx2); r.position.copy(o.position); r.rotation.x = Math.PI / 2; torso.add(r); }
-  }
-  const mounts = [{ x: -(tw / 2 + 0.95), y: th * 0.5, z: 0.5 }, { x: tw / 2 + 0.95, y: th * 0.5, z: 0.5 }, { x: 0, y: th + 0.75, z: -0.1 }];
-  for (const mt of mounts.slice(0, 2)) { const w = Math.abs(mt.x) - tw * 0.4; addBox(torso, w, 0.04, 0.04, glow, mt.x / 2 + Math.sign(mt.x) * tw * 0.2, mt.y, 0.1); }
-  const wmodels = [];
-  const wids = wl || ch.weapons;
-  for (let i = 0; i < wids.length; i++) {
-    if (!wids[i]) { wmodels.push(null); continue; }
-    const mt = mounts[i % 3], wm = buildWeaponModel(wids[i], mats);
-    wm.group.position.set(mt.x, mt.y, mt.z); torso.add(wm.group); wmodels.push(wm);
-  }
-  // orbiting runes: two tilted rings and a handful of shards
-  const orb = new THREE.Group(); orb.position.y = th * 0.55; torso.add(orb);
-  const piv1 = new THREE.Group(), piv2 = new THREE.Group(); orb.add(piv1, piv2);
-  const ring1 = new THREE.Mesh(torusGeo(tw * 0.95, 0.03, 4, 36), fx1); piv1.add(ring1);
-  const ring2 = new THREE.Mesh(torusGeo(tw * 1.3, 0.025, 4, 40), fx2); piv2.add(ring2);
-  const shards = [];
-  for (let i = 0; i < 6; i++) { const m = new THREE.Mesh(octGeo(0.11 + (i % 3) * 0.04), i % 2 ? canopy : glow); orb.add(m); shards.push({ m, r: tw * (0.8 + (i % 3) * 0.28), h: (i - 2.5) * 0.2, sp: (i % 2 ? 1 : -1) * (0.9 + i * 0.13), ph: i * 1.1 }); }
-  // wandering energy wisps: thin crackling bits that jump around the frame at random lengths
-  const wisps = [];
-  for (let i = 0; i < 7; i++) { const m = new THREE.Mesh(boxGeo(1, 1, 1), i % 2 ? fx1 : fx2); m.visible = false; orb.add(m); wisps.push({ m, t: Math.random() * 0.2 }); }
+  const L = ASC_LOOK[chId] || ASC_LOOK.tempest, md = buildSuit(chId, ch, isAlly, wl), { td, th, torso } = md;
+  const canopy = new THREE.MeshBasicMaterial({ color: L.glow }), fx = new THREE.MeshBasicMaterial({ color: ch.accent, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false }); md.matList.push(canopy);
+  const core = new THREE.Mesh(sphGeo(0.21 * L.k, 10, 8), canopy); core.position.set(0, th * 0.52, td / 2 + 0.2); torso.add(core);
+  const orb = new THREE.Group(); orb.userData.dyn = true; orb.position.copy(core.position); torso.add(orb);
+  const wisps = []; for (let i = 0; i < 3; i++) { const m = new THREE.Mesh(boxGeo(1, 1, 1), fx); m.visible = false; orb.add(m); wisps.push({ m, t: Math.random() * 0.4 }); }
   let lastT = 0;
-  let ring = null;
-  if (isAlly) { ring = new THREE.Mesh(new THREE.RingGeometry(1.7, 2.1, 20).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: ch.accent, transparent: true, opacity: 0.7, depthWrite: false })); ring.position.y = 0.08; root.add(ring); }
-  const sc = ch.scale * (isAlly ? 0.82 : 1); root.scale.setScalar(sc);
-  const orbit = (t, m) => {
-    const spd = 1 + Math.min(1, m.moveAmt / 8) * 0.8, o = m._op === undefined ? 1 : m._op;
-    const wdt = Math.min(0.1, Math.max(0, t - lastT)); lastT = t;
-    piv1.rotation.y = t * 1.3 * spd + nz1(t * 0.7) * 0.9; ring1.rotation.x = Math.PI / 2 + nz1(t * 0.9 + 3) * 0.55; ring1.rotation.z = nz1(t * 1.3) * 0.4;
-    ring1.scale.set(1 + nz1(t * 2.1) * 0.22, 1 + nz1(t * 1.7 + 5) * 0.22, 1 + nz1(t * 3.3) * 0.5);
-    piv2.rotation.y = -t * 0.8 * spd + nz1(t * 0.5 + 9) * 1.1; ring2.rotation.x = Math.PI / 2 + nz1(t * 0.7 + 1) * 0.6; ring2.rotation.z = 0.5 + nz1(t * 1.1 + 7) * 0.5;
-    ring2.scale.set(1 + nz1(t * 1.9 + 2) * 0.25, 1 + nz1(t * 2.4 + 8) * 0.25, 1 + nz1(t * 3.9) * 0.5);
-    ring1.visible = nz1(t * 5.3) > -0.75; ring2.visible = nz1(t * 4.1 + 4) > -0.8;
-    for (const s of shards) { const a = s.ph + t * s.sp * spd + nz1(t * 1.3 + s.ph * 3) * 1.2, r = s.r * (1 + nz1(t * 1.1 + s.ph * 5) * 0.35); s.m.position.set(Math.cos(a) * r, s.h + nz1(t * 1.7 + s.ph) * 0.45, Math.sin(a) * r); s.m.rotation.y = a * 2 + t * s.ph; s.m.rotation.x = t * (1 + s.ph * 0.3); s.m.scale.setScalar(0.6 + 0.6 * (0.5 + 0.5 * nz1(t * 3 + s.ph * 7))); }
-    for (const w of wisps) {
-      w.t -= wdt;
-      if (w.t <= 0) {
-        w.t = 0.03 + Math.random() * 0.22; const on = Math.random() < 0.6; w.m.visible = on; if (!on) continue;
-        const u = Math.random() * TAU, v = Math.random() * 2 - 1, rr = tw * (0.5 + Math.random() * 1.1), sq = Math.sqrt(1 - v * v);
-        w.m.position.set(Math.cos(u) * sq * rr, v * rr * 0.9, Math.sin(u) * sq * rr); w.m.rotation.set(Math.random() * 6.3, Math.random() * 6.3, 0);
-        w.m.scale.set(0.025 + Math.random() * 0.03, 0.025 + Math.random() * 0.03, 0.25 + Math.random() * Math.random() * 1.6);
-      } else if (w.m.visible) { w.m.rotation.x += (Math.random() - 0.5) * 0.35; w.m.rotation.y += (Math.random() - 0.5) * 0.35; w.m.position.x += (Math.random() - 0.5) * 0.03; }
-    }
-    const pulse = 1 + Math.sin(t * 5) * 0.1 + (m.overheated ? 0.2 : 0); core.scale.setScalar(pulse);
-    for (const fm of fxMats) fm.opacity = fm.userData.base * o * (0.8 + 0.2 * Math.sin(t * 6));
-    for (let i = 0; i < wmodels.length; i++) if (wmodels[i]) wmodels[i].group.position.y = mounts[i % 3].y + Math.sin(t * 2 + i * 2) * 0.07;
+  md.orbit = (t, m) => {
+    const wdt = Math.min(0.1, Math.max(0, t - lastT)); lastT = t; fx.opacity = 0.7 * (m._op === undefined ? 1 : m._op);
+    for (const w of wisps) { w.t -= wdt; if (w.t > 0) continue; const on = Math.random() < 0.35; w.t = on ? 0.03 + Math.random() * 0.06 : 0.1 + Math.random() * 0.4; w.m.visible = on; if (!on) continue; const a = Math.random() * TAU, r = 0.25 * L.k; w.m.position.set(Math.cos(a) * r, Math.sin(a) * r, 0.06); w.m.rotation.z = a - Math.PI / 2 + (Math.random() - 0.5); w.m.scale.set(0.03, 0.15 + Math.random() * 0.35, 0.03); }
+    core.scale.setScalar(1 + Math.sin(t * 5) * 0.06 + (m.overheated ? 0.2 : 0));
   };
-  return { root, legsG, torso, legs, mounts, wmodels, vents, mats, matList, ring, scale: sc, H, orbit };
+  return md;
 }
-
-// Gundam-style detailing: V-fin head with visor, collar + layered pauldrons, intake slits, skirt armor, shin plates, thruster pack
-function gundamParts(chId, torso, legsG, legs, P, M, H) {
-  const { tw, th, td } = P, { body, accent, dark, glow } = M;
-  const fin = { bulwark: 0.45, wraith: 0.8, jackal: 1.0, mender: 0.6 }[chId] || 0.7;
-  const head = new THREE.Group(); head.position.set(0, th + 0.55, td * 0.2); torso.add(head);
-  addBox(head, 0.28, 0.3, 0.28, dark, 0, -0.38, -0.05);
-  addBox(head, 0.8, 0.58, 0.8, body, 0, 0, 0);
-  addBox(head, 0.7, 0.14, 0.5, body, 0, 0.34, 0.12).rotation.x = -0.25;
-  addBox(head, 0.56, 0.3, 0.12, dark, 0, -0.04, 0.42);
-  addBox(head, 0.62, 0.09, 0.07, glow, 0, 0.02, 0.5);
-  addBox(head, 0.3, 0.18, 0.12, body, 0, -0.26, 0.4);
-  addBox(head, 0.1, 0.2, 0.1, accent, 0, 0.42, 0.38);
-  for (const s of [-1, 1]) {
-    addBox(head, 0.12, 0.38, 0.5, dark, s * 0.46, -0.02, -0.05);
-    addBox(head, 0.06, fin, 0.08, accent, s * (0.2 + fin * 0.1), 0.36 + fin * 0.4, 0.3).rotation.z = -s * 0.5;
-    addBox(torso, 0.5, 0.12, 0.7, body, s * tw * 0.28, th + 0.12, td / 2 - 0.15).rotation.x = 0.35;               // collar plates
-    const sx = s * (tw / 2 + 0.45);
-    addBox(torso, 0.2, 1.0, 1.6, body, sx + s * 0.55, th - 0.05, 0).rotation.z = s * 0.2;                          // pauldron outer plate
-    addBox(torso, 0.1, 0.7, 0.12, accent, sx, th - 0.1, 0.76);                                                    // pauldron stripe
-    addBox(legsG, 0.8, 0.8, 0.12, body, s * P.hip * 0.9, H - 0.1, P.td * 0.3 + 0.1).rotation.x = 0.3;            // skirt armor
-    addBox(legsG, 0.8, 0.8, 0.12, body, s * P.hip * 0.9, H - 0.1, -P.td * 0.3 - 0.1).rotation.x = -0.3;
-    addBox(legsG, 0.12, 0.7, 0.9, body, s * (P.hip + 0.4), H - 0.05, 0).rotation.z = s * 0.25;
-    const t = new THREE.Mesh(cylGeo(0.2, 0.3, 0.9, 8), dark); t.position.set(s * 0.6, th * 0.55, -td / 2 - 0.85); t.rotation.x = 0.35; torso.add(t);   // thruster pack
-    const n = new THREE.Mesh(sphGeo(0.17, 6, 4), glow); n.position.set(s * 0.6, th * 0.55 - 0.42, -td / 2 - 1.01); torso.add(n);
-  }
-  for (let i = 0; i < 3; i++) addBox(torso, tw * 0.5, 0.06, 0.08, dark, 0, th * 0.12 + i * 0.13, td / 2 + 0.04);   // intake slits
-  for (const l of legs) {
-    addBox(l.knee, P.legW * 1.15, P.legL * 0.65, 0.3, body, 0, -P.legL * 0.45, P.legW * 0.55);                     // shin armor
-    addBox(l.hip, P.legW * 1.2, P.legL * 0.5, 0.3, body, 0, -P.legL * 0.3, P.legW * 0.6);                          // thigh plate
-  }
-}
-function buildMech(chId, ch, isAlly, wl) {
-  if (ch.noPlating) return buildAscendant(chId, ch, isAlly, wl);
-  const P = PROFILE[chId] || PROFILE.bulwark;
-  const body = new THREE.MeshLambertMaterial({ color: ch.color, flatShading: true, emissive: 0x000000 });
-  const accent = new THREE.MeshLambertMaterial({ color: ch.accent, emissive: ch.accent, emissiveIntensity: 0.35, flatShading: true });
-  const dark = new THREE.MeshLambertMaterial({ color: 0x4a505c, flatShading: true });
-  { const am = getTex('armor'); body.map = am; accent.map = am; dark.map = am; }
-  const glow = new THREE.MeshBasicMaterial({ color: ch.accent });
-  const canopy = new THREE.MeshBasicMaterial({ color: 0xbfefff });
-  const crewM = new THREE.MeshBasicMaterial({ color: 0xfff2b0 });
-  const mats = { body, accent, dark, glow, canopy, crewM };
-  const matList = [body, accent, dark, glow, canopy, crewM];
-  const root = new THREE.Group();
-  const legsG = new THREE.Group(); root.add(legsG);
-  const H = P.legL * 2 + 0.2;
-  const legs = [];
-  for (const s of [-1, 1]) {
-    const hip = new THREE.Group(); hip.position.set(s * P.hip, H, 0); legsG.add(hip);
-    addBox(hip, P.legW, P.legL, P.legW * 1.1, body, 0, -P.legL / 2, 0);
-    addBox(hip, P.legW * 1.2, 0.5, P.legW * 1.3, dark, 0, 0, 0);
-    const knee = new THREE.Group(); knee.position.y = -P.legL; hip.add(knee);
-    addBox(knee, P.legW * 0.85, P.legL, P.legW * 0.9, dark, 0, -P.legL / 2, -0.05);
-    addBox(knee, P.legW * 1.1, 0.35, P.legW * 1.1, accent, 0, 0, 0.1);
-    addBox(knee, P.legW * 1.5, 0.3, P.legW * 2.4, body, 0, -P.legL + 0.1, 0.3);
-    legs.push({ hip, knee, side: s });
-  }
-  addBox(legsG, P.hip * 2 + 0.5, 0.55, P.td * 0.6, dark, 0, H + 0.25, 0);
-  addBox(legsG, P.hip * 2 - 0.2, 0.15, P.td * 0.6 + 0.05, accent, 0, H + 0.55, 0);
-  const torso = new THREE.Group(); torso.position.y = H + 0.5; torso.rotation.order = 'YXZ'; root.add(torso);
-  const { tw, th, td } = P;
-  addBox(torso, tw, th, td, body, 0, th / 2, 0);
-  addBox(torso, tw * 0.8, 0.35, td * 0.9, dark, 0, th + 0.15, -0.1);
-  addBox(torso, tw * 0.55, th * 0.42, 0.6, canopy, 0, th * 0.72, td / 2 + 0.1).rotation.x = -0.25;
-  addBox(torso, tw * 0.6, 0.12, 0.5, accent, 0, th * 0.35, td / 2 + 0.12);
-  const nCrew = (ch.crew || []).length;
-  for (let i = 0; i < nCrew; i++) { const o = new THREE.Mesh(sphGeo(0.11, 6, 4), mats.crewM); o.position.set((i - (nCrew - 1) / 2) * 0.32, th * 0.72, td / 2 + 0.45); torso.add(o); }
-  // shoulders
-  for (const s of [-1, 1]) {
-    addBox(torso, 0.95, 0.9, 1.4, body, s * (tw / 2 + 0.45), th - 0.15, 0);
-    addBox(torso, 0.97, 0.12, 1.42, accent, s * (tw / 2 + 0.45), th + 0.32, 0);
-    addBox(torso, 0.75, th * 0.7, 0.8, dark, s * (tw / 2 + 0.5), th * 0.4, 0.3);
-  }
-  // backpack + vents
-  addBox(torso, tw * 0.7, th * 0.9, 0.7, dark, 0, th * 0.65, -td / 2 - 0.3);
-  const vents = [];
-  for (const s of [-1, 1]) { addBox(torso, 0.4, 0.15, 0.1, glow, s * 0.6, th * 0.95, -td / 2 - 0.68); vents.push({ x: s * 0.6, y: th * 1.0, z: -td / 2 - 0.8 }); }
-  gundamParts(chId, torso, legsG, legs, P, mats, H);
-  // chassis extras
-  if (chId === 'bulwark') {
-    for (const s of [-1, 1]) addBox(torso, 1.25, 1.5, 2.0, body, s * (tw / 2 + 0.55), th + 0.2, -0.1);
-    addBox(torso, tw * 0.9, th * 0.5, 0.3, accent, 0, th * 0.3, td / 2 + 0.2);
-  } else if (chId === 'wraith') {
-    const dish = new THREE.Mesh(cylGeo(0.75, 0.1, 0.3, 8), accent); dish.position.set(0.85, th + 0.7, -0.5); dish.rotation.x = -0.6; torso.add(dish);
-    addBox(torso, 0.06, 1.4, 0.06, glow, -0.8, th + 1.0, -0.6);
-    addBox(torso, 0.5, 0.25, 1.4, dark, 0, th + 0.25, 0.5);
-  } else if (chId === 'jackal') {
-    for (const s of [-1, 1]) { const b = addBox(torso, 0.15, 1.2, 0.5, accent, s * 1.0, th + 0.6, -0.3); b.rotation.z = -s * 0.35; addBox(torso, 0.5, 0.5, 0.5, glow, s * 0.7, th * 0.7, -td / 2 - 0.55); }
-  } else if (chId === 'mender') {
-    addBox(torso, 0.18, 0.7, 0.1, glow, 0, th * 0.35 + 0.0, td / 2 + 0.2); addBox(torso, 0.7, 0.18, 0.1, glow, 0, th * 0.35, td / 2 + 0.21);
-    for (const s of [-1, 1]) { const p = new THREE.Mesh(sphGeo(0.4, 8, 6), accent); p.position.set(s * (tw / 2 + 0.5), th + 0.6, -0.5); torso.add(p); }
-  }
-  // mounts + weapons
-  const mounts = [
-    { x: -(tw / 2 + 0.5), y: th * 0.45, z: 0.85 },
-    { x: (tw / 2 + 0.5), y: th * 0.45, z: 0.85 },
-    { x: 0, y: th + 1.0, z: -0.75 },
-  ];
-  const wmodels = [];
-  const wids = wl || ch.weapons;
-  for (let i = 0; i < wids.length; i++) {
-    if (!wids[i]) { wmodels.push(null); continue; }
-    const mt = mounts[i % 3];
-    const wm = buildWeaponModel(wids[i], mats);
-    wm.group.position.set(mt.x, mt.y, mt.z); torso.add(wm.group);
-    wmodels.push(wm);
-  }
-  let ring = null;
-  if (isAlly) { ring = new THREE.Mesh(new THREE.RingGeometry(1.7, 2.1, 20).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: ch.accent, transparent: true, opacity: 0.7, depthWrite: false })); ring.position.y = 0.08; root.add(ring); }
-  root.scale.setScalar(ch.scale * (isAlly ? 0.82 : 1));
-  return { root, legsG, torso, legs, mounts, wmodels, vents, mats, matList, ring, scale: ch.scale * (isAlly ? 0.82 : 1), H };
-}
-
-function buildWreck(ch, scale) {
-  const g = new THREE.Group();
-  const dark = new THREE.MeshLambertMaterial({ color: 0x1c1e22, flatShading: true });
-  const acc = new THREE.MeshLambertMaterial({ color: ch.color, flatShading: true });
-  addBox(g, 3, 1.4, 2.4, dark, 0, 0.7, 0).rotation.z = 0.2;
-  addBox(g, 1.2, 0.8, 1.4, acc, 0.6, 1.4, 0.3).rotation.y = 0.5;
-  addBox(g, 0.6, 2.0, 0.6, dark, -1.4, 0.5, 0.8).rotation.z = 1.3;
-  g.scale.setScalar(scale); g.visible = false;
-  return g;
-}
+export function buildMech(chId, ch, isAlly, wl) { return ch.noPlating ? buildAscendant(chId, ch, isAlly, wl) : buildSuit(chId, ch, isAlly, wl); }
 
 // ---------------------------------------------------------------------------------------------
 // Particle system (single draw call per blend mode)
 // ---------------------------------------------------------------------------------------------
-const PV = 'attribute vec4 aColor; attribute float aSize; varying vec4 vC; uniform float uScale;\nvoid main(){ vC=aColor; vec4 mv=modelViewMatrix*vec4(position,1.0); gl_PointSize=min(aSize*uScale/max(0.1,-mv.z),160.0); gl_Position=projectionMatrix*mv; }';
-const PF = 'varying vec4 vC; void main(){ float d=length(gl_PointCoord-0.5)*2.0; if(d>1.0) discard; float a=1.0-d; a=a*a*(3.0-2.0*a); vec3 c=vC.rgb+vec3(0.55,0.45,0.3)*a*a*a*vC.a; gl_FragColor=vec4(c, vC.a*a); }';
-class Particles {
-  constructor(parent, cap, additive, uniforms) {
-    this.cap = cap; this.n = 0;
-    this.pos = new Float32Array(cap * 3); this.col = new Float32Array(cap * 4); this.siz = new Float32Array(cap);
-    this.vx = new Float32Array(cap); this.vy = new Float32Array(cap); this.vz = new Float32Array(cap);
-    this.life = new Float32Array(cap); this.max = new Float32Array(cap); this.s0 = new Float32Array(cap); this.s1 = new Float32Array(cap);
-    this.cr = new Float32Array(cap); this.cg = new Float32Array(cap); this.cb = new Float32Array(cap); this.ca = new Float32Array(cap);
-    this.grav = new Float32Array(cap); this.drag = new Float32Array(cap);
-    this.geo = new THREE.BufferGeometry();
-    this.geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
-    this.geo.setAttribute('aColor', new THREE.BufferAttribute(this.col, 4).setUsage(THREE.DynamicDrawUsage));
-    this.geo.setAttribute('aSize', new THREE.BufferAttribute(this.siz, 1).setUsage(THREE.DynamicDrawUsage));
-    this.geo.setDrawRange(0, 0);
-    this.mat = new THREE.ShaderMaterial({ uniforms, vertexShader: PV, fragmentShader: PF, transparent: true, depthWrite: false, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending });
-    this.points = new THREE.Points(this.geo, this.mat); this.points.frustumCulled = false; this.points.renderOrder = 5;
-    parent.add(this.points);
-  }
-  emit(x, y, z, vx, vy, vz, life, s0, s1, color, alpha = 1, grav = 0, drag = 0) {
-    if (this.n >= this.cap) return;
-    const i = this.n++;
-    this.pos[i * 3] = x; this.pos[i * 3 + 1] = y; this.pos[i * 3 + 2] = z;
-    this.vx[i] = vx; this.vy[i] = vy; this.vz[i] = vz; this.life[i] = life; this.max[i] = life; this.s0[i] = s0; this.s1[i] = s1;
-    this.cr[i] = ((color >> 16) & 255) / 255; this.cg[i] = ((color >> 8) & 255) / 255; this.cb[i] = (color & 255) / 255; this.ca[i] = alpha;
-    this.grav[i] = grav; this.drag[i] = drag;
-  }
-  update(dt) {
-    let i = 0;
-    while (i < this.n) {
-      this.life[i] -= dt;
-      if (this.life[i] <= 0) {
-        const l = --this.n;
-        if (i !== l) {
-          this.pos[i * 3] = this.pos[l * 3]; this.pos[i * 3 + 1] = this.pos[l * 3 + 1]; this.pos[i * 3 + 2] = this.pos[l * 3 + 2];
-          this.vx[i] = this.vx[l]; this.vy[i] = this.vy[l]; this.vz[i] = this.vz[l]; this.life[i] = this.life[l]; this.max[i] = this.max[l];
-          this.s0[i] = this.s0[l]; this.s1[i] = this.s1[l]; this.cr[i] = this.cr[l]; this.cg[i] = this.cg[l]; this.cb[i] = this.cb[l]; this.ca[i] = this.ca[l];
-          this.grav[i] = this.grav[l]; this.drag[i] = this.drag[l];
-        }
-        continue;
-      }
-      const dr = 1 - Math.min(1, this.drag[i] * dt);
-      this.vx[i] *= dr; this.vz[i] *= dr; this.vy[i] = this.vy[i] * dr - this.grav[i] * dt;
-      this.pos[i * 3] += this.vx[i] * dt; this.pos[i * 3 + 1] += this.vy[i] * dt; this.pos[i * 3 + 2] += this.vz[i] * dt;
-      const k = 1 - this.life[i] / this.max[i];
-      this.siz[i] = this.s0[i] + (this.s1[i] - this.s0[i]) * k;
-      this.col[i * 4] = this.cr[i]; this.col[i * 4 + 1] = this.cg[i]; this.col[i * 4 + 2] = this.cb[i];
-      this.col[i * 4 + 3] = this.ca[i] * (1 - k) * (k < 0.08 ? k / 0.08 : 1);
-      i++;
-    }
-    this.geo.setDrawRange(0, this.n);
-    this.geo.attributes.position.needsUpdate = true; this.geo.attributes.aColor.needsUpdate = true; this.geo.attributes.aSize.needsUpdate = true;
-  }
-  dispose(parent) { parent.remove(this.points); this.geo.dispose(); this.mat.dispose(); }
-}
+// particles live in fxkit.js
 
 // ---------------------------------------------------------------------------------------------
 // Fan (cone indicator) geometry
@@ -456,7 +162,7 @@ let MECH_ID = 0;
 class Mech {
   constructor(combat, chassisId, opts) {
     this.combat = combat; this.uid = MECH_ID++;
-    this.chassisId = chassisId; const ch = this.chassis = CHASSIS[chassisId];
+    this.chassisId = chassisId; const ch = this.chassis = chassisFor(chassisId, opts.mech);
     this.isAlly = !!opts.ally; this.index = opts.index || 0;
     this.team = 'player';
     this.mods = opts.mods;
@@ -468,7 +174,7 @@ class Mech {
     this.maxHeat = ch.heatCap * (this.isAlly ? 1 : this.mods.heatCapMult);
     this.heat = 0; this.overheated = false; this.overheatT = 0;
     this.invisible = false; this.cloakT = 0; this.cloakShotAt = 0;
-    this.st = computeStats(chassisId, opts.items); this.shieldMax = this.st.sh.max; this.shieldHp = this.shieldMax; this.shLock = 0; this.passiveShield = ch.utility !== 'shield' && this.shieldMax > 0; this.shieldOn = this.passiveShield; this.revealT = 0; this.boosting = false;
+    this.st = computeStats(chassisId, opts.items, undefined, undefined, opts.mech); this.shieldMax = this.st.sh.max; this.shieldHp = this.shieldMax; this.shLock = 0; this.passiveShield = ch.utility !== 'shield' && this.shieldMax > 0; this.shieldOn = this.passiveShield; this.revealT = 0; this.boosting = false;
     this.yawVel = 0; this.accelAmt = 0; this.flinch = 0; this.flinchT = 0; this.heatGenMult = 1;
     this.invuln = 0; this.alive = true; this.flash = 0; this.shieldFlash = 0;
     this.dashT = 0; this.ax = 0; this.az = 0; this.coolingOn = false; this.odActive = false; this.deActive = false;
@@ -512,7 +218,7 @@ class Mech {
     if (!this.alive || this.invuln > 0 || amount <= 0) return 0;
     if (this.inZone) amount *= Math.max(0.3, 1 - 0.3 * (this.combat.zone ? this.combat.zone.pow : 1));
     if (this.tmpShield > 0) { const a = Math.min(this.tmpShield, amount); this.tmpShield -= a; amount -= a; this.shieldFlash = 0.12; }
-    if (this.shieldOn && this.shieldHp > 0) { const a = Math.min(this.shieldHp, amount); this.shieldHp -= a; amount -= a; this.shieldFlash = 0.18; if (this.shieldHp <= 0) { this.shieldHp = 0; this.combat._shieldBreak(this); } }
+    if (this.shieldOn && this.shieldHp > 0) { const a = Math.min(this.shieldHp, amount); this.shieldHp -= a; amount -= a; this.shieldFlash = 0.18; if (this === this.combat.player) sfx('hitshield', 1.2); if (this.shieldHp <= 0) { this.shieldHp = 0; this.combat._shieldBreak(this); } }
     if (amount <= 0) return 0;
     amount *= 100 / (100 + this.st.armor);
     { const sp = this.st.sp; if (sp.phase && amount > this.maxHp * 0.06 && this.combat.time - (this.phaseAt || -99) > 10) { this.phaseAt = this.combat.time; this.invuln = sp.phase; this.combat.ring(this.pos.x, this.pos.z, 1, 7, 0.5, 0xb8e0ff); return 0; }
@@ -534,21 +240,20 @@ function projGeo(kind) {
   if (PROJ_GEO[kind]) return PROJ_GEO[kind];
   let g;
   switch (kind) {
-    case 'missile': g = new THREE.BoxGeometry(0.3, 0.3, 1.3); break;
-    case 'laser': g = new THREE.BoxGeometry(0.1, 0.1, 2.6); break;
-    case 'rail': g = new THREE.BoxGeometry(0.2, 0.2, 7); break;
+    case 'missile': g = new THREE.CylinderGeometry(0.06, 0.17, 1.3, 6).rotateX(Math.PI / 2); break;
+    case 'laser': g = new THREE.CylinderGeometry(0.08, 0.02, 2.8, 5).rotateX(Math.PI / 2); break;
+    case 'rail': g = new THREE.CylinderGeometry(0.17, 0.02, 8, 6).rotateX(Math.PI / 2); break;
     case 'plasma': g = new THREE.IcosahedronGeometry(0.5, 0); break;
     case 'shell': g = new THREE.IcosahedronGeometry(0.7, 0); break;
-    default: g = new THREE.BoxGeometry(0.14, 0.14, 1.5);
+    default: g = new THREE.CylinderGeometry(0.13, 0.015, 2.1, 5).rotateX(Math.PI / 2);   // tapered tracer
   }
   PROJ_GEO[kind] = g; return g;
 }
 const HALO_MAT = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false });
-const PICK_COL = { coolant: 0x40b8ff, repair: 0x50ff70, scrap: 0xffd040 };
+const PICK_COL = { coolant: 0x40b8ff, repair: 0x50ff70, scrap: 0xe09a4a };
 const MAX_PICKUPS = 70;
-const OCT_GEO = new THREE.OctahedronGeometry(0.55, 0);
 
-function sharedMat(m) { return m === HALO_MAT || basicMats.get(m.color && m.color.getHex()) === m; }
+function sharedMat(m) { return m === HALO_MAT || !!m.userData.shared; }
 
 export class Combat {
   constructor(scene, dungeon, loadout, rng) {
@@ -570,15 +275,20 @@ export class Combat {
     this._visT = 0; this._cB = []; this._cF = []; this._cGen = 0;
 
     // fx pools
+    fxReset(); this.shadows = new BlobShadows(this.root); this.scorch = new Scorch(this.root);
     this.addParts = new Particles(this.root, 1100, true, this.uniforms);
     this.smokeParts = new Particles(this.root, 420, false, this.uniforms);
     this._initFxPools();
+    this.scrapfx = new ScrapFx(this.root, dungeon, {
+      spark: (x, y, z, n, s) => this.sparks(x, y, z, 0xffb060, n, s, 0.28, 0.26),
+      dust: (x, y, z, s) => this.smokeParts.emit(x, y, z, (this.rng() - 0.5) * 1.5, 0.8, (this.rng() - 0.5) * 1.5, 0.45, s, s * 2.8, 0x9a8468, 0.4, -0.2, 1.2),
+    });
 
     // player + allies
     const chId = loadout.chassisId in CHASSIS ? loadout.chassisId : 'bulwark';
     const _sl = (loadout.systems || []).map(x => (typeof x === 'string' ? { id: x, power: 0, heatMul: 1 } : x)).filter(x => x && SYSTEMS[x.id]);
     this.sysIds = _sl.map(x => x.id); this.sys = new Set(this.sysIds); this.sysPow = {}; this.sysHeatMul = {}; for (const x of _sl) { this.sysPow[x.id] = x.power || 0; this.sysHeatMul[x.id] = x.heatMul == null ? 1 : x.heatMul; } this.groupOn = [true, true, true, true];
-    const p = this.player = new Mech(this, chId, { mods: this.mods, groups: loadout.groups, items: loadout.items, weapons: loadout.weapons, ultimate: loadout.ultimate });
+    const p = this.player = new Mech(this, chId, { mods: this.mods, groups: loadout.groups, items: loadout.items, weapons: loadout.weapons, ultimate: loadout.ultimate, mech: loadout.mech });
     this.sysfx = new SysFx(this, this.sysIds);
     { const sc = _sl.find(x => x.id === 'scrambler');   // scrambler: rarity picks how far enemy sensors reach / how fast hunters give up
       if (sc) { const r = sc.rarity | 0; p.scrRange = [28, 15, 7, 7, 7][Math.min(4, r)]; if (r >= 3) p.scrShed = r >= 4 ? 0.5 : 3; if (r >= 4) p.scrNoise = true; } }
@@ -596,18 +306,17 @@ export class Combat {
     const R = Math.min(30, p.maxRange * this.mods.rangeMult);
     this.coneR = R;
     this.fans = [];
-    for (const [deg, color] of [[FIRE_CONE_DEG, [0.25, 0.8, 1.0]], [120, [1.0, 0.7, 0.2]]]) {
-      const { g, lg } = makeFan(deg, color);
+    for (const [deg, on] of [[FIRE_CONE_DEG, 0xffb861], [120, 0xffd050]]) {
+      const { g } = makeFan(deg, [1, 1, 1]); g.userData.own = true;   // own: freed with this run
       const grp = new THREE.Group();
-      const fm = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
-      const ln = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: new THREE.Color(color[0], color[1], color[2]), transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending, depthWrite: false }));
-      grp.userData.fm = fm; grp.userData.ln = ln; grp.add(fm, ln); grp.scale.set(R, 1, R); grp.position.y = 0.12; grp.renderOrder = 2; grp.visible = false;
+      const fm = new THREE.Mesh(g, coneMat(deg, on, 0xff3a1c)); fm.material.uniforms.uR.value = R; fm.renderOrder = 2;
+      grp.userData.fm = fm; grp.add(fm); grp.scale.set(R, 1, R); grp.position.y = 0.12; grp.renderOrder = 2; grp.visible = false;
       this.root.add(grp); this.fans.push(grp);
     }
     this.fans[0].visible = true;
     // target rings
     this.tRings = []; this.tMarks = [];
-    const rg = new THREE.RingGeometry(0.78, 1, 24).rotateX(-Math.PI / 2);
+    const rg = new THREE.RingGeometry(0.78, 1, 24).rotateX(-Math.PI / 2); rg.userData.own = true;
     const tm = new THREE.MeshBasicMaterial({ color: 0xff5040, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false });
     for (let i = 0; i < 4; i++) { const m = new THREE.Mesh(rg, tm); m.visible = false; m.position.y = 0.15; m.renderOrder = 3; this.root.add(m); this.tRings.push(m); this.tMarks.push({ e: null, t: -9 }); }
     // rail aim line
@@ -620,10 +329,11 @@ export class Combat {
       fireProjectile: (o) => this.fireProjectile(o),
       spawnFx: (k, x, z, o) => this.spawnFx(k, x, z, o),
       aoe: (x, z, r, d, team) => this.aoe(x, z, r, d, team),
+      sfx: sfxAt,
       shake: (a) => { this.shakeAmt = Math.max(this.shakeAmt, a); },
       slowMo: (s, t) => this.slowMo(s, t),
       damageArea: (x, z, r, d) => { if (this.dungeon.damageArea) this.dungeon.damageArea(x, z, r, d); },
-      spawnEnemy: (k, x, z) => this._spawnOne(k, x, z, this.curRoomId, this.curTier),
+      spawnEnemy: (k, x, z, o) => this._spawnOne(k, x, z, o && o.roomId !== undefined ? o.roomId : this.curRoomId, (o && o.tier) || this.curTier, o && o.entr, o && o.yaw, Object.assign({ summoned: true }, o)),
     };
     this.hud = {
       hp: 0, maxHp: 0, heat: 0, maxHeat: 0, overheated: false, shield: 0, scrap: 0,
@@ -634,15 +344,15 @@ export class Combat {
     this.mm = { enemies: [], allies: [], pickups: [] }; this._mmPool = [];
   }
 
-  setViewportHeight(px) { this.uniforms.uScale.value = px * 0.9; }
+  setViewportHeight(px) { this.uniforms.uScale.value = px * 0.98; }   // drawing-buffer pixels
+  lootFx(x, z) { fxLight(x, 4, z, 16, 0xffc060, 2.6, 0.7); this.ring(x, z, 0.5, 6, 0.5, 0xffc060, 0.8); this.column(x, z, 0.9, 0.6, 0xffb050); this.motes(x, z, 1.6, 14, 0xffd890, 7); }
 
   // ------------------------------------------------------------------ fx pools
   _initFxPools() {
     this.rings = []; this.beams = []; this.cols = [];
-    const rg = new THREE.RingGeometry(0.85, 1, 40).rotateX(-Math.PI / 2);
-    for (let i = 0; i < 20; i++) { const m = new THREE.Mesh(rg, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })); m.visible = false; m.renderOrder = 3; this.root.add(m); this.rings.push({ m, t: 0, life: 0, r0: 1, r1: 1, a: 1, on: false }); }
+    for (let i = 0; i < 20; i++) { const m = new THREE.Mesh(RING_GEO, ringMat()); m.visible = false; m.renderOrder = 3; this.root.add(m); this.rings.push({ m, t: 0, life: 0, r0: 1, r1: 1, a: 1, on: false }); }
     for (let i = 0; i < 128; i++) { const m = new THREE.Mesh(boxGeo(1, 1, 1), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })); m.visible = false; this.root.add(m); this.beams.push({ m, t: 0, life: 0, w: 1, on: false }); }
-    const cg = new THREE.CylinderGeometry(1, 1, 60, 12, 1, true);
+    const cg = new THREE.CylinderGeometry(1, 1, 60, 12, 1, true); cg.userData.own = true;
     for (let i = 0; i < 8; i++) { const m = new THREE.Mesh(cg, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })); m.visible = false; m.position.y = 30; this.root.add(m); this.cols.push({ m, t: 0, life: 0, r: 1, on: false }); }
   }
   ring(x, z, r0, r1, life, color, a = 0.9) {
@@ -696,6 +406,8 @@ export class Combat {
     const ap = this.addParts;
     ap.emit(x, 1.5, z, 0, 0, 0, 0.18, r * 1.6, r * 2.6, 0xffffff, 0.9);
     ap.emit(x, 1.2, z, 0, 0.5, 0, 0.4, r * 1.4, r * 2.0, color, 0.8);
+    fxLight(x, 2 + r * 0.5, z, 8 + r * 4.5, color, Math.min(5, 1.6 + r * 0.45), 0.22 + r * 0.05);
+    if (r >= 2.4) { fxShock(x, z, r * 2.6, Math.min(0.05, 0.009 + r * 0.0032), 0.3 + r * 0.022); this.scorch.add(x, z, r * 0.85, this.time); }
     const n = Math.min(26, 6 + Math.floor(r * 3));
     for (let i = 0; i < n; i++) { const a = this.rng() * TAU, sp = (3 + this.rng() * 7) * (0.5 + r * 0.25); ap.emit(x, 0.8, z, Math.cos(a) * sp, 2 + this.rng() * 6, Math.sin(a) * sp, 0.35 + this.rng() * 0.4, 0.5, 0.1, this.rng() < 0.5 ? color : 0xffe080, 1, 14, 1.2); }
     this.smoke(x, 1, z, Math.min(10, 3 + Math.floor(r)), r * 0.7, 1.1, 0x44484e, 3, 0.55);
@@ -729,7 +441,7 @@ export class Combat {
     for (let i = 0; i < 3; i++) sp.emit(d.x + (this.rng() - 0.5) * sz * 0.6, y, d.z + (this.rng() - 0.5) * sz * 0.6, (this.rng() - 0.5) * 3, 1.5 + this.rng() * 1.5, (this.rng() - 0.5) * 3, 1.0 + this.rng() * 0.5, sz * 0.4, sz * 1.1, glass ? 0xb0c8d0 : 0x8a8478, 0.5, -0.2, 0.8);
     if (!glass) this.sparks(d.x, y, d.z, cls === 'console' ? 0x80d0ff : 0xffd080, cls === 'console' ? 10 : 4, 9, 0.4, 0.3);
     this.shakeAmt = Math.max(this.shakeAmt, Math.min(0.3, 0.1 + sz * 0.03) * clamp(1.4 - Math.hypot(this.player.pos.x - d.x, this.player.pos.z - d.z) / 30, 0, 1));
-    sfx(glass ? 'hit' : 'explode', 0.3);
+    sfxAt(glass ? 'shieldbreak' : 'crumble', glass ? 0.5 : 0.8, d.x, d.z);
   }
   _drainDestroyed() {
     const dun = this.dungeon; if (!dun.drainDestroyed) return;
@@ -788,8 +500,8 @@ export class Combat {
   }
 
   // ------------------------------------------------------------------ enemies / pickups API
-  _spawnOne(kind, x, z, roomId, tier, entr, eyaw) {
-    const e = createEnemy(kind, x, z, { tier, roomId, entr, eyaw });
+  _spawnOne(kind, x, z, roomId, tier, entr, eyaw, extra) {   // extra: more createEnemy opts (boss stage, starting hp...)
+    const e = createEnemy(kind, x, z, Object.assign({ tier, roomId, entr, eyaw }, extra));
     if (!e) return null;
     if (e.roomId === undefined) e.roomId = roomId;
     this.enemies.push(e); this.scene.add(e.mesh);
@@ -798,18 +510,15 @@ export class Combat {
   }
   spawnEnemies(list, roomId, tier) {
     this.curRoomId = roomId; this.curTier = tier || 1;
-    for (const s of list) this._spawnOne(s.kind, s.x, s.z, roomId, this.curTier, s.entr, s.eyaw);
+    for (const s of list) this._spawnOne(s.kind, s.x, s.z, roomId, this.curTier, s.entr, s.eyaw, s.opts);
   }
   aliveInRoom(roomId) { let n = 0; for (const e of this.enemies) if (e.alive && e.roomId === roomId) n++; return n; }
 
   addPickup(type, amount, x, z) {
     if (this.pickups.length >= MAX_PICKUPS) { for (const p of this.pickups) if (p.type === type) { p.amount += amount; return; } }
-    const col = PICK_COL[type] || 0xffffff;
-    const mesh = new THREE.Mesh(type === 'scrap' ? boxGeo(0.6, 0.6, 0.6) : OCT_GEO, basicMat(col));
     const a = this.rng() * TAU, s = 3 + this.rng() * 4;
-    mesh.position.set(x, 0.8, z); this.root.add(mesh);
-    this.pickups.push({ type, amount, mesh, x, z, vx: Math.cos(a) * s, vz: Math.sin(a) * s, y: 1.5, vy: 6, t: this.rng() * 6, age: 0, merge: false });
-    this.addParts.emit(x, 1, z, 0, 0, 0, 0.3, 1.8, 0.3, col, 0.8);
+    const k = { type, amount, x, z, vx: Math.cos(a) * s, vz: Math.sin(a) * s, age: 0, pull: false, got: false };   // the visible chunks (scrapfx.js) follow this record
+    this.pickups.push(k); this.scrapfx.drop(k, 1.8);
   }
   healPlayer(amount) { const p = this.player; if (!p.alive) return; p.hp = Math.min(p.maxHp, p.hp + amount); this.spawnFx('heal', p.pos.x, p.pos.z, { count: 4 }); sfx('heal', 0.6); }
   coolPlayer(amount) { const p = this.player; p.heat = Math.max(0, p.heat - amount); this.spawnFx('steam', p.pos.x, p.pos.z, { count: 3 }); sfx('vent', 0.5); }
@@ -845,6 +554,7 @@ export class Combat {
       status: o.status || null, lob: kind === 'shell', lastPartial: -1, chain: o.chain || 0, chainR: o.chainR || 9, sp: o.sp || null, w: o.w || null, linger: o.linger || null,
     };
     if (p.team !== 'player') { let bd = 36, be = null; for (const e of this.enemies) { if (!e.alive) continue; const dx = e.pos.x - p.x, dz = e.pos.z - p.z, d = dx * dx + dz * dz; if (d < bd) { bd = d; be = e; } } if (be) be._firedAt = this.time; }
+    if (p.team !== 'player') sfxAt(ESFX[kind] || 'eshot', Math.min(1.25, 0.75 + size * 0.2), p.x, p.z);
     mesh.position.set(p.x, p.y, p.z); mesh.rotation.set(0, Math.atan2(p.dx, p.dz), 0); mesh.visible = true;
     this.projs.push(p);
     return p;
@@ -922,7 +632,7 @@ export class Combat {
       }
       if (dead) {
         if (impact) {
-          if (p.aoe) { this.aoe(p.x, p.z, p.aoe, p.damage * (p.direct ? 0.6 : 1), p.team, p.src, p.direct); this.explosionFx(p.x, p.z, p.aoe, p.team === 'player' ? 0xffa040 : 0xff5030); if (p.aoe >= 2) this._impact(p.x, p.y, p.z, p.color, 'wall', true); sfx('explode', 0.5); }
+          if (p.aoe) { this.aoe(p.x, p.z, p.aoe, p.damage * (p.direct ? 0.6 : 1), p.team, p.src, p.direct); this.explosionFx(p.x, p.z, p.aoe, p.team === 'player' ? 0xffa040 : 0xff5030); if (p.aoe >= 2) this._impact(p.x, p.y, p.z, p.color, 'wall', true); sfxAt(p.aoe >= 4 ? 'boomM' : 'boomS', p.team === 'player' ? 0.95 : 0.75, p.x, p.z); }
           else this._impact(p.x, p.y, p.z, p.color, 'wall', false);
         }
         if (p.linger && p.team === 'player') this._pool(p.x, p.z, p.linger);
@@ -962,7 +672,7 @@ export class Combat {
     const dealt = Math.min(dmg, Math.max(0, hp0));
     const mult = (p && p.src && p.src.isAlly) ? 0.4 : 1;
     this._addCharge(dealt * 0.0007 * mult);
-    sfx('hit', 0.4);
+    sfxAt(e.shield > 0 ? 'hitshield' : e.def.spore ? 'hitflesh' : 'hit', 0.95, e.pos.x, e.pos.z);
   }
   _addCharge(v) { const p = this.player, u = p.ab.ultimate; if (u.def.id === 'none' || u.on || this.orbital.length) return; u.charge = Math.min(1, u.charge + v * p.uchg); }
   // ultimate power helpers: effect strength scales with powerMult, duration with 0.6+0.4*powerMult, radius with 0.8+0.2*powerMult
@@ -1044,7 +754,7 @@ export class Combat {
       if (!e.alive || e._vis === false) continue; const dx = e.pos.x - m.pos.x, dz = e.pos.z - m.pos.z, rr = R + e.radius;
       if (dx * dx + dz * dz < rr * rr) { this._bolt(m.pos.x, 3 * sc, m.pos.z, e.pos.x, 2.2, e.pos.z, 0x9ff6ff); this._hitEnemy(e, U.def.dmg * (isP ? this.mods.dmgMult : 0.6), { src: m }); if (++n >= 2) break; }
     }
-    if (n) sfx('laser', 0.3);
+    if (n) sfxAt('arc', 0.6, m.pos.x, m.pos.z);
   }
   _makeWellMesh() {
     const g = new THREE.Group();
@@ -1165,7 +875,7 @@ export class Combat {
 
   // ------------------------------------------------------------------ mech callbacks
   _onMechHit(m, amount) {
-    if (m === this.player) { this.damageTaken += amount; this.shakeAmt = Math.max(this.shakeAmt, Math.min(0.8, amount / m.maxHp * 4 + 0.15)); sfx('hit', 0.7); }
+    if (m === this.player) { this.damageTaken += amount; this.shakeAmt = Math.max(this.shakeAmt, Math.min(0.8, amount / m.maxHp * 4 + 0.15)); sfx('hurt', Math.min(1.1, 0.4 + amount / m.maxHp * 6)); }
     this.sparks(m.pos.x, 3, m.pos.z, 0xffc060, 3, 7, 0.25, 0.4);
   }
   _onMechDown(m) {
@@ -1178,7 +888,7 @@ export class Combat {
     this.debris(m.pos.x, 2, m.pos.z, 16, m.chassis.color, m.model.scale); this.ring(m.pos.x, m.pos.z, 1, 14, 0.7, 0xffa050, 0.9); this.slowMo(0.4, 0.7);
     this.explosionFx(m.pos.x, m.pos.z, 4.5 * m.model.scale, 0xff7030); this.spawnFx('fire', m.pos.x, m.pos.z, { y: 1.5, scale: 2 }); this.shakeAmt = Math.max(this.shakeAmt, 1.2); sfx('death', 1);
     {
-      if (!m.wreck) { m.wreck = buildWreck(m.chassis, m.model.scale); this.root.add(m.wreck); }
+      if (!m.wreck) { m.wreck = buildSuitWreck(m.chassisId, m.model.scale, m.chassis.rarity); this.root.add(m.wreck); }
       m.wreck.position.set(m.pos.x, 0, m.pos.z); m.wreck.rotation.y = m.yaw; m.wreck.visible = true;
       this.events.push({ type: 'allyDown', ally: m });
     }
@@ -1242,7 +952,7 @@ export class Combat {
       this.debris(x, 3, z, 46, m.chassis.color, sc * 1.6); this.sparks(x, 2, z, 0xffe0a0, 60, 22, 1.2, 0.55);
       this.spawnFx('fire', x, z, { y: 1.5, scale: 3 }); this.smoke(x, 2, z, 12, 4, 2.4, 0x14110e, 5, 0.6);
       this.shakeAmt = 2.2; sfx('death', 1); sfx('ultimate', 0.8);
-      if (!m.wreck) { m.wreck = buildWreck(m.chassis, sc); this.root.add(m.wreck); }
+      if (!m.wreck) { m.wreck = buildSuitWreck(m.chassisId, sc, m.chassis.rarity); this.root.add(m.wreck); }
       m.wreck.position.set(x, 0, z); m.wreck.rotation.y = m.yaw; m.wreck.visible = true;
     }
     if (ds.boom) this.deathFlash = Math.max(0, this.deathFlash - rdt * 1.4);
@@ -1271,11 +981,11 @@ export class Combat {
     this._drainDestroyed();
     this._updatePickups(dt);
     this._updateVisuals(dt);
-    this.addParts.update(dt); this.smokeParts.update(dt); this._updateFxPools(dt);
+    this.addParts.update(dt); this.smokeParts.update(dt); this._updateFxPools(dt); fxTick(dt); this._updateGround();
     this.shakeAmt *= Math.exp(-5 * dt); if (this.shakeAmt < 0.005) this.shakeAmt = 0;
 
     const u = this.player.ab.ultimate;
-    if (u.def.id !== 'none' && u.charge >= 1 && !u.full && this.player.alive) { u.full = true; ev.push({ type: 'ultReady' }); sfx('ui', 0.6); }
+    if (u.def.id !== 'none' && u.charge >= 1 && !u.full && this.player.alive) { u.full = true; ev.push({ type: 'ultReady' }); sfx('ready', 0.9); }
     else if (u.charge < 0.99) u.full = false;
     return ev;
   }
@@ -1357,7 +1067,7 @@ export class Combat {
     if (sp > 0.6) { const want = Math.atan2(m.vel.x, m.vel.z), r = ch.turn * 1.5; m.legYaw += clamp(angDiff(m.legYaw, want), -r * dt, r * dt); // phase rate locks the planted foot to the ground: hip swing amplitude 0.65 rad over the leg's length -> foot speed = body speed at mid-stance
       m.walk += dt * sp / (0.65 * m.model.H * 0.9 * m.model.scale);
       const sk = Math.floor((m.walk - Math.PI / 2) / Math.PI); // a foot plants each time a hip reaches full forward swing
-      if (sk !== m._stepK) { m._stepK = sk; if (m === this.player) this.shakeAmt = Math.max(this.shakeAmt, 0.04 * Math.pow(ch.mass || 2, 1.2)); } }
+      if (sk !== m._stepK) { m._stepK = sk; if (m === this.player) this.shakeAmt = Math.max(this.shakeAmt, 0.04 * Math.pow(ch.mass || 2, 1.2)); sfxAt('step', (m === this.player ? 0.6 : 0.35) + (ch.mass || 2) * 0.12, m.pos.x, m.pos.z); } }
   }
 
   // Angular inertia: yaw velocity accelerates at chassis.turnAccel toward a speed profile that avoids overshoot (sqrt braking curve).
@@ -1579,7 +1289,7 @@ export class Combat {
     for (const w of m.weapons) { w.cd -= dt; w.brT -= dt; w.burst = Math.max(0, w.burst - dt); w.recoil = Math.max(0, w.recoil - dt * 6); }
     const byp = isPlayer && this.sys.has('bypass');
     const can = m.alive && !m.phased && !(isPlayer && (m.overheated || m.railCharging || (m.poweredDown && !byp)));
-    if (isPlayer) for (const w of m.weapons) if (w.reload > 0) { w.reload -= dt; if (w.reload <= 0) { w.reload = 0; w.ammo = w.def.ammo; sfx('vent', 0.35); } }
+    if (isPlayer) for (const w of m.weapons) if (w.reload > 0) { w.reload -= dt; if (w.reload <= 0) { w.reload = 0; w.ammo = w.def.ammo; sfx('reload', 0.9); } }
     if (isPlayer) { for (const mk of this.tMarks) if (this.time - mk.t > 0.3) mk.e = null; }
     if (!can) { for (const w of m.weapons) w.burst = 0; this._cn = 0; return; }
     const fx = Math.sin(m.yaw), fz = Math.cos(m.yaw), maxR = m.maxRange * rangeM;
@@ -1634,7 +1344,7 @@ export class Combat {
       this._reveal(m);
       const mt = m.model.mounts[w.mount], muz = def.muzzleZ;
       const lx = mt.x * sc, lz = (mt.z + muz) * sc;
-      const mx = m.pos.x + lx * cs + lz * sn, mz = m.pos.z - lx * sn + lz * cs, my = (m.model.H + 0.5 + mt.y) * sc;
+      const mx = m.pos.x + lx * cs + lz * sn, mz = m.pos.z - lx * sn + lz * cs, my = (m.model.H + 0.45 + mt.y) * sc;
       let dx = w.ax - mx, dz = w.az - mz; const dl = Math.hypot(dx, dz) || 1; dx /= dl; dz /= dl;
       // keep the line inside the weapon arc (committed fire cannot swing wider than the cone)
       const want = Math.atan2(dx, dz), da = angDiff(m.yaw, want);
@@ -1657,8 +1367,8 @@ export class Combat {
       w.cd = 1 / (def.rate * rateM * (w.brT > 0 ? 1.4 : 1)); w.recoil = 1;
       if (isPlayer && def.ammo) { w.ammo--; w.lastShot = this.time; }
       if (isPlayer) { this._addHeat(m, def.heat * 2); const sk = def.shake || 0; if (sk) this.shakeAmt = Math.max(this.shakeAmt, sk); }
-      this.addParts.emit(mx, my, mz, 0, 0, 0, 0.07, 1.5 * Math.max(0.8, def.size), 0.4, def.color, 0.95);
-      sfx(def.sfx, isPlayer ? 0.7 : 0.35);
+      this._muzzle(mx, my, mz, dx, dz, def, isPlayer);
+      if (isPlayer) sfx(def.sfx); else sfxAt(def.sfx, 0.5, mx, mz);
       // marks for target rings (player only)
       if (isPlayer && tgt) { let slot = null; for (const mk of this.tMarks) if (mk.e === tgt) { slot = mk; break; } if (!slot) for (const mk of this.tMarks) if (!mk.e) { slot = mk; break; } if (slot) { slot.e = tgt; slot.t = this.time; } }
       if (isPlayer && m.heat >= m.maxHeat) break;
@@ -1669,6 +1379,13 @@ export class Combat {
       const tAng = (1.2 + def0.hitR * 0.5) / d0, c0 = Math.min(1, tAng / Math.max(0.001, this._sigma(def0, base, d0, rangeM)));
       this.accCue += (c0 - this.accCue) * Math.min(1, dt * 6);
     }
+  }
+  _muzzle(x, y, z, dx, dz, def, isP) {
+    const ap = this.addParts, s = Math.max(0.8, def.size), hv = def.cd > 0.8 || def.kind === 'rail' || def.kind === 'shell' || def.rate < 1.5;
+    ap.emit(x + dx * 0.5, y, z + dz * 0.5, dx * 3, 0, dz * 3, 0.075, (hv ? 3.4 : 1.9) * s, 0.7, def.color, 1);
+    for (let i = 0, n = hv ? 7 : 2; i < n; i++) { const v = (hv ? 20 : 14) * (0.5 + this.rng()), a = (this.rng() - 0.5) * 0.7, c = Math.cos(a), q = Math.sin(a); ap.emit(x, y, z, (dx * c - dz * q) * v, (this.rng() - 0.3) * 4, (dx * q + dz * c) * v, 0.1 + this.rng() * 0.14, 0.26, 0.05, def.color, 1, 6, 2); }
+    if (hv && isP) this.smoke(x + dx, y, z + dz, 2, 0.9, 0.6, 0x8a8074, 1, 0.3);
+    if (isP) fxLight(x + dx * 2, y, z + dz * 2, hv ? 20 : 13, def.color, hv ? 1.8 : 0.75, hv ? 0.2 : 0.09);
   }
   // set the weapon's aim point from its target (lead prediction is only ~70% effective)
   _aimPoint(w, def, m, tgt) {
@@ -1688,7 +1405,7 @@ export class Combat {
   _shieldBreak(m) {
     if (m.st.sp.overcharge) { this.ring(m.pos.x, m.pos.z, 1, 10, 0.5, 0x80d0ff); for (const e of this.enemies) if (e.alive && Math.hypot(e.pos.x - m.pos.x, e.pos.z - m.pos.z) < 10 + e.radius) e.takeDamage(m.st.sp.overcharge, { team: 'player' }); }
     if (m.passiveShield) { m.shLock = SHIELD_LOCK; m.shieldOn = false; } else { const U = m.ab.utility; U.on = false; U.lockT = U.def.lock || SHIELD_LOCK; m.shieldOn = false; }
-    this.ring(m.pos.x, m.pos.z, 1, 6, 0.4, 0xff6060); this.sparks(m.pos.x, 3, m.pos.z, 0x80d0ff, 14, 9, 0.5, 0.5); sfx('hit', 0.8);
+    this.ring(m.pos.x, m.pos.z, 1, 6, 0.4, 0xff6060); this.sparks(m.pos.x, 3, m.pos.z, 0x80d0ff, 14, 9, 0.5, 0.5); sfxAt('shieldbreak', 1, m.pos.x, m.pos.z);
   }
   _lockAll(m, t) {
     for (const slot of ['utility', 'offense', 'ultimate']) {
@@ -1709,6 +1426,7 @@ export class Combat {
     const a = m.ab[slot], id = a.def.id, isP = m === this.player;
     if (a.on === on) return;
     a.on = on; a.t = 0;
+    if (id === 'cloak') { if (on) a.used = 0; else a.lockT = Math.max(a.lockT, (a.def.lock || 5) * Math.min(1, (a.used || 0) / (a.def.maxT || 3))); }   // short duration cap; recharge scales with time used
     const px = m.pos.x, pz = m.pos.z;
     if (on) {
       switch (id) {
@@ -1755,6 +1473,7 @@ export class Combat {
     const uid = U.def.id;
     m.shieldOn = U.on && uid === 'shield';
     m.invisible = U.on && ((uid === 'cloak' && m.revealT <= 0) || uid === 'phaseShift');
+    if (U.on && uid === 'cloak') { U.used = (U.used || 0) + dt; if (U.used >= U.def.maxT) this._setAb(m, 'utility', false); }
     m.boosting = U.on && uid === 'dash';
     m.coolingOn = O.on && O.def.id === 'coolantBurst';
     if (m.tmpShield > 0) m.tmpShield = Math.max(0, m.tmpShield - m.maxHp * 0.012 * dt);
@@ -1992,7 +1711,8 @@ export class Combat {
       if (e._px !== undefined && dt > 0) { const k = Math.min(1, dt * 8); e._vx += ((e.pos.x - e._px) / dt - e._vx) * k; e._vz += ((e.pos.z - e._pz) / dt - e._vz) * k; } else { e._vx = 0; e._vz = 0; }
       e._px = e.pos.x; e._pz = e.pos.z;
       try { e.update(dt, ctx); } catch (err) { if (this._errCount++ < 5) console.error('enemy update error', e.kind, err); }
-      if (e.alive && (e.boss || e.kind === 'heavy')) { e._stp = (e._stp || 0) + Math.hypot(e.pos.x - e._px, e.pos.z - e._pz); if (e._stp > 7) { e._stp -= 7; const pd = Math.hypot(e.pos.x - this.player.pos.x, e.pos.z - this.player.pos.z); this.shakeAmt = Math.max(this.shakeAmt, (e.boss ? 0.4 : 0.16) * clamp(1.2 - pd / 40, 0, 1)); } }
+      if (e.alive && (e.boss || e.kind === 'heavy')) { e._stp = (e._stp || 0) + Math.hypot(e.pos.x - e._px, e.pos.z - e._pz); if (e._stp > 7) { e._stp -= 7; sfxAt('step', e.boss ? 1.5 : 1.1, e.pos.x, e.pos.z); const pd = Math.hypot(e.pos.x - this.player.pos.x, e.pos.z - this.player.pos.z); this.shakeAmt = Math.max(this.shakeAmt, (e.boss ? 0.4 : 0.16) * clamp(1.2 - pd / 40, 0, 1)); } }
+      if (e.escaped) { if (!e._counted) { e._counted = true; ev.push({ type: 'enemyEscaped', enemy: e }); } this._forget(e); if (!e.removeMe && e.dispose) e.dispose(); e.alive = false; e.removeMe = true; }   // boss fled to the next room: no kill, no drops, gone this frame
       if (!e.alive && !e._counted) {
         e._counted = true; ev.push({ type: 'enemyKilled', enemy: e });
         this._addCharge(0.03);
@@ -2000,7 +1720,7 @@ export class Combat {
         { const P = this.player, sp = P.st.sp; if (sp.siphon && P.alive) P.heat = Math.max(0, P.heat - sp.siphon); if (sp.rampage) { P.rampT = 4; P.rampN = Math.min(5, (P.rampN || 0) + 1); } }
         let drops = []; try { drops = rollDrops(e, this.rng) || []; } catch (err) { console.error(err); }
         for (const d of drops) this.addPickup(d.type, d.amount, e.pos.x, e.pos.z);
-        { const er = e.boss ? 8 : Math.max(1.6, e.radius * 1.7); this.explosionFx(e.pos.x, e.pos.z, er, 0xff9040); this.sparks(e.pos.x, 1.5, e.pos.z, 0xffe9a0, 10, 11, 0.6, 0.4); this.spawnFx('fire', e.pos.x, e.pos.z, { y: 1.5, scale: 1.5 }); this.shakeAmt = Math.max(this.shakeAmt, e.boss ? 1.5 : Math.min(0.7, 0.2 + er * 0.1)); } sfx('explode', e.boss ? 1 : 0.5);
+        { const er = e.boss ? 8 : Math.max(1.6, e.radius * 1.7); this.explosionFx(e.pos.x, e.pos.z, er, 0xff9040); this.sparks(e.pos.x, 1.5, e.pos.z, 0xffe9a0, 10, 11, 0.6, 0.4); this.spawnFx('fire', e.pos.x, e.pos.z, { y: 1.5, scale: 1.5 }); this.shakeAmt = Math.max(this.shakeAmt, e.boss ? 1.5 : Math.min(0.7, 0.2 + er * 0.1)); } sfxAt(e.boss ? 'boomL' : e.radius > 1.9 ? 'boomM' : 'boomS', 1, e.pos.x, e.pos.z);
       }
       if (e.removeMe) { this.scene.remove(e.mesh); en.splice(i, 1); }
     }
@@ -2014,6 +1734,17 @@ export class Combat {
       if (e.mesh) { e.mesh.position.x = e.pos.x; e.mesh.position.z = e.pos.z; }
       if (Math.abs(k.vx) + Math.abs(k.vz) < 0.5) kb.splice(i, 1);
     }
+  }
+
+  // drop every reference that could keep aiming at (or drawing) an enemy that left without dying
+  _forget(e) {
+    for (const mk of this.tMarks) if (mk.e === e) { mk.e = null; mk.t = -9; }
+    for (const p of this.projs) if (p.homing === e) p.homing = null;
+    for (let i = -1; i < this.allies.length; i++) {
+      const m = i < 0 ? this.player : this.allies[i]; m.losCache.delete(e); if (m.aimT === e) m.aimT = null; if (m.tac && m.tac.focus === e) m.tac.focus = null;
+      for (const w of m.weapons) if (w.tgt === e) { w.tgt = null; w.burst = 0; }
+    }
+    for (let i = this._knock.length - 1; i >= 0; i--) if (this._knock[i].e === e) this._knock.splice(i, 1);
   }
 
   // Hide enemies the player cannot see (no opaque LOS, > 9 units away) unless they were hit / fired recently.
@@ -2038,26 +1769,30 @@ export class Combat {
   _updatePickups(dt) {
     const p = this.player, ev = this.events;
     for (let i = this.pickups.length - 1; i >= 0; i--) {
-      const k = this.pickups[i]; k.age += dt; k.t += dt;
-      // pop-out physics
-      if (k.y > 0.8 || k.vy > 0) { k.vy -= 20 * dt; k.y += k.vy * dt; if (k.y < 0.8) { k.y = 0.8; k.vy = 0; } }
+      const k = this.pickups[i]; k.age += dt; k.pull = false;
       k.x += k.vx * dt; k.z += k.vz * dt; const f = Math.exp(-3.5 * dt); k.vx *= f; k.vz *= f;
       const dx = p.pos.x - k.x, dz = p.pos.z - k.z, d = Math.hypot(dx, dz);
-      if (p.alive && k.age > 0.4 && d < 6) { const s = (14 + (6 - d) * 6) * dt; k.x += dx / (d || 1) * s; k.z += dz / (d || 1) * s; k.vx = k.vz = 0; }
+      if (p.alive && k.age > 0.4 && d < 6) { const s = (14 + (6 - d) * 6) * dt; k.x += dx / (d || 1) * s; k.z += dz / (d || 1) * s; k.vx = k.vz = 0; k.pull = true; }
       if (p.alive && k.age > 0.3 && d < 1.8 + p.radius * 0.5) {
         if (k.type === 'coolant') { const a = k.amount <= 1 ? k.amount * p.maxHeat : k.amount; p.heat = Math.max(0, p.heat - a); }
         else if (k.type === 'repair') { const a = k.amount <= 1 ? k.amount * p.maxHp : k.amount; p.hp = Math.min(p.maxHp, p.hp + a); this.spawnFx('heal', p.pos.x, p.pos.z, { count: 3 }); }
         else if (k.type === 'scrap') this.scrap += k.amount;
         ev.push({ type: 'pickup', kind: k.type, amount: k.amount }); sfx('pickup', 0.5);
-        this.addParts.emit(k.x, 1, k.z, 0, 0, 0, 0.25, 2, 0.2, PICK_COL[k.type] || 0xffffff, 0.9);
-        this.root.remove(k.mesh);
-        this.pickups.splice(i, 1); continue;
+        this.addParts.emit(p.pos.x, 2.2, p.pos.z, 0, 0, 0, 0.18, 1.5, 0.3, PICK_COL[k.type] || 0xffffff, 0.45);
+        k.got = true; this.pickups.splice(i, 1);
       }
-      k.mesh.position.set(k.x, k.y + Math.sin(k.t * 4) * 0.15, k.z); k.mesh.rotation.y += dt * 3; k.mesh.rotation.x = 0.3;
     }
+    this.scrapfx.update(dt, this.time, p.pos.x, p.pos.z);
   }
 
   // ------------------------------------------------------------------ visuals
+  _updateGround() {
+    const S = this.shadows; S.begin();
+    const p = this.player; if (p.mesh.visible) S.add(p.pos.x, p.pos.z, p.radius * (p.invisible ? 0.8 : 1.35));
+    for (const a of this.allies) if (a.alive) S.add(a.pos.x, a.pos.z, a.radius * 1.35);
+    for (const e of this.enemies) if (e.mesh.visible && e.body.visible && !(e.fade < 0.4)) S.add(e.pos.x, e.pos.z, e.radius * (e.flying ? 1.1 : 1.4), e.flying ? 3 : 0);
+    S.end(); this.scorch.update(this.time);
+  }
   _updateVisuals(dt) {
     const p = this.player, t = this.time;
     this._animateMech(p, dt, t);
@@ -2068,7 +1803,7 @@ export class Combat {
     for (const f of this.fans) { f.position.x = p.pos.x; f.position.z = p.pos.z; f.rotation.y = p.yaw; }
     { // accuracy cue: fan opacity + edge tint follow expected hit chance (red = hopeless, cyan = on target)
       const f = this.fans[de ? 1 : 0], acc = this.accCue, u = f.userData;
-      if (u.fm) { u.fm.material.opacity = 0.3 + 0.7 * acc; u.ln.material.color.setRGB(1 - 0.7 * acc, 0.35 + 0.55 * acc, 0.3 + 0.7 * acc); u.ln.material.opacity = 0.3 + 0.4 * acc; }
+      if (u.fm) { const fu = u.fm.material.uniforms; fu.uAcc.value = acc; let fr = 0; for (const w of p.weapons) if (w.recoil > fr) fr = w.recoil; fu.uFire.value += (fr * 2 - fu.uFire.value) * Math.min(1, dt * 14); }
     }
     // target rings
     for (let i = 0; i < this.tRings.length; i++) {
@@ -2087,16 +1822,13 @@ export class Combat {
     m.mesh.position.set(m.pos.x, 0, m.pos.z);
     md.legsG.rotation.y = m.legYaw; md.torso.rotation.y = m.yaw;
     const amt = Math.max(0, Math.min(1, (m.moveAmt - 0.4) / 1.6)), ph = m.walk;
-    for (const L of md.legs) {
-      const s = Math.sin(ph + (L.side > 0 ? 0 : Math.PI));
-      L.hip.rotation.x = -s * 0.65 * amt; L.knee.rotation.x = Math.max(0, Math.sin(ph + (L.side > 0 ? 0 : Math.PI) + 1.3)) * 0.9 * amt + 0.12;
-    }
-    const bob = Math.abs(Math.sin(ph)) * 0.18 * amt;
-    md.torso.position.y = md.H + 0.5 + bob - 0.05; md.legsG.position.y = bob * 0.5;
+    if (md.cape) { const c = md.cape.rotation, tx = 0.14 + Math.min(0.75, m.moveAmt * 0.055) + Math.sin(t * 2.1 + ph) * 0.04 * (1 + amt); c.x += (tx - c.x) * Math.min(1, dt * 5); c.z += (clamp(m.yawVel * 0.07, -0.35, 0.35) + Math.sin(t * 1.4) * 0.03 - c.z) * Math.min(1, dt * 5); }
+    const bob = -Math.abs(Math.sin(ph)) * 0.05 * md.H * amt; poseLegs(md, ph, amt, bob);   // hips sink at full stride, feet stay planted
+    md.torso.position.y = md.H + 0.45 + bob; md.legsG.position.y = bob;
     // inertia reads in the pose: lean into acceleration (forward pitch), lean out when braking, roll when swinging the torso
     const ch = m.chassis, sy = Math.sin(m.yaw), cy = Math.cos(m.yaw), massK = 0.05 + 0.02 * (ch.mass || 2);
     const fwdA = (m.ax * sy + m.az * cy) / ch.accel, latA = (m.ax * cy - m.az * sy) / ch.accel;
-    const pitch = clamp(fwdA, -1, 1) * massK + (m.boosting ? 0.18 : 0) + Math.min(0.1, m.moveAmt * 0.006) * 0.5;
+    const pitch = clamp(fwdA, -1, 1) * massK + (m.boosting ? 0.18 : 0) + Math.min(0.1, m.moveAmt * 0.006) * 0.5 + md.lean;
     md.torso.rotation.x += (pitch - md.torso.rotation.x) * Math.min(1, dt * 10);
     const roll = Math.sin(ph) * 0.03 * amt - clamp(latA, -1, 1) * massK * 0.6 - clamp(m.yawVel, -6, 6) * 0.01 * (ch.mass || 2);
     md.torso.rotation.z += (roll - md.torso.rotation.z) * Math.min(1, dt * 10);
@@ -2105,8 +1837,9 @@ export class Combat {
     if (md.orbit) md.orbit(t, m);
     // materials: flash / heat glow / cloak
     const b = md.mats.body;
-    if (m.flash > 0) b.emissive.setHex(0xffffff), b.emissiveIntensity = 0.7;
-    else if (m === this.player && m.overheated) { b.emissive.setHex(0xff2a00); b.emissiveIntensity = 0.35 + Math.sin(t * 14) * 0.2; }
+    const bc = b.userData.c || (b.userData.c = b.color.clone()); b.color.copy(bc); if (m === this.player && m.overheated) b.color.multiplyScalar(0.16);   // charred hull, so the glow reads red-hot on any paint
+    if (m.flash > 0) b.emissive.setHex(0xffe8c8), b.emissiveIntensity = 0.15;
+    else if (m === this.player && m.overheated) { b.emissive.setHex(0xff4a08); b.emissiveIntensity = 0.27 + Math.sin(t * 14) * 0.1; }
     else if (m === this.player && m.heat > m.maxHeat * 0.8) { b.emissive.setHex(0xff6a10); b.emissiveIntensity = 0.12 + (m.heat / m.maxHeat - 0.8) * 1.2; }
     else b.emissiveIntensity = 0;
     md.mats.accent.emissiveIntensity = (m.deActive || m.odActive) ? 1.0 : 0.35;
@@ -2176,7 +1909,7 @@ export class Combat {
   getMinimapEntities() {
     const m = this.mm; let n = 0;
     const slot = (arr, i) => arr[i] || (arr[i] = { x: 0, z: 0, boss: false });
-    m.enemies.length = 0; for (const e of this.enemies) if (e.alive && (e._vis !== false || (e.boss && Math.hypot(e.pos.x - this.player.pos.x, e.pos.z - this.player.pos.z) < 40))) { const s = this._mmPool[n] || (this._mmPool[n] = { x: 0, z: 0, boss: false }); s.x = e.pos.x; s.z = e.pos.z; s.boss = !!e.boss; m.enemies.push(s); n++; }
+    m.enemies.length = 0; for (const e of this.enemies) if (e.alive && (e._vis !== false || (e.boss && Math.hypot(e.pos.x - this.player.pos.x, e.pos.z - this.player.pos.z) < 40))) { const s = this._mmPool[n] || (this._mmPool[n] = { x: 0, z: 0, boss: false }); s.x = e.pos.x; s.z = e.pos.z; s.boss = !!(e.boss || e.fakeBoss); m.enemies.push(s); n++; }
     m.allies.length = 0; for (const a of this.allies) if (a.alive) { const s = this._mmPool[n] || (this._mmPool[n] = { x: 0, z: 0, boss: false }); s.x = a.pos.x; s.z = a.pos.z; m.allies.push(s); n++; }
     m.pickups.length = 0; for (const k of this.pickups) { const s = this._mmPool[n] || (this._mmPool[n] = { x: 0, z: 0, boss: false }); s.x = k.x; s.z = k.z; m.pickups.push(s); n++; }
     return m;
@@ -2187,7 +1920,7 @@ export class Combat {
     this.enemies.length = 0;
     this.scene.remove(this.root);
     this.sysfx.dispose();
-    this.addParts.dispose(this.root); this.smokeParts.dispose(this.root);
+    this.addParts.dispose(this.root); this.smokeParts.dispose(this.root); this.shadows.dispose(); this.scorch.dispose(); this.scrapfx.dispose(); fxReset();
     const seen = new Set();
     this.root.traverse(o => {
       if (o.material && !Array.isArray(o.material) && !seen.has(o.material) && !sharedMat(o.material)) { seen.add(o.material); o.material.dispose(); }

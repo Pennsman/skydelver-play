@@ -8,8 +8,9 @@
 <meta name="theme-color" content="#04070b">
 <title>SKYDELVER</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Cinzel+Decorative:wght@700;900&family=Cinzel:wght@500;700&family=Uncial+Antiqua&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=Cinzel+Decorative:wght@700;900&family=Cinzel:wght@500;700;900&family=Uncial+Antiqua&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/campaign.css">
 <script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
 </head>
 <body>
@@ -27,6 +28,9 @@
           <span id="dName">--</span>
           <span id="dScrap">&#9881; 0</span>
           <span id="dLoot">&#9670; 0</span>
+          <span id="dLeft" class="hidden"></span>
+          <span id="dFuel" class="hidden"></span>
+          <span id="dPort" class="hidden"></span>
         </div>
         <div class="bars">
         <div class="bar hp" id="hpBar">
@@ -43,6 +47,7 @@
           <div class="fill" id="bossFill"></div>
           <span class="lbl"><b id="bossName">BOSS</b><i id="bossTxt"></i></span>
         </div>
+        <div id="padLock" class="hidden"></div>
       </div>
 
       <div id="toasts"></div>

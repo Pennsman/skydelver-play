@@ -88,8 +88,86 @@ function armorTex() {
   const t = toTexture(c, 2); t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; return t;
 }
 
+// STEEL: hammered, brushed and scratched metal that tiles (mech armour; panel shapes come from the geometry)
+function steelTex() {
+  const S = 256, [c, ctx] = mk(S), r = mulberry(77), n1 = fbm(S, 5, 4, 21), n2 = fbm(S, 28, 2, 33);
+  paintField(ctx, S, (x, y) => { let v = 0.93 + (n1[y * S + x] - 0.5) * 0.42 + (n2[y * S + x] - 0.5) * 0.16; v -= Math.max(0, n1[y * S + x] - 0.6) * 0.9; return [v * 255, v * 252, v * 246]; });
+  for (let i = 0; i < 90; i++) { const x = r() * S, y = r() * S, a = r() * 6.28, l = 3 + r() * 18; ctx.lineWidth = 0.6 + r() * 0.8; ctx.strokeStyle = r() < 0.6 ? 'rgba(255,248,232,.3)' : 'rgba(20,12,8,.32)'; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); ctx.stroke(); }
+  for (let i = 0; i < 60; i++) { ctx.fillStyle = r() < 0.6 ? 'rgba(30,18,10,.35)' : 'rgba(255,245,225,.3)'; ctx.beginPath(); ctx.arc(r() * S, r() * S, 0.6 + r() * 1.6, 0, 6.3); ctx.fill(); }
+  // machined panel lines (dark groove, bright lip) and rivets; every line wraps so the tile stays seamless
+  const seam = (x0, y0, x1, y1) => { const v = x0 === x1; for (const [o, st, lw] of [[0, 'rgba(12,9,8,.78)', 2.2], [2, 'rgba(255,250,238,.34)', 1]]) { ctx.strokeStyle = st; ctx.lineWidth = lw; ctx.beginPath(); ctx.moveTo(x0 + (v ? o : 0), y0 + (v ? 0 : o)); ctx.lineTo(x1 + (v ? o : 0), y1 + (v ? 0 : o)); ctx.stroke(); } };
+  for (const y of [38, 122, 196]) seam(0, y, S, y); for (const [x, a, b] of [[60, 38, 122], [170, 38, 122], [104, 122, 196], [222, 122, 196], [30, 196, 256], [30, 0, 38], [150, 196, 256], [150, 0, 38]]) seam(x, a, x, b);
+  for (const [x0, y0, w, h] of [[60, 38, 110, 84], [104, 122, 118, 74], [30, 196, 120, 60]]) for (const [u, v] of [[8, 8], [w - 8, 8], [8, h - 8], [w - 8, h - 8]]) { const x = x0 + u, y = (y0 + v) % S; ctx.fillStyle = 'rgba(12,9,8,.6)'; ctx.beginPath(); ctx.arc(x, y, 2.6, 0, 6.3); ctx.fill(); ctx.fillStyle = 'rgba(255,248,232,.7)'; ctx.beginPath(); ctx.arc(x - 0.5, y - 0.6, 1.4, 0, 6.3); ctx.fill(); }
+  return toTexture(c, 4);
+}
+
+// ---- environment textures (campaign looks): rock, pale slabs, ice, hive tissue
+// tileable cellular noise: [distance to nearest point, distance to nearest cell border, cell id hash], all in cell units
+function voro(size, n, seed) {
+  const r = mulberry(seed), px = new Float32Array(n * n), py = new Float32Array(n * n), id = new Float32Array(n * n);
+  for (let i = 0; i < n * n; i++) { px[i] = r(); py[i] = r(); id[i] = r(); }
+  const f1 = new Float32Array(size * size), ed = new Float32Array(size * size), ci = new Float32Array(size * size);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const u = x / size * n, v = y / size * n, cx = Math.floor(u), cy = Math.floor(v); let a = 9, b = 9, c = 0;
+    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+      const k = ((cy + j + n) % n) * n + (cx + i + n) % n, dx = cx + i + px[k] - u, dy = cy + j + py[k] - v, d = Math.sqrt(dx * dx + dy * dy);
+      if (d < a) { b = a; a = d; c = id[k]; } else if (d < b) b = d;
+    }
+    const o = y * size + x; f1[o] = a; ed[o] = b - a; ci[o] = c;
+  }
+  return { f1, ed, ci };
+}
+const st = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+function field(fn, aniso) { const S = 256, [c, ctx] = mk(S); paintField(ctx, S, (x, y) => { const q = fn(y * S + x, x, y); return [Math.min(255, q[0] * 255), Math.min(255, q[1] * 255), Math.min(255, q[2] * 255)]; }); return toTexture(c, aniso || 4); }
+// broken rock: angular plates of different brightness, dark fissures, grit
+function rockTex(wall) {
+  const S = 256, v = voro(S, wall ? 5 : 4, wall ? 61 : 57), w = voro(S, 13, 71), n = fbm(S, 5, 4, 19), g = fbm(S, 40, 2, 27);
+  return field((i) => { let k = 0.87 + (v.ci[i] - 0.5) * (wall ? 0.3 : 0.12) + (n[i] - 0.5) * (wall ? 0.55 : 0.32) + (g[i] - 0.5) * 0.24 + (w.ci[i] - 0.5) * 0.12; k *= 0.5 + 0.5 * st(0, 0.09, v.ed[i] + (n[i] - 0.5) * 0.1); k *= 0.82 + 0.18 * st(0, 0.12, w.ed[i]); return [k, k * 0.98, k * 0.95]; });
+}
+// worn flagstones: offset courses, soft joints, a faint carved arc in some stones
+function slabTex(wall) {
+  const S = 256, n = fbm(S, 4, 4, 91), g = fbm(S, 32, 2, 93), H = wall ? 64 : 64, W = 128;
+  return field((i, x, y) => {
+    const row = Math.floor(y / H), ox = (x + (row & 1) * 64) % S, col = Math.floor(ox / W), pr = mulberry(row * 37 + col * 11 + (wall ? 9 : 2))();
+    const ex = Math.min(ox % W, W - ox % W), ey = Math.min(y % H, H - y % H), e = Math.min(ex, ey) + (n[i] - 0.5) * 5;
+    let k = 0.84 + (pr - 0.5) * 0.22 + (n[i] - 0.5) * 0.36 + (g[i] - 0.5) * 0.12; k *= 0.45 + 0.55 * st(0.5, 3.5, e); if (e > 3.5 && e < 5.5) k *= 1.08;
+    const d = Math.hypot(ox % W - 64, y % H - 32); if (pr > 0.62 && (Math.abs(d - 22) < 1.4 || Math.abs(d - 14) < 0.9)) k *= 0.72;
+    return [k, k * 0.98, k];
+  });
+}
+// ice: smooth sheets, white fracture lines, drifted frost
+function iceTex(wall) {
+  const S = 256, v = voro(S, wall ? 4 : 3, wall ? 33 : 35), w = voro(S, 9, 37), n = fbm(S, 3, 4, 39), g = fbm(S, 24, 3, 43);
+  return field((i) => {
+    const fr = 1 - st(0, 0.045, v.ed[i] + (g[i] - 0.5) * 0.05), f2 = 1 - st(0, 0.05, w.ed[i]), frost = st(0.5, 0.72, n[i] + (g[i] - 0.5) * 0.3);
+    const k = 0.76 + (v.ci[i] - 0.5) * 0.08 + (n[i] - 0.5) * (wall ? 0.3 : 0.12) + (g[i] - 0.5) * 0.1 + fr * (wall ? 0.24 : 0.15) + f2 * 0.06 + frost * (wall ? 0.22 : 0.07); return [k * 0.95, k, k * 1.02];
+  });
+}
+// wind-combed sand: fine wavering ripples over soft swells
+function sandTex() {
+  const S = 256, n = fbm(S, 3, 3, 111), g = fbm(S, 64, 2, 113), T = 6.28318 / S;
+  return field((i, x, y) => { const w = Math.sin((y * 14 + x * 2) * T + (n[i] - 0.5) * 9 + Math.sin(x * T * 2) * 1.2), k = 0.86 + w * 0.055 + (n[i] - 0.5) * 0.18 + (g[i] - 0.5) * 0.16; return [k, k * 0.985, k * 0.95]; });
+}
+// living tissue: swollen cells with dark, wet seams
+function hiveTex(wall) {
+  const S = 256, v = voro(S, wall ? 6 : 5, wall ? 83 : 87), w = voro(S, 17, 89), n = fbm(S, 4, 4, 97);
+  return field((i) => {
+    const seam = st(0, 0.22, v.ed[i] + (n[i] - 0.5) * 0.12), lump = 1 - Math.min(1, v.f1[i] * 1.1);
+    let k = 0.5 + 0.34 * seam + lump * 0.3 + (n[i] - 0.5) * 0.4 + (w.ci[i] - 0.5) * 0.08; k *= 0.86 + 0.14 * st(0, 0.2, w.ed[i]); return [k, k * (0.9 + seam * 0.08), k * (0.8 + seam * 0.12)];
+  });
+}
+
+// HIDE: leathery skin for the mutants: pebbled scales, wrinkles and old scars, no straight lines
+function hideTex() {
+  const S = 256, [c, ctx] = mk(S), r = mulberry(91), n = fbm(S, 4, 4, 57), v = voro(S, 26, 63), w = voro(S, 7, 65);
+  paintField(ctx, S, (x, y) => { const i = y * S + x, e = Math.min(1, v.ed[i] / 0.2), b = Math.min(1, w.ed[i] / 0.1); const k = 0.66 + 0.2 * e + (n[i] - 0.5) * 0.5 + (v.ci[i] - 0.5) * 0.1 + 0.08 * b; return [k * 255, k * 250, k * 244]; });
+  for (let i = 0; i < 16; i++) { const x = 20 + r() * (S - 40), y = 20 + r() * (S - 40), a = r() * 6.28, l = 6 + r() * 12; ctx.lineWidth = 1.4; ctx.strokeStyle = r() < 0.5 ? 'rgba(255,225,205,.35)' : 'rgba(30,12,12,.4)'; ctx.beginPath(); ctx.moveTo(x, y); ctx.quadraticCurveTo(x + Math.cos(a) * l * 0.5 + 3, y + Math.sin(a) * l * 0.5, x + Math.cos(a) * l, y + Math.sin(a) * l); ctx.stroke(); }
+  return toTexture(c, 4);
+}
+
 const cache = {};
 export function getTex(name) {
-  if (!cache[name]) cache[name] = ({ floor: floorTex, wall: wallTex, armor: armorTex })[name]();
+  if (!cache[name]) cache[name] = ({ floor: floorTex, wall: wallTex, armor: armorTex, steel: steelTex, hide: hideTex,
+    sand: sandTex, rockF: () => rockTex(false), rockW: () => rockTex(true), slabF: () => slabTex(false), slabW: () => slabTex(true), iceF: () => iceTex(false), iceW: () => iceTex(true), hiveF: () => hiveTex(false), hiveW: () => hiveTex(true) })[name]();
   return cache[name];
 }

@@ -7,6 +7,9 @@ const QUAD = new THREE.PlaneGeometry(1, 1).translate(0.5, 0, 0);
 const BOX = new THREE.BoxGeometry(1, 1, 1);
 const TILT = Math.atan(1 / 0.63);   // camera pitch: height / back-offset ratio is fixed in main.js
 
+const EDGES = new WeakMap();   // enemies share geometry, so their outlines can too
+const edgesOf = (g) => { let e = EDGES.get(g); if (!e) EDGES.set(g, e = new THREE.EdgesGeometry(g, 38)); return e; };
+
 export class SysFx {
   constructor(combat, ids) {
     this.c = combat; this.on = new Set(ids || []);
@@ -87,7 +90,7 @@ export class SysFx {
     e.body.traverse((o) => {
       if (!o.isMesh) return;
       const u = o.userData;
-      if (u._holoEdge === undefined) { u._holoEdge = o.geometry && o.geometry.attributes && o.geometry.attributes.position ? new THREE.LineSegments(new THREE.EdgesGeometry(o.geometry, 25), lineMat) : null; if (u._holoEdge) { u._holoEdge.userData.isHolo = true; o.add(u._holoEdge); } }
+      if (u._holoEdge === undefined) { u._holoEdge = o.geometry && o.geometry.attributes && o.geometry.attributes.position ? new THREE.LineSegments(edgesOf(o.geometry), lineMat) : null; if (u._holoEdge) { u._holoEdge.userData.isHolo = true; o.add(u._holoEdge); } }
       if (u._holoOn) { if (u._holoEdge) u._holoEdge.material = lineMat; return; }
       u._holoOn = true; u._holoMat = o.material; u._holoVis = o.visible;
       if (o.material && o.material.transparent) o.visible = false; else o.material = H.fill;

@@ -34,6 +34,13 @@ export const ENEMY_KINDS = {
   asc_tempest: { cost: 4, minDepth: 1, faction: 'ascendant', label: 'Ascendant Stormcaller' },  // kiting chain lightning + storm strikes
   asc_veil:    { cost: 4, minDepth: 2, faction: 'ascendant', label: 'Ascendant Veilwalker' },   // blinks, exploding decoys, backstab bolts
   asc_nova:    { cost: 5, minDepth: 3, faction: 'ascendant', label: 'Ascendant Starcaller' },   // meteors + gravity wells
+  // --- act bosses + their minions (bosses.js); only placed / summoned explicitly. act: big drops, brood: endless launches, noDrop: illusions
+  colossus: { cost: 30, minDepth: 99, faction: 'machine', act: true, label: 'Colossus Matryon' },
+  hivelord: { cost: 30, minDepth: 99, faction: 'machine', act: true, label: 'The Carrion Carrier' },
+  phantom:  { cost: 30, minDepth: 99, faction: 'ascendant', act: true, label: 'Miraj the Unseen' },
+  hive_diver:   { cost: 1, minDepth: 99, faction: 'machine', brood: true, label: 'Carrion Diver' },     // kamikaze
+  hive_stinger: { cost: 1, minDepth: 99, faction: 'machine', brood: true, label: 'Carrion Stinger' },   // strafing gunner
+  phantom_echo: { cost: 1, minDepth: 99, faction: 'ascendant', noDrop: true, label: 'Illusion' },
 };
 
 export const MOD_LABELS = {
@@ -232,12 +239,19 @@ export const SPECIALS = {
 export const STAT_LABEL = {
   armor: ['Armor', 0], cool: ['Cooling/s', 1], shieldMax: ['Shield', 0], shieldRegen: ['Recharge/s', 1], shieldHeat: ['Heat/s', 1],
   hpMult: ['Hull', 2], heatCapMult: ['Heat Cap', 2], coolMult: ['Cooling Eff.', 2], speedMult: ['Speed', 2], rangeMult: ['Range', 2], cdrMult: ['Skill Haste', 2], dmgMult: ['Damage', 2],
-  sysPower: ['System Effect', 2], sysHeat: ['System Heat', 2],
+  sysPower: ['Device Effect', 2], sysHeat: ['Device Heat', 2],
   rateMult: ['Fire Rate', 2], heatMult: ['Weapon Heat', 2], powerMult: ['Power', 2], chargeMult: ['Charge Rate', 2],
 };
-export function statLines(stats) {
+// Devices whose strength grows with rarity and garage levels: what the bonus really amounts to. Devices not listed simply work or don't, so theirs only run cooler.
+const SYS_GAIN = {
+  radarClose: (p) => `${Math.round(30 * (1 + 0.5 * p))}m Range`, radarMid: (p) => `${Math.round(52 * (1 + 0.5 * p))}m Range`, radarFar: (p) => `${Math.round(80 * (1 + 0.5 * p))}m Range`,
+  actuators: (p) => `+${Math.round(40 * (1 + p))}% Acceleration`, servos: (p) => `+${Math.round(12 * (1 + p))}% Top Speed`,
+  stabilizers: (p) => `+${Math.round(20 * (1 + p))}% Turn Rate`, targeting: (p) => `\u2212${Math.round(Math.min(0.7, 0.35 * (1 + p)) * 100)}% Spread`,
+};
+export function statLines(stats, base) {   // base: device id, needed to describe a device's effect
   const out = [], sg = (v) => (v < 0 ? '\u2212' : '+');
-  for (const k in stats || {}) { const l = STAT_LABEL[k]; if (!l) continue; const v = stats[k]; if (!v) continue; out.push(l[1] === 2 ? `${sg(v)}${Math.abs(Math.round(v * 100))}% ${l[0]}` : l[1] === 1 ? `${sg(v)}${Math.abs(+v.toFixed(1))} ${l[0]}` : `${sg(v)}${Math.abs(Math.round(v))} ${l[0]}`); }
+  if (SYS_GAIN[base]) out.push(SYS_GAIN[base]((stats || {}).sysPower || 0));
+  for (const k in stats || {}) { const l = STAT_LABEL[k]; if (!l || k === 'sysPower') continue; const v = stats[k]; if (!v) continue; out.push(l[1] === 2 ? `${sg(v)}${Math.abs(Math.round(v * 100))}% ${l[0]}` : l[1] === 1 ? `${sg(v)}${Math.abs(+v.toFixed(1))} ${l[0]}` : `${sg(v)}${Math.abs(Math.round(v))} ${l[0]}`); }
   return out;
 }
 
@@ -330,13 +344,52 @@ export function starterItemsFor(chassisId) {
   return out;
 }
 
+// ---- MECH RARITY + GARAGE UPGRADES. mech record = profile.mechs[chassisId] = { rarity, up: {hull,cooling,frame,drive} }; none = the base version.
+// A chassis' normal stats are its lowest rarity; every rarity step above that and every garage level adds to them.
+export const MECH_BASE_RARITY = { bulwark: 1 };   // the heavy starts at Uncommon; all others at Common
+const _MECH_STEP = { hp: 0.12, heatCap: 0.07, cool: 0.1, maxWeight: 0.1, speed: 0.04, turn: 0.04 };   // per rarity step
+export const MECH_UPS = {
+  hull:    { id: 'hull', name: 'Hull', desc: '+7% hull', add: { hp: 0.07 } },
+  cooling: { id: 'cooling', name: 'Cooling', desc: '+7% cooling, +4% heat cap', add: { cool: 0.07, heatCap: 0.04 } },
+  frame:   { id: 'frame', name: 'Frame', desc: '+7% weight limit', add: { maxWeight: 0.07 } },
+  drive:   { id: 'drive', name: 'Drive', desc: '+3% speed and turning', add: { speed: 0.03, turn: 0.03 } },
+};
+export const MECH_UP_MAX = 5, GEAR_UP_MAX = 3;
+export const mechOf = (profile, cid) => ((profile && profile.mechs) || {})[cid] || null;
+export const mechRarity = (cid, mech) => Math.max(MECH_BASE_RARITY[cid] || 0, (mech && mech.rarity) | 0);
+export function chassisFor(cid, mech) {
+  const ch = CHASSIS[cid]; if (!ch || !mech) return ch;
+  const m = {}, n = mechRarity(cid, mech) - (MECH_BASE_RARITY[cid] || 0);
+  for (const k in _MECH_STEP) m[k] = 1 + _MECH_STEP[k] * n;
+  for (const u in mech.up || {}) if (MECH_UPS[u]) for (const k in MECH_UPS[u].add) m[k] += MECH_UPS[u].add[k] * mech.up[u];
+  const out = Object.assign({}, ch, { rarity: mechRarity(cid, mech) });
+  for (const k in m) out[k] = Math.round(ch[k] * m[k] * 100) / 100;
+  out.hp = Math.round(out.hp); out.maxWeight = Math.round(out.maxWeight * 10) / 10;
+  if (ch.innateShield) out.innateShield = Object.assign({}, ch.innateShield, { max: Math.round(ch.innateShield.max * m.hp) });
+  return out;
+}
+export const mechUpCost = (mech, id) => 90 + 70 * (((mech && mech.up) || {})[id] | 0);
+export const gearUpCost = (it) => Math.round((40 + (it.value || 10) * 1.5) * (1 + (it.lvl | 0)) / 5) * 5;
+// one garage level on an item: +12% of its base numbers (weapons: +6% damage, 2% less heat; supers: +6% power)
+export function upgradeGear(it) {
+  if (!it || (it.lvl | 0) >= GEAR_UP_MAX) return false;
+  const s = it.stats || (it.stats = {}); if (!it.base0) it.base0 = Object.assign({}, s);
+  it.lvl = (it.lvl | 0) + 1; const L = it.lvl;
+  if (isSuper(it)) s.powerMult = R3((it.base0.powerMult || 0) + 0.06 * L);
+  else if (it.type === 'weapon') { s.dmgMult = R3((it.base0.dmgMult || 0) + 0.06 * L); s.heatMult = R3((it.base0.heatMult || 0) - 0.02 * L); }
+  else if (it.type === 'system') { s.sysPower = R3((it.base0.sysPower || 0) + 0.08 * L); s.sysHeat = R3((it.base0.sysHeat || 0) - 0.04 * L); }
+  else for (const k in it.base0) { const v = it.base0[k] * (1 + (k === 'shieldHeat' ? 0 : 0.12) * L); s[k] = STAT_LABEL[k] && STAT_LABEL[k][1] === 0 ? Math.round(v) : R3(v); }
+  it.value = Math.round((it.value || 10) * 1.2);
+  return true;
+}
+
 // Weight model: speed falls 30% as load goes 0 -> max. Past max, speed AND turn drop by (overload% x2): 1.5x max = immobile.
 // items = array of ENABLED components (undefined -> the chassis' starter defaults, used for allies). Respects per-type max,
 // ch.noPlating (plating ignored) and ch.innateShield {max,regen,heat} (added to component shields).
 // wItems = per-hardpoint equipped weapon items (item|null each); omitted -> the chassis' default weapons (allies). Result.weapons is the
 // combat loadout shape: [{id, dmgMult, rateMult, heatMult, rangeMult, special, rarity} | null] per hardpoint.
-export function computeStats(chassisId, items, wItems, sItem) {
-  const ch = CHASSIS[chassisId];
+export function computeStats(chassisId, items, wItems, sItem, mech) {
+  const ch = chassisFor(chassisId, mech);
   if (!Array.isArray(items)) items = starterItemsFor(chassisId);
   const used = [], cnt = {};
   for (const it of items) {
@@ -450,7 +503,7 @@ export function equipWeapon(profile, chassisId, idx, itemId) {
   if (itemId) {
     const it = profile.stash.find(x => x.id === itemId && x.type === 'weapon'); if (!it) return { ok: false, reason: 'missing' };
     if (isSuper(it)) return equipSuper(profile, chassisId, itemId);
-    const why = mountReason(chassisId, it, sysIdsOf(profile)); if (why) return { ok: false, reason: `${it.name}: ${why}` };
+    const why = mountReason(chassisId, it, sysIdsOf(profile, chassisId)); if (why) return { ok: false, reason: `${it.name}: ${why}` };
     for (const c of Object.keys(profile.loadouts)) { const a = profile.loadouts[c].weapons; if (a) for (let k = 0; k < a.length; k++) if (a[k] === itemId) a[k] = null; }
   }
   lo.weapons[idx] = itemId || null;
@@ -478,7 +531,7 @@ export function equipSuper(profile, chassisId, itemId) {
   const lo = ((profile.loadouts || (profile.loadouts = {}))[chassisId] || (profile.loadouts[chassisId] = {}));
   if (itemId) {
     const it = profile.stash.find(x => x.id === itemId && x.type === 'weapon' && isSuper(x)); if (!it) return { ok: false, reason: 'missing' };
-    const why = mountReason(chassisId, it, sysIdsOf(profile)); if (why) return { ok: false, reason: `${it.name}: ${why}` };
+    const why = mountReason(chassisId, it, sysIdsOf(profile, chassisId)); if (why) return { ok: false, reason: `${it.name}: ${why}` };
     for (const c of Object.keys(profile.loadouts)) if (profile.loadouts[c].super === itemId) profile.loadouts[c].super = null;
   }
   lo.super = itemId || null;

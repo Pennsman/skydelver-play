@@ -1,6 +1,6 @@
 // Skydelver world: procedural dungeon generation, merged-geometry meshes, collision, fights, loot, exploration.
 // Coordinates: ground plane XZ, Y up. See SPEC.md (world.js contract).
-import { patchLevelMat } from './levelfx.js';
+import { patchLevelMat, patchBeam } from './levelfx.js';
 import * as THREE from 'three';
 import { makeRng, DUNGEONS, ENEMY_KINDS } from './data.js';
 
@@ -27,6 +27,31 @@ const PAL = {
   bunker:  { crate: 0x6a3e26, crate2: 0x4a3a2e, husk: 0x3a2a20, prop: 0x6a4a38 },
   station: { crate: 0x5a4c38, crate2: 0x3e362c, husk: 0x34302a, prop: 0x5a5448 },
 };
+
+// Campaign environments. ids match ENVS in campaign.js.
+// organic: broken outlines (no neon strips, rubble / ice / growths along walls). sky: 'stars' = void around the rooms, 'ground' = open terrain around them.
+const LOOKS = {
+  dune: { theme: { floor: 0x4e4232, wall: 0x826a4c, trim: 0xe8892c, fog: 0x2e2317, light: 0xffd8b0 }, pal: { crate: 0x6a5a3a, crate2: 0x7e5a38, husk: 0x4a4034, prop: 0x8c7658 },
+    tex: { warm: 0xffd4a8 }, sky: 'ground', out: 'sand', ground: 0x75644a, drift: 0x7e6c50, banner: [0x9a3a1c, 0xc89a40], fog: [70, 200], sun: 0xffe2b8, hemi: 1.25, dust: { color: 0xe8c48c, op: 0.36, wind: 4, size: 2.6 },
+    pieces: ['hangar', 'colonnade', 'barracks', 'trench', 'cavein', 'heart'] },
+  station: { theme: { floor: 0x2c3238, wall: 0x566270, trim: 0xe0a840, fog: 0x05070b, light: 0xd4e4ff }, pal: { crate: 0x5c6670, crate2: 0x7a5a30, husk: 0x3a4048, prop: 0x66727e },
+    tex: { warm: 0xb4c4e0 }, sky: 'stars', debris: 0x46505e, drift: 0x3a3d40, banner: null, fog: [80, 230], sun: 0xe8f0ff, hemi: 1.3, dust: { color: 0xb8c8e0, op: 0.2, wind: 0.8, size: 2 },
+    pieces: ['reactor', 'breach', 'hangar', 'trench', 'barracks', 'heart'] },
+  asteroid: { theme: { floor: 0x463c34, wall: 0x6e5c4e, trim: 0x2fc4ae, fog: 0x090708, light: 0xffe0c4 }, pal: { crate: 0x6a4a2c, crate2: 0x4e4a46, husk: 0x40362e, prop: 0x6e5e50 },
+    tex: { floor: 'rockF', wall: 'rockW', warm: 0xffc896 }, organic: true, sky: 'stars', debris: 0x5a4a3e, drift: 0x5a4c40, banner: null, fog: [80, 230], sun: 0xfff0dc, hemi: 1.15, dust: { color: 0xcbb49a, op: 0.24, wind: 0.6, size: 2.4 },
+    pieces: ['heart', 'cavein', 'heart', 'hangar', 'trench'] },
+  moons: { theme: { floor: 0x5e5c66, wall: 0x9c98a4, trim: 0x8f62ff, fog: 0x0b0816, light: 0xece6fa }, pal: { crate: 0x5e586c, crate2: 0x6e6450, husk: 0x4a4458, prop: 0x9e9aa8 },
+    tex: { floor: 'slabF', wall: 'slabW', warm: 0xd6ccf0 }, sky: 'stars', moon: true, debris: 0x6e6680, drift: 0x7c7884, banner: [0x4a2a8a, 0x8a7ab0], fog: [80, 230], sun: 0xf4eeff, hemi: 1.2, dust: { color: 0xc4b0ff, op: 0.3, wind: 0.7, size: 2.4 },
+    pieces: ['colonnade', 'heart', 'colonnade', 'heart', 'cavein'] },
+  ice: { theme: { floor: 0x55656e, wall: 0x93a6b0, trim: 0x58c8f0, fog: 0x2a3e4a, light: 0xe2f4ff }, pal: { crate: 0x5a6670, crate2: 0x7a5a3c, husk: 0x44525c, prop: 0x8799a2 },
+    tex: { floor: 'iceF', wall: 'iceW', warm: 0xc4dcec }, organic: true, sky: 'ground', ground: 0x8496a0, drift: 0xa8b6be, banner: null, fog: [62, 170], sun: 0xf0faff, hemi: 1.15, dust: { color: 0xffffff, op: 0.6, wind: 7, size: 3 },
+    pieces: ['heart', 'hangar', 'heart', 'cavein', 'trench'] },
+  hive: { theme: { floor: 0x40302a, wall: 0x6e5042, trim: 0x9cc42c, fog: 0x14150a, light: 0xeae8a8 }, pal: { crate: 0x6a5a38, crate2: 0x5e4a34, husk: 0x3e3628, prop: 0x755c4a },
+    tex: { floor: 'hiveF', wall: 'hiveW', warm: 0xd8c474 }, organic: true, sky: 'ground', ground: 0x3a2a22, drift: 0x503c32, banner: null, fog: [60, 165], sun: 0xf6f0c0, hemi: 1.15, dust: { color: 0xc8e060, op: 0.42, wind: 0.9, size: 3 },
+    pieces: ['heart', 'cavein', 'heart', 'heart'] },
+};
+const PATH_BOSS = new Set(['colossus', 'hivelord', 'phantom']);   // act bosses: fought on the main path
+const PAD_CLEAR = 50;    // no loot within this distance of a take-off pad
 
 const C = (hex, m = 1) => { const c = new THREE.Color(hex); return [Math.min(1, c.r * m), Math.min(1, c.g * m), Math.min(1, c.b * m)]; };
 
@@ -63,6 +88,48 @@ class Batch {
     if ((uy * vz - uz * vy) * n[0] + (uz * vx - ux * vz) * n[1] + (ux * vy - uy * vx) * n[2] < 0) { const t = b; b = c; c = t; }
     for (const q of [a, b, c]) { this.p.push(q[0], q[1], q[2]); this.n.push(n[0], n[1], n[2]); this.c.push(col[0], col[1], col[2]); }
     this.i.push(this.v, this.v + 1, this.v + 2); this.v += 3;
+  }
+  // tapered prism (rock, spire, crystal, icicle): n sides, base radius r, top radius r*top, leaning by (lx,lz); jag roughens the outline; facet shading baked so it also works in the glow batch
+  cone(x, y, z, r, h, n, col, top = 0, lx = 0, lz = 0, jag = 0, shade = 0) {
+    const ph = (x * 12.9898 + z * 78.233) % 6.283, B = [], T = [], up = [0, 1, 0];
+    for (let i = 0; i < n; i++) {
+      const a = ph + i / n * 6.2832, k = 1 + jag * Math.sin(i * 2.4 + ph * 7), k2 = 1 + jag * Math.sin(i * 3.7 + ph * 5), c = Math.cos(a), q = Math.sin(a);
+      B.push([x + c * r * k, y, z + q * r * k]); T.push([x + lx + c * r * top * k2, y + h * (1 + jag * 0.3 * Math.sin(i * 1.9 + ph)), z + lz + q * r * top * k2]);
+    }
+    const tip = [x + lx, y + h * (top > 0.02 ? 1.04 : 1), z + lz], sl = r * (1 - top) / h;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n, a = ph + (i + 0.5) / n * 6.2832, L = Math.hypot(1, sl), nn = [Math.cos(a) / L, sl / L, Math.sin(a) / L];
+      const v = 1 + shade * (0.55 * nn[2] - 0.35 * nn[0] + 0.5 * nn[1]) + jag * 0.3 * Math.sin(i * 5.1 + ph), c = [Math.min(1, col[0] * v), Math.min(1, col[1] * v), Math.min(1, col[2] * v)];
+      if (top > 0.02) { this.tri(B[i], B[j], T[j], nn, c); this.tri(B[i], T[j], T[i], nn, c); this.tri(T[i], T[j], tip, up, shade ? [Math.min(1, col[0] * (1 + shade)), Math.min(1, col[1] * (1 + shade)), Math.min(1, col[2] * (1 + shade))] : c); }
+      else this.tri(B[i], B[j], tip, nn, c);
+    }
+  }
+  // rounded half-ellipsoid (dunes, growths, egg sacs): smooth normals; colour runs from col at the foot to col2 at the crown
+  dome(x, y, z, rx, ry, rz, col, col2 = col, seg = 8, rings = 3, up = 0) { // up: 0..1 bends the normals skyward so low mounds blend into the ground
+    const b0 = this.v;
+    for (let j = 0; j <= rings; j++) { const e = j / rings * Math.PI / 2, ce = Math.cos(e), se = Math.sin(e), m = j === rings ? 1 : seg;
+      for (let i = 0; i < m; i++) {
+        const a = (i + j * 0.5) / seg * 6.2832; let nx = Math.cos(a) * ce / rx, ny = se / ry, nz = Math.sin(a) * ce / rz, l = Math.hypot(nx, ny, nz) || 1; nx = nx / l * (1 - up); nz = nz / l * (1 - up); ny = ny / l * (1 - up) + up; l = Math.hypot(nx, ny, nz) || 1;
+        this.p.push(x + Math.cos(a) * ce * rx, y + se * ry, z + Math.sin(a) * ce * rz); this.n.push(nx / l, ny / l, nz / l);
+        this.c.push(col[0] + (col2[0] - col[0]) * se, col[1] + (col2[1] - col[1]) * se, col[2] + (col2[2] - col[2]) * se); this.v++;
+      } }
+    for (let j = 0; j < rings; j++) for (let i = 0; i < seg; i++) {
+      const a = b0 + j * seg + i, b = b0 + j * seg + (i + 1) % seg;
+      if (j === rings - 1) this.i.push(a, b0 + rings * seg, b); else { const c = a + seg, d = b + seg; this.i.push(a, c, b, b, c, d); }
+    }
+  }
+  // chain of square struts through pts [[x,y,z,r]...] (ribs, roots, girders at any angle)
+  tube(pts, col, col2 = col) {
+    const n = pts.length; let prev = null;
+    for (let i = 0; i < n; i++) {
+      const p = pts[i], a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)]; let tx = b[0] - a[0], ty = b[1] - a[1], tz = b[2] - a[2]; const l = Math.hypot(tx, ty, tz) || 1; tx /= l; ty /= l; tz /= l;
+      let sx = -tz, sy = 0, sz = tx, sl = Math.hypot(sx, sz); if (sl < 0.05) { sx = 1; sz = 0; sl = 1; } sx /= sl; sz /= sl;
+      const ux = sy * tz - sz * ty, uy = sz * tx - sx * tz, uz = sx * ty - sy * tx, r = p[3];
+      const q = [[1, 1], [-1, 1], [-1, -1], [1, -1]].map(([e, f]) => [p[0] + (sx * e + ux * f) * r, p[1] + (sy * e + uy * f) * r, p[2] + (sz * e + uz * f) * r]);
+      const N = [[ux, uy, uz], [-sx, -sy, -sz], [-ux, -uy, -uz], [sx, sy, sz]];
+      if (prev) { const k = i / (n - 1), c = [col[0] + (col2[0] - col[0]) * k, col[1] + (col2[1] - col[1]) * k, col[2] + (col2[2] - col[2]) * k]; for (let e = 0; e < 4; e++) { const f = (e + 1) % 4; this.tri(prev[e], prev[f], q[f], N[e], c); this.tri(prev[e], q[f], q[e], N[e], c); } }
+      prev = q;
+    }
   }
   mesh(mat) {
     if (!this.v) return null;
@@ -122,21 +189,28 @@ function assignTypes(defId, def, g, rng) {
   const deg = (r) => r.nbrs.length;
   rooms.forEach((r) => { r.type = null; });
   rooms[0].type = 'start';
-  let boss = null, exit = null, vault = null;
+  let boss = null, vault = null;
   const forced = new Set();
+  const maxD = Math.max(...rooms.map((r) => r.depth)), pads = [];
+  // take-off pads: deep rooms, away from the start, the boss and the vault. Nothing valuable may be linked to or lie beside one
+  const cell = (a, b) => Math.abs(a.gx - b.gx) + Math.abs(a.gz - b.gz), near = (a, b) => a === b || a.nbrs.includes(b.id) || cell(a, b) < 2;
+  const pickPads = (want, avoid) => {
+    const c = rooms.filter((r) => r.type === null && r.depth >= Math.max(3, Math.ceil(maxD * 0.55)) && cell(r, rooms[0]) >= 3 && !avoid.some((q) => near(r, q))).map((r) => [r, r.depth + cell(r, rooms[0]) * 0.5 - (deg(r) - 1) * 0.6 + rng() * 1.5]).sort((a, b) => b[1] - a[1]);
+    for (const [r] of c) { if (pads.length < want && !pads.some((q) => cell(r, q) < 4 || near(r, q))) { r.type = 'exit'; pads.push(r); } }
+    return pads.length === want;
+  };
   if (defId === 'station') {
-    const maxD = Math.max(...rooms.map((r) => r.depth));
     boss = rng.pick(rooms.filter((r) => r.depth === maxD)); boss.type = 'boss';
-    const mid = Math.round(maxD * 0.5);
-    const ex = rooms.filter((r) => r.type === null && r.depth >= 2 && deg(r) >= 2).sort((a, b) => Math.abs(a.depth - mid) - Math.abs(b.depth - mid) + (rng() - 0.5));
-    exit = ex[0]; if (!exit) return false; exit.type = 'exit';
+    if (!pickPads(2, [boss])) return false;
   }
   if (defId === 'bunker') {
     const leaves = rooms.filter((r) => r.type === null && deg(r) === 1 && r.depth >= 2 && rooms[r.nbrs[0]].type !== 'start').sort((a, b) => b.depth - a.depth);
     if (!leaves.length) return false;
     vault = leaves[0]; vault.type = 'loot'; vault.vault = true;
-    forced.add(vault.nbrs[0]);
+    if (!pickPads(1, [vault])) return false;
+    if (rooms[vault.nbrs[0]].type === null) forced.add(vault.nbrs[0]);
   }
+  if (defId === 'outpost' && !pickPads(1, [])) return false;
   let need = def.fights - (boss ? 1 : 0);
   for (const id of forced) { rooms[id].type = 'combat'; need--; }
   const pool = rooms.filter((r) => r.type === null);
@@ -149,8 +223,10 @@ function assignTypes(defId, def, g, rng) {
   const shuf = left.slice().sort(() => rng() - 0.5);
   const takeFrom = (pred) => { const i = shuf.findIndex(pred); return i >= 0 ? shuf.splice(i, 1)[0] : shuf.shift(); };
   for (let i = 0; i < restN && shuf.length; i++) takeFrom((r) => deg(r) > 1).type = 'rest';
-  const lootN = shuf.length - emptyN;
-  for (let i = 0; i < lootN && shuf.length; i++) takeFrom((r) => deg(r) === 1).type = 'loot';
+  const safe = shuf.filter((r) => !pads.some((p) => near(p, r))).sort((a, b) => deg(a) - deg(b)), lootN = Math.min(safe.length, shuf.length - emptyN);
+  if (!vault && lootN < (defId === 'station' ? 3 : 1)) return false;
+  for (let i = 0; i < lootN; i++) safe[i].type = 'loot';
+  for (let i = shuf.length - 1; i >= 0; i--) if (shuf[i].type) shuf.splice(i, 1);
   for (const r of shuf) r.type = 'empty';
   // exactly def.fights combat-ish rooms?
   const cnt = rooms.filter((r) => r.type === 'combat' || r.type === 'boss').length;
@@ -158,23 +234,124 @@ function assignTypes(defId, def, g, rng) {
 }
 
 // ---------------------------------------------------------------------------------------------
-export function createDungeon(scene, defId, seed) {
-  const def0 = DUNGEONS[defId] || DUNGEONS.outpost;
-  defId = def0.id;
-  const spec = SPECS[defId];
-  const baseSeed = (seed === undefined || seed === null ? def0.seed : seed) | 0;
+// Campaign map: a main path from the landing room to the take-off pad, with side rooms hanging off it.
+// `comb` = the simple fallback layout (a straight path), which always fits.
+export const missionLength = (m) => Math.max(5, Math.min(40, Math.round(m.length || 8)));
+export const missionPlaced = (m) => Math.max(1, Math.round((m.mechs || 6) * 0.75));
+function genMission(m, rng, comb) {
+  const L = missionLength(m), feats = m.features || [], bk = m.boss || (m.actBoss ? 'colossus' : null), onPath = !!bk && (m.actBoss || PATH_BOSS.has(bk)), nb = !bk ? 0 : onPath ? (bk === 'phantom' ? 3 : 1) : 1, pb = onPath ? nb : 0;
+  let M = Math.round(L * 0.68);
+  if (onPath) { M = Math.max(M, nb + 4); while (L - M > 2 * (M - nb - 3)) M++; } else M = Math.max(4, M);
+  M = Math.min(M, bk && !onPath ? L - 1 : L);
+  const quiet = onPath && M >= nb + 3, b0 = onPath ? M - 1 - (quiet ? 1 : 0) - nb : -1;
+  // walk the main path; the last three rooms lie in a line so nothing before them is close to the pad
+  const rooms = [], edges = [], cells = new Map(), key = (x, z) => x + ',' + z;
+  const add = (gx, gz, parent, main) => {
+    const r = { id: rooms.length, gx, gz, nbrs: [], main, spec: [], type: null, depth: parent ? parent.depth + 1 : 0, prog: main >= 0 ? main / (M - 1) : parent.prog };
+    rooms.push(r); cells.set(key(gx, gz), r); if (parent) { r.parent = parent.id; r.nbrs.push(parent.id); parent.nbrs.push(r.id); edges.push([parent.id, r.id, false]); }
+    return r;
+  };
+  let gx = 0, gz = 0, lat = 0, step = [1, 0], cur = add(0, 0, null, 0);
+  for (let i = 1; i < M; i++) {
+    if (i < M - 1 || M < 4) {
+      if (comb || rng() < 0.6) { step = [1, 0]; lat = 0; }
+      else { let d = lat || (rng() < 0.5 ? 1 : -1); if (Math.abs(gz + d * (i === M - 2 ? 2 : 1)) > 2) d = lat ? 0 : -d; step = d ? [0, d] : [1, 0]; lat = d; }
+    }
+    gx += step[0]; gz += step[1]; cur = add(gx, gz, cur, i);
+  }
+  const main = rooms.slice(), pad = main[M - 1];
+  main[0].type = 'start'; pad.type = 'exit';
+  for (let i = 0; i < pb; i++) { const r = main[b0 + i]; r.type = 'boss'; r.bossKind = bk; r.bossStage = i; }
+  if (quiet) main[M - 2].type = 'empty';
+  // side rooms, most important first
+  const S = L - M, want = [], specs = [];
+  if (bk && !onPath) want.push('boss');
+  for (const f of ['depot', 'mechport', 'fuel']) if (feats.includes(f) && !(f === 'fuel' && m.actBoss)) { if (want.length < S) want.push(f); else specs.push(f); }
+  for (const k of ['loot', 'rest', 'loot', 'loot', 'rest', 'loot', 'loot', 'rest', 'loot', 'loot', 'rest', 'loot', 'loot', 'rest']) if (want.length < S) want.push(k);
+  while (want.length < S) want.push('loot');
+  const DIRS = [[0, 1], [0, -1], [1, 0], [-1, 0]];
+  for (const k of want) {
+    const calm = k === 'rest', cands = [];
+    for (const p of rooms) {
+      if (p === main[0] || p === pad || p.type === 'boss' || (p.main < 0 && (comb || L < 10)) || (p.main >= 0 ? p.main > M - (calm ? 2 : 3) : false)) continue;
+      for (const [dx, dz] of DIRS) {
+        const x = p.gx + dx, z = p.gz + dz; if (cells.has(key(x, z)) || Math.abs(z) > 4) continue;
+        if (!calm && Math.max(Math.abs(x - pad.gx), Math.abs(z - pad.gz)) < 2) continue;
+        cands.push([p, x, z, rng() + p.nbrs.length * 0.5 + (p.main < 0 ? 0.6 : 0) + (k === 'boss' ? (1 - p.prog) : 0)]);
+      }
+    }
+    if (!cands.length) return null;
+    cands.sort((a, b) => a[3] - b[3]); const [p, x, z] = cands[0], r = add(x, z, p, -1);
+    if (k === 'boss') { r.type = 'boss'; r.bossKind = bk; r.bossStage = 0; r.side = true; }
+    else if (k === 'loot' || k === 'rest') r.type = k; else { r.type = 'loot'; r.spec.push(k); }
+  }
+  // features that found no side room of their own go into early rooms of the main path
+  const open = main.filter((r) => r.main >= 1 && r.main <= M - 3 && r.type === null), alt = open.length ? open : main.filter((r) => r.main >= 1 && r.main <= M - 3);
+  specs.forEach((f, i) => alt[i % alt.length].spec.push(f));
+  // fights: every enemy the map screen promised, split over the fight rooms
+  const P = missionPlaced(m), fightsMax = Math.max(0, Math.floor((P - nb) / 2)), cand = main.filter((r) => r.type === null);
+  let nf = Math.min(fightsMax, Math.max(1, Math.round(L * 0.55) - nb)); if (!nf && P > nb) nf = 1;
+  const depotRoom = rooms.find((r) => r.main < 0 && r.spec.includes('depot'));
+  if (depotRoom && nf > 1 && fightsMax >= 3) { depotRoom.type = 'combat'; nf--; }   // a depot is guarded
+  const nm = Math.min(nf, cand.length), skip = cand.length - nm, off = rng() * 0.5;
+  for (let i = 0; i < skip; i++) cand[Math.min(cand.length - 1, Math.floor((i + 0.4 + off) * cand.length / skip))].type = i % 2 ? 'rest' : 'empty';
+  for (const r of cand) if (r.type === null) r.type = 'combat';
+  // a couple of loops on long maps: only between neighbours before the boss, never into the pad
+  let loops = 0; const lim = b0 >= 0 ? b0 : M - 2, wantL = comb ? 0 : Math.floor(L / 9);
+  for (const r of rooms) for (const [dx, dz] of [[1, 0], [0, 1]]) {
+    const o = cells.get(key(r.gx + dx, r.gz + dz)); if (!o || loops >= wantL || r.nbrs.includes(o.id) || r.type === 'boss' || o.type === 'boss' || r === main[0] || o === main[0]) continue;
+    const a = r.prog * (M - 1), b = o.prog * (M - 1); if (Math.max(a, b) >= lim || Math.abs(a - b) > 4 || rng() < 0.3) continue;
+    r.nbrs.push(o.id); o.nbrs.push(r.id); edges.push([r.id, o.id, true]); loops++;
+  }
+  // turn the whole map one of four ways
+  const t = comb ? 0 : rng.int(0, 3); for (const r of rooms) { const x = r.gx, z = r.gz; if (t === 1) r.gx = -x; else if (t === 2) { r.gx = z; r.gz = x; } else if (t === 3) { r.gx = z; r.gz = -x; } }
+  return { rooms, edges, loops, pad };
+}
+
+// the second moon: a cratered disc lit from one side with a violet rim
+let _moonC = null;
+function moonCanvas() {
+  if (_moonC) return _moonC; const S = 256, c = _moonC = document.createElement('canvas'); c.width = c.height = S; const x = c.getContext('2d'), r = makeRng(90125), R = 104;
+  let g = x.createRadialGradient(128, 128, R - 4, 128, 128, 127); g.addColorStop(0, 'rgba(120,96,190,.3)'); g.addColorStop(1, 'rgba(90,70,170,0)'); x.fillStyle = g; x.fillRect(0, 0, S, S);
+  x.save(); x.beginPath(); x.arc(128, 128, R, 0, 7); x.clip(); x.fillStyle = '#635f70'; x.fillRect(0, 0, S, S);
+  for (let i = 0; i < 26; i++) { x.fillStyle = r() < 0.5 ? 'rgba(60,54,84,.22)' : 'rgba(150,142,176,.16)'; x.beginPath(); x.ellipse(r() * S, r() * S, 14 + r() * 40, 8 + r() * 26, r() * 3, 0, 7); x.fill(); }
+  for (let i = 0; i < 70; i++) { const a = r() * S, b = r() * S, q = 2 + r() * r() * 17; x.fillStyle = 'rgba(48,42,68,.5)'; x.beginPath(); x.arc(a, b, q, 0, 7); x.fill(); x.strokeStyle = 'rgba(196,188,222,.45)'; x.lineWidth = 1 + q * 0.09; x.beginPath(); x.arc(a, b, q, 0.6, 3.4); x.stroke(); }
+  g = x.createRadialGradient(78, 74, 20, 128, 128, 170); g.addColorStop(0, 'rgba(10,6,24,0)'); g.addColorStop(0.55, 'rgba(10,6,24,.35)'); g.addColorStop(1, 'rgba(8,5,20,.97)'); x.fillStyle = g; x.fillRect(0, 0, S, S); x.restore(); return c;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Never throws: a layout that breaks a rule is thrown away and rolled again; the last tries use the simple straight layout.
+export function createDungeon(scene, idOrMission, seed) {
+  const TRIES = 14;
+  for (let a = 0; a < TRIES; a++) {
+    const kids = scene.children.length, fog = scene.fog, bg = scene.background;
+    try { const d = buildDungeon(scene, idOrMission, seed, a, a < TRIES - 1); if (d) return d; } catch (e) { if (a === TRIES - 1) throw e; if (typeof console !== 'undefined') console.warn('Skydelver: map rerolled', e); }
+    while (scene.children.length > kids) scene.remove(scene.children[scene.children.length - 1]);
+    scene.fog = fog; scene.background = bg;
+  }
+}
+function buildDungeon(scene, defId, seed, tryNo, strict) {
+  const mission = defId && typeof defId === 'object' ? defId : null, comb = tryNo >= 9;
+  const def0 = mission ? DUNGEONS.bunker : DUNGEONS[defId] || DUNGEONS.outpost;
+  const look = mission ? LOOKS[mission.env] || LOOKS.dune : null;
+  defId = mission ? 'mission' : def0.id;
+  const skin = mission ? (LOOKS[mission.env] ? mission.env : 'dune') : defId, organic = !!(look && look.organic);
+  const spec = SPECS[defId] || SPECS.bunker;
+  const baseSeed = ((seed === undefined || seed === null ? (mission ? mission.seed || 1 : def0.seed) : seed) + tryNo * 104729) | 0;
   // size per run: small 8 +/-1 rooms, medium 15 +/-2, large 27 +/-3 (fights scale with the room count)
   const SIZE = def0.size || [def0.rooms, 0];
   const szRng = makeRng((baseSeed ^ 0x5bd1e995) >>> 0);
   const nRooms = SIZE[0] - SIZE[1] + Math.floor(szRng() * (SIZE[1] * 2 + 1));
-  const def = Object.assign({}, def0, { rooms: nRooms, fights: Math.max(2, Math.round(def0.fights / def0.rooms * nRooms)) });
+  const def = mission ? { id: mission.id, name: mission.name, kind: mission.kind, mission, theme: look.theme, lootTierBase: mission.lootTierBase || 1, rooms: missionLength(mission), fights: 0 }
+    : Object.assign({}, def0, { rooms: nRooms, fights: Math.max(2, Math.round(def0.fights / def0.rooms * nRooms)) });
   const theme = def.theme;
-  const pal = PAL[defId];
+  const pal = look ? look.pal : PAL[defId];
 
   // ----- generate graph with retry -----
   let g = null, rng = null;
-  for (let attempt = 0; attempt < 200 && !g; attempt++) {
+  for (let attempt = 0; attempt < 800 && !g; attempt++) {
     rng = makeRng(baseSeed * 1000003 + attempt * 7919 + 13);
+    if (mission) { g = genMission(mission, rng, comb || attempt > 700); continue; }
     const cand = genGraph(spec, def.rooms, rng);
     if (!cand) continue;
     if (defId === 'station' && cand.loops < 2) continue;
@@ -183,9 +360,16 @@ export function createDungeon(scene, defId, seed) {
   }
   if (!g) throw new Error('Skydelver: dungeon generation failed');
   const rooms = g.rooms;
+  if (mission) def.fights = rooms.filter((r) => r.type === 'combat' || r.type === 'boss').length;
+  for (const r of rooms) { r.spec = r.spec || []; if (r.type === 'boss' && !r.bossKind) { r.bossKind = 'boss'; r.bossStage = 0; } }
 
   // ----- sizes & centers (rooms packed into variable-width grid columns / rows; connected rooms are stretched to abut or overlap) -----
-  const sizeFor = (t) => {
+  const small = mission && def.rooms <= 8;
+  const sizeFor = (t, r) => {
+    if (r.spec.length) { const k = 40 + (r.spec.length - 1) * 8; return [rng.range(k, k + 8), rng.range(k, k + 6)]; }
+    if (t === 'boss' && r.bossKind === 'phantom') return [rng.range(66, 74), rng.range(62, 70)];
+    if (t === 'boss' && PATH_BOSS.has(r.bossKind)) return [rng.range(76, 84), rng.range(70, 78)];
+    if (small && t === 'combat') return [rng.range(38, 48), rng.range(36, 46)];
     switch (t) {
       case 'start': return [rng.range(40, 46), rng.range(38, 44)];
       case 'boss': return [rng.range(62, 68), rng.range(60, 66)];
@@ -199,7 +383,7 @@ export function createDungeon(scene, defId, seed) {
   const s0 = rooms[0];
   const colW = {}, rowH = {};
   for (const r of rooms) {
-    const [w, d] = sizeFor(r.type);
+    const [w, d] = sizeFor(r.type, r);
     r.w = w; r.d = d;
     colW[r.gx] = Math.max(colW[r.gx] || 0, w); rowH[r.gz] = Math.max(rowH[r.gz] || 0, d);
   }
@@ -235,6 +419,7 @@ export function createDungeon(scene, defId, seed) {
   const isFightR = (r) => r.type === 'combat' || r.type === 'boss';
   const edgeWide = (e) => {
     if (e[2]) return false;
+    if (mission && (rooms[e[0]].type === 'boss' || rooms[e[1]].type === 'boss')) { e.cw = 12; return false; }   // boss rooms are entered through one gate
     const ch = rooms[e[1]];
     return !(ch.nbrs.length === 1 && (ch.type === 'loot' || ch.type === 'rest' || ch.type === 'empty'));
   };
@@ -251,9 +436,9 @@ export function createDungeon(scene, defId, seed) {
   };
   const perpOv = (a, b, vertical) => (vertical ? [Math.max(a.minX, b.minX), Math.min(a.maxX, b.maxX)] : [Math.max(a.minZ, b.minZ), Math.min(a.maxZ, b.maxZ)]);
   // valid centre-line positions for a narrow connector between a and b (its walled footprint must not cut through any other room)
-  const narrowCs = (a, b, vertical) => {
+  const narrowCs = (a, b, vertical, cw) => {
     const [ovLo, ovHi] = perpOv(a, b, vertical);
-    const w = CORR_W, lo = ovLo + w / 2 + 4, hi = ovHi - w / 2 - 4;
+    const w = cw || CORR_W, lo = ovLo + w / 2 + 4, hi = ovHi - w / 2 - 4;
     const from = vertical ? a.maxZ : a.maxX, to = vertical ? b.minZ : b.minX;
     const cands = [];
     if (hi >= lo) for (let c = lo; c <= hi + 0.01; c += 1) cands.push(Math.round(c * 2) / 2); else cands.push(Math.round((lo + hi) / 2 * 2) / 2);
@@ -298,7 +483,7 @@ export function createDungeon(scene, defId, seed) {
     // perpendicular stretch (grow only) where the shared side would be too short
     for (const e of g.edges) {
       const [a, b, vertical] = ordered(e);
-      const need = e.kind === 'narrow' ? 18 : e.kind === 'ov' ? 27 : 30;
+      const need = e.kind === 'narrow' ? 18 + (e.cw ? 4 : 0) : e.kind === 'ov' ? 27 : 30;
       const [lo, hi] = perpOv(a, b, vertical);
       if (hi - lo < need) {
         for (const r of [a, b]) { if (vertical) { r.minX = Math.min(r.minX, cMinX(r.gx)); r.maxX = Math.max(r.maxX, cMaxX(r.gx)); } else { r.minZ = Math.min(r.minZ, cMinZ(r.gz)); r.maxZ = Math.max(r.maxZ, cMaxZ(r.gz)); } }
@@ -317,7 +502,7 @@ export function createDungeon(scene, defId, seed) {
     for (const e of g.edges) {
       if (e.kind !== 'narrow') continue;
       const [a, b, vertical] = ordered(e);
-      if (narrowCs(a, b, vertical).length) continue;
+      if (narrowCs(a, b, vertical, e.cw).length) continue;
       const bad = g.edges.find((q) => q.kind === 'ov');
       if (bad) { bad.kind = 'wide'; return false; }
     }
@@ -356,8 +541,8 @@ export function createDungeon(scene, defId, seed) {
       const slack = ovl - w;
       c = (ovLo + ovHi) / 2 + (slack > 0.5 ? Math.round(rng.range(-slack / 2, slack / 2) * 2) / 2 : 0);
     } else {
-      w = CORR_W;
-      const cs = narrowCs(a, b, vertical);
+      w = e.cw || CORR_W;
+      const cs = narrowCs(a, b, vertical, e.cw); if (!cs.length && strict) return null;
       c = cs.length ? cs[Math.floor(rng() * cs.length)] : Math.round((ovLo + ovHi) / 2 * 2) / 2;
     }
     if (vertical) {
@@ -386,7 +571,9 @@ export function createDungeon(scene, defId, seed) {
   const addSolid = (x0, x1, z0, z1, cls = OPQ, prop = false) => { const s = { id: solids.length, x0, x1, z0, z1, cls, prop, stamp: 0, destructible: false, hp: 0, dead: false }; solids.push(s); return s; };
 
   // ----- visual batches -----
-  const litMat = new THREE.MeshLambertMaterial({ vertexColors: true }); patchLevelMat(litMat);
+  const litMat = new THREE.MeshLambertMaterial({ vertexColors: true }); patchLevelMat(litMat, look ? look.tex : undefined);
+  let outMat = litMat; if (look && look.out) { outMat = new THREE.MeshLambertMaterial({ vertexColors: true }); patchLevelMat(outMat, Object.assign({}, look.tex, { floor: look.out, wall: look.out })); }
+  const outB = new Batch();   // the land outside plus sand drifts
   const glowMat = new THREE.MeshBasicMaterial({ vertexColors: true });
   const flickMat = new THREE.MeshBasicMaterial({ vertexColors: true });
   const root = new THREE.Group(); root.name = 'dungeon';
@@ -437,23 +624,56 @@ export function createDungeon(scene, defId, seed) {
     }
     // cap
     put(B.lit, a0 - 0.1, a1 + 0.1, faceP0 + faceSign * 0.12, faceP1 - faceSign * 0.12, h, h + 0.3, [wc[0] * 1.5, wc[1] * 1.5, wc[2] * 1.5]);
+    if (organic) { organicWall(B, put, a0, a1, fc, faceSign, h, wc); return; }
     // base glow trim on inner face
     if (len > 3) put(B.glow, a0 + 0.6, a1 - 0.6, faceP0, faceP0 + faceSign * 0.18, 0.25, 0.45, cTrimDim);
     if (h < 3) { if (len > 3) put(B.glow, a0 + 0.6, a1 - 0.6, faceP0, faceP0 + faceSign * 0.14, h - 0.35, h - 0.15, cTrimDim); return; }
     // theme details
-    if (defId === 'bunker') {
+    if (skin === 'bunker') {
       const rc = [wc[0] * 0.7, wc[1] * 0.62, wc[2] * 0.55];
       for (let u = a0 + 3; u < a1 - 2; u += 6.5) put(B.lit, u - 0.3, u + 0.3, faceP0, faceP0 + faceSign * 0.45, 0.3, h - 0.2, rc);
       put(B.glow, a0 + 1, a1 - 1, faceP0, faceP0 + faceSign * 0.12, h - 1.0, h - 0.85, cTrimDim);
-    } else if (defId === 'outpost') {
+    } else if (skin === 'moons') { // carved pilasters and an inlaid violet line
+      for (let u = a0 + 3; u < a1 - 2; u += 8) { put(B.lit, u - 0.7, u + 0.7, faceP0, faceP0 + faceSign * 0.55, 0, h - 0.4, [wc[0] * 1.12, wc[1] * 1.12, wc[2] * 1.12]); put(B.glow, u - 0.12, u + 0.12, faceP0 + faceSign * 0.55, faceP0 + faceSign * 0.62, 2, 5, cTrimDim); }
+      put(B.lit, a0 + 0.3, a1 - 0.3, faceP0, faceP0 + faceSign * 0.35, h - 1.3, h - 0.6, [wc[0] * 1.2, wc[1] * 1.2, wc[2] * 1.2]);
+    } else if (skin === 'outpost' || skin === 'dune') {
       put(B.lit, a0 + 0.5, a1 - 0.5, faceP0, faceP0 + faceSign * 0.12, 1.2, 2.6, [wc[0] * 0.7, wc[1] * 0.7, wc[2] * 0.7]);
       put(B.glow, a0 + 0.5, a1 - 0.5, faceP0, faceP0 + faceSign * 0.16, 2.6, 2.75, cTrim);
     } else {
       for (let u = a0 + 2; u < a1 - 1; u += 4) put(B.lit, u - 0.08, u + 0.08, faceP0, faceP0 + faceSign * 0.07, 0.4, h - 0.3, [wc[0] * 0.55, wc[1] * 0.55, wc[2] * 0.6]);
     }
     // wall pipe / flickering light panel
-    if (defId !== 'outpost' && wallRng() < 0.4 && len > 8) put(B.lit, a0 + 1, a1 - 1, faceP0, faceP0 + faceSign * 0.5, 4.3, 4.8, [wc[0] * 0.8, wc[1] * 0.75, wc[2] * 0.7]);
+    if (skin !== 'outpost' && skin !== 'dune' && skin !== 'moons' && wallRng() < 0.4 && len > 8) put(B.lit, a0 + 1, a1 - 1, faceP0, faceP0 + faceSign * 0.5, 4.3, 4.8, [wc[0] * 0.8, wc[1] * 0.75, wc[2] * 0.7]);
     if (wallRng() < 0.5 && len > 10) { const u = a0 + 3 + wallRng() * (len - 9); put(flick, u, u + 3, faceP0, faceP0 + faceSign * 0.2, 3.2, 3.5, cTrim); }
+  }
+
+  // broken outline for natural places: boulders, icicles or flesh folds along the wall (they stick out less than a metre, so no colliders)
+  function organicWall(B, put, a0, a1, fc, sg, h, wc) {
+    const len = a1 - a0, R = wallRng, low = h < 3;
+    const at = (u, p) => { let q; put({ box: (x, y, z) => { q = [x, z]; } }, u, u, p, p, 0, 0, wc); return q; };
+    for (let u = a0 + 0.6 + R() * 1.5; u < a1 - 0.5; u += (low ? 3.6 : 2.7) + R() * 3) {
+      const v = 0.75 + R() * 0.4, c = [Math.min(1, wc[0] * v), Math.min(1, wc[1] * v), Math.min(1, wc[2] * v)], k = R(), q = at(u, fc - sg * 0.35), t = at(u, fc - sg * 0.75);
+      if (skin === 'hive') {
+        if (!low && k < 0.4) { // rib: rises along the wall and curls over the room
+          const a = at(u, fc + sg * 0.5), b = at(u, fc + sg * 0.95), e = at(u, fc + sg * 2.4), bone = [0.5 * v, 0.44 * v, 0.31 * v];
+          B.lit.tube([[a[0], 0, a[1], 0.42], [b[0], 3, b[1], 0.36], [b[0], 5.6, b[1], 0.3], [e[0], 7.6, e[1], 0.1]], bone, [0.72 * v, 0.66 * v, 0.5 * v]);
+        } else B.lit.dome(q[0], 0, q[1], 1 + R() * 0.9, (low ? 1 : 2) + R() * (low ? 1.2 : 3), 1 + R() * 0.9, [c[0] * 0.7, c[1] * 0.7, c[2] * 0.7], c, 7, 3);
+        if (k > 0.8) { const g = at(u + 0.8, fc + sg * 0.3); B.glow.dome(g[0], 0.2, g[1], 0.45, 0.7, 0.45, [0.3, 0.2, 0.02], k > 0.9 ? [0.85, 0.5, 0.06] : [0.5, 0.66, 0.1], 6, 2); }
+        B.lit.dome(t[0], h - 0.1, t[1], 1.1 + R(), 0.6 + R() * 1.3, 1.1 + R(), c, [Math.min(1, c[0] * 1.3), Math.min(1, c[1] * 1.3), Math.min(1, c[2] * 1.3)], 6, 2);
+      } else {
+        const ice = skin === 'ice', w = 0.9 + R() * 1.1, hh = low ? 0.8 + R() * 1.8 : 1.6 + R() * 5;
+        B.lit.cone(q[0], 0, q[1], w, hh, ice ? 5 : 6, c, ice ? 0.35 + R() * 0.4 : 0.3 + R() * 0.35, (R() - 0.5) * 0.7, (R() - 0.5) * 0.7, ice ? 0.12 : 0.26);
+        if (k < 0.75) B.lit.cone(t[0], h - 0.2, t[1], 0.8 + R() * 0.9, 0.5 + R() * (low ? 0.9 : 2.2), 5, [Math.min(1, c[0] * 1.35), Math.min(1, c[1] * 1.35), Math.min(1, c[2] * 1.35)], 0.25, (R() - 0.5) * 0.6, (R() - 0.5) * 0.6, 0.25);
+        if (!low && k > 0.86) crystals(B, at(u, fc + sg * 0.4), 0.8, 3, R);
+      }
+    }
+  }
+  // glowing shard bunch (teal in the belt, pale blue in the ice)
+  function crystals(B, p, s, n, R) {
+    for (let i = 0; i < n; i++) {
+      const a = R() * 6.28, d = i ? s * (0.5 + R() * 0.8) : 0, h = s * (i ? 1.4 + R() * 1.6 : 3.2), k = 0.5 + R() * 0.3;
+      B.glow.cone(p[0] + Math.cos(a) * d, 0, p[1] + Math.sin(a) * d, s * (i ? 0.3 : 0.42), h, 5, [cTrim[0] * k, cTrim[1] * k, cTrim[2] * k], 0.62, Math.cos(a) * d * 0.7, Math.sin(a) * d * 0.7, 0, 0.55);
+    }
   }
 
   // ----- rooms: floors & walls (walls follow the outline of the UNION of all floor rects, so overlapping rooms have no divider) -----
@@ -498,12 +718,13 @@ export function createDungeon(scene, defId, seed) {
     floorCols[r.id] = fc;
     // panel lines
     const lc = [fc[0] * 0.55, fc[1] * 0.55, fc[2] * 0.55];
-    for (let x = r.minX + 6; x < r.maxX - 2; x += 6) B.lit.box(x, 0.015, r.cz, 0.18, 0.03, r.d - 0.4, lc);
-    for (let z = r.minZ + 6; z < r.maxZ - 2; z += 6) B.lit.box(r.cx, 0.015, z, r.w - 0.4, 0.03, 0.18, lc);
+    if (look && look.sky === 'stars') B.lit.box(r.cx, -3.6, r.cz, r.w - 1, 6.4, r.d - 1, [fc[0] * 0.6, fc[1] * 0.6, fc[2] * 0.6]);   // floating rooms have a visible underside
+    if (!organic && skin !== 'moons') for (let x = r.minX + 6; x < r.maxX - 2; x += 6) B.lit.box(x, 0.015, r.cz, 0.18, 0.03, r.d - 0.4, lc);
+    if (!organic && skin !== 'moons') for (let z = r.minZ + 6; z < r.maxZ - 2; z += 6) B.lit.box(r.cx, 0.015, z, r.w - 0.4, 0.03, 0.18, lc);
     // accent plates
     const pc = [fc[0] * 1.35, fc[1] * 1.35, fc[2] * 1.35];
     const np = 2 + Math.floor(rng() * 3);
-    for (let i = 0; i < np; i++) B.lit.box(r.cx + rng.range(-r.w / 3, r.w / 3), 0.02, r.cz + rng.range(-r.d / 3, r.d / 3), rng.range(3, 6), 0.04, rng.range(3, 6), pc);
+    if (!organic) for (let i = 0; i < np; i++) B.lit.box(r.cx + rng.range(-r.w / 3, r.w / 3), 0.02, r.cz + rng.range(-r.d / 3, r.d / 3), rng.range(3, 6), 0.04, rng.range(3, 6), pc);
     const t = WALL_T;
     const sides = [
       { s: 'N', h: WALL_H, ax: 'z', sg: 1, ext: [r.minX - t, r.maxX + t], fixed: [r.minZ - t, r.minZ] },
@@ -519,7 +740,7 @@ export function createDungeon(scene, defId, seed) {
         let x0, x1, z0, z1;
         if (sd.ax === 'z') { x0 = u0; x1 = u1; z0 = sd.fixed[0]; z1 = sd.fixed[1]; } else { z0 = u0; z1 = u1; x0 = sd.fixed[0]; x1 = sd.fixed[1]; }
         addSolid(x0, x1, z0, z1, OPQ);
-        wallVis(B, x0, x1, z0, z1, sd.h, sd.ax, sd.sg, defId === 'station' && whole);
+        wallVis(B, x0, x1, z0, z1, sd.h, sd.ax, sd.sg, skin === 'station' && whole);
       }
     }
     // narrow side connectors get door posts + a threshold strip
@@ -623,6 +844,11 @@ export function createDungeon(scene, defId, seed) {
       const k = 0.94 + 0.08 * (i & 1), cc = scale3(cw, k), nn = [nx, 0, nz];
       B.lit.tri([p[0], 0, p[1]], [q[0], 0, q[1]], [q[0], h, q[1]], nn, cc);
       B.lit.tri([p[0], 0, p[1]], [q[0], h, q[1]], [p[0], h, p[1]], nn, cc);
+      if (organic) {
+        const v = 0.8 + shRng() * 0.4, c = scale3(cw, v), px = mx - nx * 0.5, pz = mz - nz * 0.5;
+        if (skin === 'hive') B.lit.dome(px, 0, pz, 1.4, h * (0.35 + shRng() * 0.4), 1.4, scale3(c, 0.7), c, 7, 3); else B.lit.cone(px, 0, pz, 1.4, h * (0.3 + shRng() * 0.6), 5, c, 0.4, 0, 0, 0.2);
+        if (i & 1) { if (skin === 'hive') B.lit.dome(px - nx, h - 0.1, pz - nz, 1.4, 1.1, 1.4, c, cap, 6, 2); else B.lit.cone(px - nx, h - 0.1, pz - nz, 1.3, 0.8 + shRng() * 1.4, 5, cap, 0.3, 0, 0, 0.25); }
+      } else {
       // base glow trim, slightly proud of the wall face
       const o = 0.1, y0 = 0.25, y1 = 0.45;
       B.glow.tri([p[0] + nx * o, y0, p[1] + nz * o], [q[0] + nx * o, y0, q[1] + nz * o], [q[0] + nx * o, y1, q[1] + nz * o], nn, cTrimDim);
@@ -631,7 +857,7 @@ export function createDungeon(scene, defId, seed) {
         const y2 = h - 1.0, y3 = h - 0.85;
         B.glow.tri([p[0] + nx * o, y2, p[1] + nz * o], [q[0] + nx * o, y2, q[1] + nz * o], [q[0] + nx * o, y3, q[1] + nz * o], nn, cTrimDim);
         B.glow.tri([p[0] + nx * o, y2, p[1] + nz * o], [q[0] + nx * o, y3, q[1] + nz * o], [p[0] + nx * o, y3, p[1] + nz * o], nn, cTrimDim);
-      }
+      } }
       // collider slab: inner face on the chord, extending away from the room
       const T = 2.2;
       addOb(p[0] - nx * T / 2, p[1] - nz * T / 2, q[0] - nx * T / 2, q[1] - nz * T / 2, T, OPQ, false);
@@ -744,6 +970,7 @@ export function createDungeon(scene, defId, seed) {
       B.lit.box(mx, h / 2, mz, len, h, th, scale3(col, 0.94 + 0.08 * (i & 1)), rot);
       B.lit.box(mx, h + 0.15, mz, len, 0.3, th + 0.25, capc, rot);
       if (style === 'cover') B.glow.box(mx, h - 0.5, mz, len * 0.9, 0.35, th + 0.1, i & 1 ? [0.95, 0.72, 0.1] : [0.12, 0.12, 0.13], rot);
+      else if (organic) { const v = 0.8 + shRng() * 0.4; if (skin === 'hive') B.lit.dome(mx, h - 0.4, mz, len * 0.55, 1.5, 1.1, scale3(col, v), scale3(col, v * 1.3), 7, 2); else B.lit.cone(mx, h - 0.2, mz, 1.2, 0.8 + shRng() * 1.6, 5, scale3(capc, v), 0.3, 0, 0, 0.25); }
       else { B.glow.box(mx, 0.35, mz, len - 0.2, 0.2, th + 0.12, cTrimDim, rot); B.glow.box(mx, h - 0.9, mz, len - 0.3, 0.14, th + 0.1, cTrimDim, rot); }
       addOb(p[0], p[1], q[0], q[1], th + 0.25, cls, true);
       r.occupied.push({ x: mx, z: mz, r: 2.6 });
@@ -766,7 +993,7 @@ export function createDungeon(scene, defId, seed) {
     return true;
   }
   function buildFeatures(r) {
-    if (r.setpiece || r.w < 30 || r.d < 30) return;
+    if (r.setpiece || r.w < 30 || r.d < 30 || (mission && r.type === 'boss')) return;
     const pr = r.type === 'combat' || r.type === 'boss' || r.type === 'empty' ? 0.55 : r.type === 'start' ? 0.2 : 0.3;
     if (shRng() >= pr) return;
     const nf = r.w * r.d > 2200 && shRng() < 0.4 ? 2 : 1;
@@ -801,12 +1028,41 @@ export function createDungeon(scene, defId, seed) {
   }
 
   // ----- props -----
+  const cSand = look ? C(look.drift) : C(defId === 'outpost' ? 0x7e6442 : defId === 'bunker' ? 0x6a4f34 : 0x5c4f3e);
   const propRng = makeRng(baseSeed + 4242);
   function addDestr(r, kind, x0, x1, z0, z1, cls, size, y, emit) {
     const s = addSolid(x0, x1, z0, z1, cls, true);
     s.destructible = true; s.hp = s.maxHp = HP[kind]; s.kind = kind; s.roomIdx = r.id; s.size = size; s.y = y; s.emit = emit;
     dB[r.id].list.push(s);
     return s;
+  }
+  const cRock = C(pal.prop, 0.95), cBone = [0.34, 0.29, 0.2], cAmber = [0.8, 0.4, 0.05];
+  // a pillar / wall slab / tank rebuilt from the world's own material. Returns false where the stock metal version is right
+  function skinProp(B, kind, x, z, len, alongX) {
+    const L = B.lit, G = B.glow, R = propRng, v = 0.88 + R() * 0.24, c = scale3(cRock, v), hi = scale3(cRock, 1.4);
+    if (kind === 'pillar') {
+      if (skin === 'moons') { L.cone(x, 0, z, 1.75, 0.8, 8, hi, 0.9); L.cone(x, 0.8, z, 1.25, 5.6, 8, c, 0.86); L.cone(x, 6.3, z, 1.3, 0.8, 8, hi, 1.2); G.cone(x, 4.6, z, 1.22, 0.3, 8, cTrimDim, 0.98); return true; }
+      if (skin === 'hive') { L.cone(x, 0, z, 1.6, 1.2, 7, scale3(c, 0.7), 0.65); L.cone(x, 1, z, 1, 4.4, 7, c, 0.75, 0, 0, 0.1); L.dome(x, 5.2, z, 2.1, 1.7, 2.1, scale3(c, 0.8), scale3(cBone, 0.9), 9, 3); G.cone(x, 4.9, z, 1.9, 0.3, 9, [0.42, 0.55, 0.08], 1.05); return true; }
+      if (!organic) return false;
+      L.cone(x, 0, z, 1.9, 1.2, 7, scale3(c, 0.85), 0.7, 0, 0, 0.2); L.cone(x, 0.6, z, 1.45, 5.6 + R() * 1.8, 7, c, 0.5, (R() - 0.5) * 0.9, (R() - 0.5) * 0.9, 0.16);
+      if (R() < 0.35) crystals(B, [x + 1.1, z + 1.2], 0.7, 3, R); return true;
+    }
+    if (kind === 'bulkhead') {
+      if (!organic) return false;
+      const n = Math.round(len / 1.5); L.box(x, 1.5, z, alongX ? len - 0.6 : 1.3, 3, alongX ? 1.3 : len - 0.6, scale3(c, 0.7));
+      for (let i = 0; i <= n; i++) {
+        const u = -len / 2 + 0.7 + (len - 1.4) * i / n, px = alongX ? x + u : x, pz = alongX ? z : z + u, k = 0.85 + R() * 0.35, h = 3.8 + R() * 2.6;
+        if (skin === 'hive') { L.dome(px, 0, pz, 1.05, h, 1.05, scale3(c, 0.6 * k), scale3(c, 1.15 * k), 7, 3); if (i % 3 === 1) G.dome(px + (alongX ? 0 : 0.85), 1.6, pz + (alongX ? 0.85 : 0), 0.4, 0.5, 0.4, [0.3, 0.16, 0.01], scale3(cAmber, 0.8), 6, 2); }
+        else L.cone(px, 0, pz, 1.15, h, skin === 'ice' ? 5 : 6, scale3(c, k), 0.45, (R() - 0.5) * 0.5, (R() - 0.5) * 0.5, 0.18);
+      }
+      return true;
+    }
+    // tank
+    if (skin === 'moons') { L.box(x, 0.35, z, 3.4, 0.7, 3.4, hi); L.cone(x, 0.7, z, 1.5, 5.6, 4, c, 0.6); G.box(x, 0.75, z, 2.7, 0.12, 2.7, cTrimDim); return true; }
+    if (skin === 'asteroid') { L.cone(x, 0, z, 2, 1.2, 7, c, 0.6, 0, 0, 0.2); crystals(B, [x, z], 1.35, 6, R); return true; }
+    if (skin === 'ice') { L.cone(x, 0, z, 1.9, 4.4, 5, scale3(c, 1.25), 0.55, 0.3, 0.2, 0.15); L.cone(x + 1, 0, z + 0.8, 1, 2.2, 5, c, 0.4, 0.4, 0.3, 0.15); return true; }
+    if (skin === 'hive') { L.dome(x, 0, z, 1.8, 3.6, 1.8, scale3(c, 0.6), scale3(c, 1.3), 9, 4); for (let i = 0; i < 5; i++) { const a = i * 1.26 + R(), y = 0.8 + R() * 1.6; G.dome(x + Math.cos(a) * 1.55, y, z + Math.sin(a) * 1.55, 0.42, 0.5, 0.42, [0.32, 0.2, 0.02], cAmber, 6, 2); } return true; }
+    return false;
   }
   function addProp(r, kind, x, z) {
     const B = rb[r.id];
@@ -823,6 +1079,10 @@ export function createDungeon(scene, defId, seed) {
       const tall = propRng() < 0.45; // stacked/tall crates are opaque; single crates are low cover
       const topper = !tall && propRng() < 0.3;
       addDestr(r, 'crate', x - rad, x + rad, z - rad, z + rad, tall ? OPQ : LOW, s * 2, tall ? s * 1.1 : s * 0.5, (L, G) => {
+        if (skin === 'hive') { // egg pod: the breakable cover of the living world
+          L.dome(x, 0, z, s * 0.72, s * (tall ? 1.9 : 1.05), s * 0.72, scale3(cr, 0.7), scale3(cr, 1.5), 9, 4); G.dome(x, s * 0.1, z, s * 0.6, s * (tall ? 1.96 : 1.12), s * 0.22, [0.24, 0.14, 0.02], cAmber, 8, 3); return;
+        }
+        if (skin === 'ice') L.dome(x, s * (tall ? 2 : 1) - 0.05, z, s * 0.62, 0.5, s * 0.62, cSand, cSand, 7, 2);
         L.box(x, s / 2, z, s, s, s, cr, rot);
         G.box(x, s * 0.55, z, s * 1.04, 0.18, s * 1.04, cTrimDim, rot);
         // destructible hazard stripe on the lid so breakable cover reads differently from walls
@@ -835,9 +1095,11 @@ export function createDungeon(scene, defId, seed) {
       });
     } else if (kind === 'pillar') {
       rad = 1.2;
-      L.box(x, 3.5, z, 2.2, 7, 2.2, C(pal.prop, 1));
-      L.box(x, 0.4, z, 3, 0.8, 3, C(pal.prop, 1.3));
-      G.box(x, 1.6, z, 2.3, 0.2, 2.3, cTrim); G.box(x, 5.8, z, 2.3, 0.2, 2.3, cTrim);
+      if (!skinProp(B, kind, x, z)) {
+        L.box(x, 3.5, z, 2.2, 7, 2.2, C(pal.prop, 1));
+        L.box(x, 0.4, z, 3, 0.8, 3, C(pal.prop, 1.3));
+        G.box(x, 1.6, z, 2.3, 0.2, 2.3, cTrim); G.box(x, 5.8, z, 2.3, 0.2, 2.3, cTrim);
+      }
       addSolid(x - 1.4, x + 1.4, z - 1.4, z + 1.4, OPQ, true);
     } else if (kind === 'husk') {
       rad = 2.6;
@@ -878,6 +1140,7 @@ export function createDungeon(scene, defId, seed) {
     } else if (kind === 'bulkhead') { // tall opaque wall slab: breaks line of sight
       const len = propRng.range(8, 13), th = 1.6, alongX = propRng() < 0.5;
       const sx = alongX ? len : th, sz = alongX ? th : len;
+      if (skinProp(B, kind, x, z, len, alongX)) { addSolid(x - sx / 2 - 0.1, x + sx / 2 + 0.1, z - sz / 2 - 0.1, z + sz / 2 + 0.1, OPQ, true); linearOcc(len, alongX); return; }
       const pc = C(pal.prop, 0.95);
       L.box(x, 2.75, z, sx, 5.5, sz, pc);
       L.box(x, 5.65, z, sx + 0.3, 0.3, sz + 0.3, C(pal.prop, 1.45));
@@ -929,8 +1192,10 @@ export function createDungeon(scene, defId, seed) {
       return;
     } else { // tank
       rad = 1.8;
-      L.box(x, 2.6, z, 2.8, 5.2, 2.8, C(pal.prop, 0.85 + propRng() * 0.2));
-      G.box(x, 3.4, z, 2.9, 0.22, 2.9, cTrim); G.box(x, 1.2, z, 2.9, 0.22, 2.9, cTrimDim);
+      if (!skinProp(B, kind, x, z)) {
+        L.box(x, 2.6, z, 2.8, 5.2, 2.8, C(pal.prop, 0.85 + propRng() * 0.2));
+        G.box(x, 3.4, z, 2.9, 0.22, 2.9, cTrim); G.box(x, 1.2, z, 2.9, 0.22, 2.9, cTrimDim);
+      }
       addSolid(x - 1.5, x + 1.5, z - 1.5, z + 1.5, OPQ, true);
     }
     r.occupied.push({ x, z, r: rad });
@@ -967,15 +1232,47 @@ export function createDungeon(scene, defId, seed) {
   const cMetal = C(pal.prop, 0.85), cMetalHi = C(pal.prop, 1.25), cDarkM = C(pal.husk, 0.75), cHaz = [0.95, 0.72, 0.1];
   const solidAt = (r, x, z, sx, sz, cls, rr) => { addSolid(x - sx / 2, x + sx / 2, z - sz / 2, z + sz / 2, cls === undefined ? OPQ : cls, true); r.occupied.push({ x, z, r: rr || Math.max(sx, sz) * 0.6 }); };
   const nearDoor = (r, side, u, m) => { for (const d of r.doors) if (d.side === side && Math.abs((d.along === 'x' ? d.x : d.z) - u) < d.w / 2 + m) return true; return false; };
+  // the one thing you remember about a room: fossil, drive core, crystal mother lode, moon shrine, frozen giant, brood nest
+  function heartPiece(r, B, x, z, R) {
+    const L = B.lit, G = B.glow; if (inOther(r, x, z, 8) || !freeAt(r, x, z, 7, 0)) return;
+    if (skin === 'dune') {
+      outB.dome(x, -0.1, z, 9, 0.9, 5.5, cSand, cSand, 14, 3, 0.75); L.tube([[x - 8, 0.4, z, 0.5], [x - 4, 1.7, z, 0.6], [x + 2, 1.9, z, 0.6], [x + 6, 1.1, z, 0.5], [x + 9, 0.2, z + 1, 0.25]], cBone, scale3(cBone, 1.15));
+      for (let i = 0; i < 6; i++) { const u = x - 5.5 + i * 2.1, h = 4.6 - Math.abs(i - 2.2) * 0.55; for (const q of [-1, 1]) { if (i === 4 && q > 0) continue; L.tube([[u, 1.5, z, 0.32], [u, h, z + q * 2.1, 0.3], [u + 0.3, h * 0.6, z + q * 3.7, 0.24], [u + 0.5, 0, z + q * 3.4, 0.12]], cBone, scale3(cBone, 0.8)); } }
+      L.dome(x - 9.6, 0, z, 2, 1.9, 1.5, scale3(cBone, 0.8), scale3(cBone, 1.2), 7, 3); solidAt(r, x, z, 14, 6.4, LOW, 7);
+    } else if (skin === 'asteroid') {
+      L.cone(x, 0, z, 5.4, 1.5, 9, cRock, 0.7, 0, 0, 0.16); for (let i = 0; i < 9; i++) { const a = R() * 6.28, d = 4 + R() * 3; L.cone(x + Math.cos(a) * d, 0, z + Math.sin(a) * d, 0.7 + R(), 0.6 + R() * 1.2, 5, scale3(cRock, 0.7 + R() * 0.4), 0.4, 0, 0, 0.25); }
+      for (let i = 0; i < 7; i++) { const a = i * 0.9 + R() * 0.4, d = i ? 1.5 + R() * 1.2 : 0, h = i ? 3.5 + R() * 3 : 8, k = 0.5 + R() * 0.25; G.cone(x + Math.cos(a) * d, 0.8, z + Math.sin(a) * d, i ? 0.75 : 1.25, h, 6, scale3(cTrim, k), 0.66, Math.cos(a) * d * 0.9, Math.sin(a) * d * 0.9, 0, 0.55); }
+      solidAt(r, x, z, 7, 7, OPQ, 5.6);
+    } else if (skin === 'moons') {
+      L.cone(x, 0, z, 6.4, 0.5, 8, scale3(cRock, 0.85), 0.96); L.cone(x, 0.5, z, 4.6, 0.5, 8, cRock, 0.95); L.cone(x, 1, z, 1.7, 7, 4, scale3(cRock, 1.15), 0.55);
+      for (const [rad, k] of [[9, 0.5], [5.4, 0.8]]) { const n = Math.round(rad * 2.4); for (let i = 0; i < n; i++) { if (rad > 6 && i % 6 === 5) continue; const a = i / n * 6.2832; G.box(x + Math.cos(a) * rad, rad > 6 ? 0.04 : 0.53, z + Math.sin(a) * rad, 6.2832 * rad / n * 0.86, 0.05, 0.3, scale3(cTrim, k * 0.7), -a + Math.PI / 2); } }
+      for (let i = 0; i < 4; i++) { const a = i * 1.5708 + 0.785; G.cone(x + Math.cos(a) * 3.4, 2.6 + (i & 1) * 0.6, z + Math.sin(a) * 3.4, 0.5, 1.3, 4, scale3(cTrim, 0.8), 0, 0, 0, 0, 0.4); }
+      solidAt(r, x, z, 6.6, 6.6, OPQ, 7);
+    } else if (skin === 'ice') { // a mech caught in a block of clear ice
+      L.box(x, 0.3, z, 8.4, 0.6, 7, cSand, 0.1); for (const q of [-1, 1]) L.box(x + q * 1.1, 1.9, z, 1.2, 3.2, 1.6, cDarkM, 0.1); L.box(x, 4.6, z, 3.6, 2.5, 2.5, cDarkM, 0.1); L.box(x, 6.2, z + 0.1, 1.3, 0.9, 1.3, cDarkM, 0.1); for (const q of [-1, 1]) L.box(x + q * 2.5, 4.3, z + 0.3, 1, 2.8, 1.3, scale3(cDarkM, 0.8), 0.1); G.box(x, 6.25, z + 0.8, 0.9, 0.16, 0.1, C(0xffa040, 0.7), 0.1);
+      glassB.cone(x, 0.4, z, 5.2, 7.4, 6, [0.1, 0.27, 0.36], 0.72, 0.4, 0.2, 0.08, 0.4); for (let i = 0; i < 9; i++) { const a = i * 0.7 + R() * 0.4; L.cone(x + Math.cos(a) * 5, 0, z + Math.sin(a) * 4.6, 0.9 + R() * 0.7, 1.2 + R() * 2.2, 5, scale3(cRock, 1.1 + R() * 0.3), 0.35, Math.cos(a) * 0.6, Math.sin(a) * 0.6, 0.15); }
+      solidAt(r, x, z, 9, 8.4, OPQ, 6.6);
+    } else if (skin === 'hive') {
+      for (let i = 0; i < 7; i++) { const a = i * 0.9 + R() * 0.3, e = a + 0.5 + R() * 0.4, d = 8 + R() * 3; L.tube([[x + Math.cos(a) * 2, 1.2, z + Math.sin(a) * 2, 0.6], [x + Math.cos(a) * 5, 0.5, z + Math.sin(a) * 5, 0.42], [x + Math.cos(e) * d, 0, z + Math.sin(e) * d, 0.12]], scale3(cRock, 0.55), scale3(cRock, 0.4)); }
+      L.dome(x, 0, z, 4.6, 3.2, 4.4, scale3(cRock, 0.55), scale3(cRock, 1.1), 12, 4); L.dome(x + 0.6, 1.8, z - 0.6, 2.6, 4.2, 2.5, scale3(cRock, 0.7), scale3(cBone, 1.05), 10, 4);
+      for (let i = 0; i < 11; i++) { const a = i * 0.571 + R() * 0.3, d = 3.2 + (i % 3) * 0.7, q = 0.5 + R() * 0.45; G.dome(x + Math.cos(a) * d, (4.6 - d) * 0.9, z + Math.sin(a) * d, q, q * 1.3, q, [0.3, 0.17, 0.02], i % 4 ? cAmber : [0.55, 0.75, 0.12], 7, 2); }
+      solidAt(r, x, z, 7.4, 7.4, OPQ, 6);
+    } else { // station: drive core behind a guard ring
+      L.cone(x, 0, z, 5.2, 0.7, 10, cMetal, 0.94); L.cone(x, 0.7, z, 3.1, 1.4, 10, cMetalHi, 0.8); flick.cone(x, 2.1, z, 1.7, 3.6, 10, C(0x9fd8ff, 0.7), 1); L.cone(x, 5.6, z, 2.4, 1, 10, cMetalHi, 0.7);
+      for (let i = 0; i < 5; i++) { const a = i * 1.2566; L.tube([[x + Math.cos(a) * 4.4, 0.4, z + Math.sin(a) * 4.4, 0.35], [x + Math.cos(a) * 3.9, 4, z + Math.sin(a) * 3.9, 0.3], [x + Math.cos(a) * 1.8, 6.2, z + Math.sin(a) * 1.8, 0.26]], cMetal); G.box(x + Math.cos(a) * 6.4, 0.04, z + Math.sin(a) * 6.4, 3.4, 0.05, 0.5, cHaz, -a + Math.PI / 2); }
+      solidAt(r, x, z, 7.6, 7.6, OPQ, 5.8);
+    }
+  }
   function setPiece(r) {
-    if (r.type !== 'combat' && r.type !== 'empty' && r.type !== 'loot') return;
+    if ((r.type !== 'combat' && r.type !== 'empty' && r.type !== 'loot') || r.special) return;
     if (r.w < 32 || r.d < 26) return;
     const B = rb[r.id], L = B.lit, G = B.glow;
-    const pool = defId === 'outpost' ? ['hangar', 'colonnade', 'barracks', 'trench'] : defId === 'bunker' ? ['colonnade', 'cavein', 'barracks', 'trench', 'hangar'] : ['reactor', 'breach', 'hangar', 'trench', 'colonnade'];
+    const pool = look ? look.pieces : defId === 'outpost' ? ['hangar', 'colonnade', 'barracks', 'trench'] : defId === 'bunker' ? ['colonnade', 'cavein', 'barracks', 'trench', 'hangar'] : ['reactor', 'breach', 'hangar', 'trench', 'colonnade'];
     const kind = pool[Math.floor(decRng() * pool.length)];
     r.setpiece = kind;
     const R2 = decRng, cx = r.cx, cz = r.cz;
-    if (kind === 'reactor') {
+    if (kind === 'heart') heartPiece(r, B, cx, cz, R2);
+    else if (kind === 'reactor') {
       if (inOther(r, cx, cz, 8)) return;
       L.box(cx, 0.35, cz, 9, 0.7, 9, cMetal); L.box(cx, 1.2, cz, 6, 1.0, 6, cMetalHi);
       for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) L.box(cx + sx * 2.7, 2.6, cz + sz * 2.7, 0.9, 4.4, 0.9, cMetal);
@@ -1027,7 +1324,7 @@ export function createDungeon(scene, defId, seed) {
       if (inOther(r, x, z, 9) || !freeAt(r, x, z, 5, 1)) return;
       for (let i = 0; i < 13; i++) {
         const a = R2() * 6.28, rr = Math.sqrt(R2()) * 3.6, h = 1.4 + (1 - rr / 3.6) * 3, w = 1.6 + R2() * 2.4, v = 0.7 + R2() * 0.5;
-        L.box(x + Math.cos(a) * rr, h / 2, z + Math.sin(a) * rr, w, h, w * (0.8 + R2() * 0.5), C(0x6a5a48, v), R2() * 3);
+        L.box(x + Math.cos(a) * rr, h / 2, z + Math.sin(a) * rr, w, h, w * (0.8 + R2() * 0.5), look ? scale3(cRock, v * 0.9) : C(0x6a5a48, v), R2() * 3);
       }
       for (let i = 0; i < 2; i++) L.box(x + (i ? 1.5 : -1.8), 1.8 + i * 0.7, z + (i ? -1 : 1.4), 9, 0.5, 0.6, C(0x2c2016, 1), 0.5 + i * 1.2);
       G.box(x + 2.6, 2.2, z - 3.2, 0.5, 0.35, 0.5, C(0xffa030)); flick.box(x - 3, 1.2, z + 3, 0.35, 0.35, 0.35, C(0xff7a20));
@@ -1056,7 +1353,8 @@ export function createDungeon(scene, defId, seed) {
       const ax = side === 'N' || side === 'S'; // wall runs along x
       const px = ax ? u : fixed, pz = ax ? fixed : u, inX = side === 'W' ? 1 : side === 'E' ? -1 : 0, inZ = side === 'N' ? 1 : side === 'S' ? -1 : 0;
       const bx = (cx, cy, cz, sx, sy, sz, col, g) => (g ? G : L).box(px + inX * cx, cy, pz + inZ * cx, ax ? sx : sz, sy, ax ? sz : sx, col);
-      if (!tall) { if (k < 0.5) { bx(0.3, 1.3, 0, 0.5, 0.7, 0.4, cMetalHi); flick.box(px + inX * 0.5, 1.3, pz + inZ * 0.5, 0.3, 0.3, 0.3, C(0xffb050)); } return; }
+      if (!tall) { if (k < (organic ? 0.2 : 0.5)) { bx(0.3, 1.3, 0, 0.5, 0.7, 0.4, cMetalHi); flick.box(px + inX * 0.5, 1.3, pz + inZ * 0.5, 0.3, 0.3, 0.3, C(0xffb050)); } return; }
+      if (organic && k >= 0.3) return;
       if (k < 0.3) { bx(0.35, 3.2, 0, 0.35, 0.7, 0.6, cMetalHi); flick.box(px + inX * 0.65, 3.4, pz + inZ * 0.65, 0.35, 0.5, 0.35, C(theme.light, 1.2)); }
       else if (k < 0.55) { for (let i = 0; i < 3; i++) bx(0.35, 4.0 + i * 0.7, 0, 8, 0.38, 0.42, i === 1 ? cTrimDim : cMetal, i === 1); }
       else if (k < 0.78) { bx(0.3, 3.0, 0, 2.6, 2, 0.45, cDarkM); for (let i = 0; i < 4; i++) bx(0.56, 2.5 + i * 0.35, 0, 2.1, 0.06, 0.05, cTrimDim, true); }
@@ -1086,13 +1384,51 @@ export function createDungeon(scene, defId, seed) {
     }
   }
   for (const r of rooms) buildOutline(r);
+  // take-off pads sit in the middle of their rooms. Everything valuable keeps PAD_CLEAR metres and one full room away from them
+  const spawn = { x: s0.cx, z: s0.cz + 2 };
+  s0.occupied.push({ x: s0.cx, z: s0.cz, r: 6, reserve: true });
+  const exitPads = [], fuelNodes = [], lootNodes = [], repairNodes = []; let mechPort = null, depotAt = null;
+  for (const r of rooms) if (r.type === 'exit') {
+    const q = roomSpot(r, 7, 2, () => true); if (!q) { if (strict) return null; continue; }
+    exitPads.push({ x: q.x, z: q.z, r: 3.6, roomId: r.id, locked: !!(mission && mission.actBoss) }); r.occupied.push({ x: q.x, z: q.z, r: 7.5, reserve: true }); r.special = true;
+    for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) addSolid(q.x + sx * 6 - 0.45, q.x + sx * 6 + 0.45, q.z + sz * 6 - 0.45, q.z + sz * 6 + 0.45, LOW, true);
+  }
+  const lootRoomOk = (r) => !exitPads.some((p) => p.roomId === r.id || r.nbrs.includes(p.roomId));
+  const lootOk = (r, x, z) => { for (const p of exitPads) if ((p.x - x) ** 2 + (p.z - z) ** 2 < PAD_CLEAR * PAD_CLEAR) return false; return lootRoomOk(r); };
+  // a clear circle as close to the room's middle as possible
+  function roomSpot(r, rad, wall, ok) {
+    for (let i = 0; i < 240; i++) {
+      const k = Math.sqrt(i / 240), a = i * 2.39996, x = r.cx + Math.cos(a) * k * (r.w / 2 - wall), z = r.cz + Math.sin(a) * k * (r.d / 2 - wall);
+      if (inRoomMargin(r, x, z, rad + wall) && !inOther(r, x, z, rad) && freeAt(r, x, z, rad, 0) && ok(x, z)) return { x, z };
+    }
+    return null;
+  }
+  for (const r of rooms) for (const f of r.spec) {
+    const rad = f === 'fuel' ? 4 : 8, q = roomSpot(r, rad, 1, (x, z) => lootOk(r, x, z)) || roomSpot(r, rad - 2, 0.5, (x, z) => lootOk(r, x, z)); if (!q) { if (strict) return null; continue; }
+    r.special = true; r.occupied.push({ x: q.x, z: q.z, r: rad, reserve: true });
+    if (f === 'fuel') { fuelNodes.push({ x: q.x, z: q.z, roomId: r.id, taken: false }); addSolid(q.x - 0.75, q.x + 0.75, q.z - 0.75, q.z + 0.75, LOW, true); }
+    else if (f === 'mechport') { mechPort = { x: q.x, z: q.z + 0.5, roomId: r.id, taken: false, yaw: 0 }; for (const sx of [-1, 1]) addSolid(q.x + sx * 4.6 - 0.9, q.x + sx * 4.6 + 0.9, q.z - 4.6, q.z - 1.6, OPQ, true); addSolid(q.x - 4, q.x + 4, q.z - 5.4, q.z - 3.6, OPQ, true); }
+    else { depotAt = { x: q.x, z: q.z + 3, room: r }; addSolid(q.x - 5.4, q.x + 5.4, q.z - 4.4, q.z + 1.1, OPQ, true); }
+  }
   for (const r of rooms) {
     setPiece(r);
     buildFeatures(r);
     let kinds = [['crate', 3], ['console', 1.4], ['husk', 1]];
-    if (defId !== 'outpost') kinds.push(['tank', 1]);
+    if (defId !== 'outpost') kinds.push(['tank', organic || skin === 'moons' ? 2 : 1]);
     if (r.type === 'combat') { kinds.push(['pillar', 1.8], ['barrier', 2.0], ['bulkhead', 1.7], ['glass', 1.1], ['grate', 1.3]); scatterProps(r, 5 + Math.floor(r.w * r.d / 260), kinds); }
     else if (r.type === 'boss') {
+      if (r.bossKind === 'phantom') { // a maze of sight breakers: long slabs staggered on a loose grid, columns between them
+        for (let gx = -1.5; gx <= 1.5; gx++) for (let gz = -1; gz <= 1; gz++) {
+          const x = r.cx + gx * r.w * 0.22 + propRng.range(-3, 3), z = r.cz + gz * r.d * 0.27 + propRng.range(-3, 3); if (!inRoomMargin(r, x, z, 8)) continue;
+          if (freeAt(r, x, z, 6, 0.5)) addProp(r, 'bulkhead', x, z); else if (freeAt(r, x, z, 1.6, 2)) addProp(r, 'pillar', x, z);
+        }
+        for (let i = 0; i < 60; i++) { const x = propRng.range(r.minX + 8, r.maxX - 8), z = propRng.range(r.minZ + 8, r.maxZ - 8); if (inRoomMargin(r, x, z, 6) && freeAt(r, x, z, 1.6, 4)) addProp(r, 'pillar', x, z); }
+        scatterProps(r, 4, [['crate', 2], ['barrier', 2]]); continue;
+      }
+      if (PATH_BOSS.has(r.bossKind)) { // open middle for a giant; cover around the rim
+        for (let i = 0; i < 10; i++) { const a = i * 0.6283 + 0.3, x = r.cx + Math.cos(a) * r.w * 0.36, z = r.cz + Math.sin(a) * r.d * 0.36, k = i % 2 ? 'pillar' : 'barrier'; if (inRoomMargin(r, x, z, 5) && freeAt(r, x, z, k === 'pillar' ? 1.6 : 6, 1.5)) addProp(r, k, x, z); }
+        continue;
+      }
       for (const [ox, oz] of [[-17, -17], [17, -17], [-17, 17], [17, 17], [0, -22], [0, 22]]) { const x = r.cx + ox, z = r.cz + oz; if (freeAt(r, x, z, 1.6, 2)) addProp(r, 'pillar', x, z); }
       kinds.push(['barrier', 2.0], ['bulkhead', 1.5], ['glass', 1.0], ['grate', 1.2]); scatterProps(r, 8, kinds);
     }
@@ -1115,11 +1451,11 @@ export function createDungeon(scene, defId, seed) {
 
   // ----- grit pass: sand drifts, rubble, scorch, cracks, tattered banners, broken parapets: the place has been abandoned and weathered -----
   const gritRng = makeRng(baseSeed + 7117);
-  const cSand = C(defId === 'outpost' ? 0xb89a68 : defId === 'bunker' ? 0x8a6a46 : 0x7a6a52), cScorch = [0.03, 0.025, 0.02], cCrack = [0.04, 0.03, 0.025];
-  const BANNER = defId === 'outpost' ? [0x9a3a1c, 0xc89a40] : defId === 'bunker' ? [0x7a2a14, 0x3a2a1c] : [0x8a6a2a, 0x5a2a1a];
+  const cScorch = [0.03, 0.025, 0.02], cCrack = [0.04, 0.03, 0.025];
+  const BANNER = look ? look.banner : defId === 'outpost' ? [0x9a3a1c, 0xc89a40] : defId === 'bunker' ? [0x7a2a14, 0x3a2a1c] : [0x8a6a2a, 0x5a2a1a];
   function dressGrit(r) {
     const B = rb[r.id], L = B.lit, R2 = gritRng, big = r.w >= 28;
-    const clear = (x, z, m) => !inOther(r, x, z, m);
+    const clear = (x, z, m) => { if (r.special) for (const o of r.occupied) if (o.reserve && Math.hypot(o.x - x, o.z - z) < o.r + 2) return false; return !inOther(r, x, z, m); };
     // sand drifts piled against walls, thicker toward corners and wind-side (west/north)
     for (const side of ['N', 'W', 'E', 'S']) {
       const ax = side === 'N' || side === 'S', len = ax ? r.w : r.d, fixed = side === 'N' ? r.minZ : side === 'S' ? r.maxZ : side === 'W' ? r.minX : r.maxX;
@@ -1128,6 +1464,7 @@ export function createDungeon(scene, defId, seed) {
         const u = (ax ? r.minX : r.minZ) + 4 + R2() * (len - 8), px = ax ? u : fixed + inX * 1.2, pz = ax ? fixed + inZ * 1.2 : u;
         if (!clear(px, pz, 3) || nearDoor(r, side, u, 4)) continue;
         const w = 3 + R2() * 6, h = 0.25 + R2() * 0.55, v = 0.85 + R2() * 0.3, d = 1.4 + R2() * 1.6;
+        if (look) { (skin === 'dune' ? outB : L).dome(px - inX * 0.9, -0.05, pz - inZ * 0.9, ax ? w * 0.7 : d * 1.25, h * 1.6 + 0.2, ax ? d * 1.25 : w * 0.7, cSand.map((c) => c * v), cSand.map((c) => Math.min(1, c * v * 1.12)), 10, 3, 0.65); continue; }
         L.box(px + inX * d * 0.2, h / 2, pz + inZ * d * 0.2, ax ? w : d, h, ax ? d : w, C(0xffffff, 1).map((c, k) => cSand[k] * v), 0);
         L.box(px + inX * (d * 0.5 + 0.6), h * 0.3, pz + inZ * (d * 0.5 + 0.6), ax ? w * 0.6 : d * 0.7, h * 0.6, ax ? d * 0.7 : w * 0.6, cSand.map((c) => c * v * 1.08), 0);
       }
@@ -1137,20 +1474,20 @@ export function createDungeon(scene, defId, seed) {
     for (let i = 0; i < nR; i++) {
       const x = r.minX + 5 + R2() * (r.w - 10), z = r.minZ + 5 + R2() * (r.d - 10); if (!clear(x, z, 3)) continue;
       const a = -0.35 + R2() * 0.2, v = 0.9 + R2() * 0.25;
-      L.box(x, 0.026, z, 4 + R2() * 7, 0.03, 0.9 + R2() * 1.2, C(theme.floor, 0.82 + R2() * 0.3), a);
+      if (!organic && skin !== 'moons') L.box(x, 0.026, z, 4 + R2() * 7, 0.03, 0.9 + R2() * 1.2, C(theme.floor, 0.82 + R2() * 0.3), a);
       if (R2() < 0.4) for (let k = 0; k < 3; k++) L.box(x + (R2() - 0.5) * 2.6, 0.2 + R2() * 0.2, z + (R2() - 0.5) * 2.6, 0.4 + R2() * 0.7, 0.35 + R2() * 0.5, 0.4 + R2() * 0.7, C(theme.wall, 0.55 + R2() * 0.3), R2() * 3);
     }
     // blast scorch + cracks on the floor
     const nS = big ? 3 : 1;
     for (let i = 0; i < nS; i++) {
       const x = r.minX + 6 + R2() * (r.w - 12), z = r.minZ + 6 + R2() * (r.d - 12); if (!clear(x, z, 4)) continue;
-      const s = 2.5 + R2() * 3.5; L.box(x, 0.028, z, s, 0.04, s * (0.7 + R2() * 0.5), cScorch, R2() * 3);
-      L.box(x, 0.032, z, s * 0.5, 0.04, s * 0.4, [0.015, 0.012, 0.01], R2() * 3);
+      const s = 2.5 + R2() * 3.5; if (look) { const fc = floorCols[r.id]; L.dome(x, -0.02, z, s * 0.75, 0.07, s * (0.5 + R2() * 0.25), scale3(fc, 0.9), scale3(fc, 0.36), 14, 3, 1); } else L.box(x, 0.028, z, s, 0.04, s * (0.7 + R2() * 0.5), cScorch, R2() * 3);
+      if (!look) L.box(x, 0.032, z, s * 0.5, 0.04, s * 0.4, [0.015, 0.012, 0.01], R2() * 3);
       for (let k = 0; k < 4; k++) { const a = R2() * 6.28; L.box(x + Math.cos(a) * s * 0.9, 0.034, z + Math.sin(a) * s * 0.9, 1.2 + R2() * 2.2, 0.03, 0.1, cCrack, a + 1.57); }
     }
     // tattered banners on the north wall, scorch streaks above them, and broken parapet chunks along the wall tops
     for (let u = r.minX + 8 + R2() * 6; u < r.maxX - 8; u += 14 + R2() * 12) {
-      if (!clear(u, r.minZ, 2.5) || nearDoor(r, 'N', u, 4) || R2() < 0.4) continue;
+      if (!BANNER || !clear(u, r.minZ, 2.5) || nearDoor(r, 'N', u, 4) || R2() < 0.4) continue;
       const bc = C(BANNER[R2() < 0.6 ? 0 : 1], 0.85), h = 3 + R2() * 2.2;
       L.box(u, 5.9, r.minZ + 0.45, 2.2, 0.2, 0.3, cMetal); L.box(u, 5.9 - h / 2, r.minZ + 0.42, 1.7, h, 0.08, bc, 0);
       L.box(u + (R2() - 0.5) * 0.8, 5.9 - h, r.minZ + 0.42, 0.7, 0.9 + R2(), 0.08, bc.map((c) => c * 0.8), 0);
@@ -1159,14 +1496,40 @@ export function createDungeon(scene, defId, seed) {
     for (const side of ['N', 'W', 'E']) {
       const ax = side === 'N', len = ax ? r.w : r.d, fixed = side === 'N' ? r.minZ : side === 'W' ? r.minX : r.maxX;
       for (let u = (ax ? r.minX : r.minZ) + 3; u < (ax ? r.maxX : r.maxZ) - 3; u += 5 + R2() * 7) {
-        if (R2() < 0.55 || nearDoor(r, side, u, 4)) continue;
+        if (organic || R2() < 0.55 || nearDoor(r, side, u, 4)) continue;
         const px = ax ? u : fixed, pz = ax ? fixed : u; if (!clear(px, pz, 2)) continue;
         const h = 0.6 + R2() * 1.1, w = 1 + R2() * 2.4;
         L.box(px, WALL_H + h / 2 - 0.1, pz, ax ? w : 1.1, h, ax ? 1.1 : w, C(theme.wall, 0.8 + R2() * 0.3), R2() * 0.4);
       }
     }
   }
-  for (const r of rooms) { dressWalls(r); dressDoors(r); dressGrit(r); }
+  // floors of the campaign worlds: flat dressing only (never taller than a boot), so the ground reads as rock, ice, tissue or inlaid stone without hiding warnings
+  function dressFloor(r) {
+    const B = rb[r.id], L = B.lit, G = B.glow, R = gritRng, fc = floorCols[r.id], area = r.w * r.d;
+    const spot = (m) => { const x = r.minX + m + R() * (r.w - 2 * m), z = r.minZ + m + R() * (r.d - 2 * m); if (r.special) for (const o of r.occupied) if (o.reserve && Math.hypot(o.x - x, o.z - z) < o.r + 2) return null; return inOther(r, x, z, 2) || inVoid(r, x, z, 1) ? null : [x, z]; };
+    const crack = (n, w, y, col, bat, len = 3) => { const p = spot(6); if (!p) return; let [x, z] = p, a = R() * 6.28; for (let i = 0; i < n; i++) { a += (R() - 0.5) * 1.3; const l = len * (0.6 + R()), nx = x + Math.cos(a) * l, nz = z + Math.sin(a) * l; if (!inRoomMargin(r, nx, nz, 1.5) || inOther(r, nx, nz, 1)) break; bat.box((x + nx) / 2, y, (z + nz) / 2, l + w * 0.5, 0.02, w * (1 - i / n * 0.6), col, -a); x = nx; z = nz; } };
+    if (organic) for (let i = 0; i < area / 210; i++) { const p = spot(6); if (!p) continue; const w = 2.4 + R() * 4.5, v = skin === 'ice' ? 1.1 + R() * 0.4 : 0.72 + R() * 0.5; L.dome(p[0], -0.02, p[1], w, 0.08 + R() * 0.12, w * (0.5 + R() * 0.5), fc, skin === 'ice' && R() < 0.5 ? [(cSand[0] + fc[0]) * 0.5, (cSand[1] + fc[1]) * 0.5, (cSand[2] + fc[2]) * 0.5] : scale3(fc, v), 12, 2, 1); }
+    if (skin === 'ice') for (let i = 0; i < area / 420; i++) crack(5, 0.22, 0.05, [0.3, 0.42, 0.48], L);
+    if (skin === 'hive') { for (let i = 0; i < area / 260; i++) crack(6, 0.7, 0.1, [0.085, 0.04, 0.028], L, 2.6); for (let i = 0; i < area / 330; i++) { const p = spot(5); if (p) { const q = 0.35 + R() * 0.4; L.dome(p[0], 0, p[1], q * 2, 0.25, q * 2, scale3(cRock, 0.5), scale3(cRock, 0.6), 8, 2, 0.8); G.dome(p[0], 0.12, p[1], q, 0.25, q, [0.2, 0.12, 0.01], scale3(cAmber, 0.6), 6, 2); } } }
+    if (skin === 'asteroid') for (let i = 0; i < area / 120; i++) { const p = spot(3); if (p) L.cone(p[0], 0, p[1], 0.25 + R() * 0.6, 0.2 + R() * 0.5, 5, scale3(cRock, 0.5 + R() * 0.4), 0.4, 0, 0, 0.25); }
+    if (skin === 'moons' && r.w > 34 && !r.setpiece && R() < 0.7) { const rad = Math.min(r.w, r.d) * 0.3, n = Math.round(rad * 2); for (let i = 0; i < n; i++) { if (i % 5 === 4) continue; const a = i / n * 6.2832, x = r.cx + Math.cos(a) * rad, z = r.cz + Math.sin(a) * rad; if (!inOther(r, x, z, 1) && inRoomMargin(r, x, z, 1)) G.box(x, 0.03, z, 6.2832 * rad / n * 0.8, 0.03, 0.22, scale3(cTrim, 0.3), -a + Math.PI / 2); } }
+  }
+  for (const r of rooms) { dressWalls(r); dressDoors(r); dressGrit(r); if (look) dressFloor(r); }
+
+  // ----- the land around the rooms (planets): one ground plane plus dunes / ice hills / growths, all in one mesh -----
+  if (look && look.sky === 'ground') {
+    const oR = makeRng(baseSeed + 909), g = C(look.ground), W = bounds.maxX - bounds.minX + 320, D = bounds.maxZ - bounds.minZ + 320, mx = (bounds.minX + bounds.maxX) / 2, mz = (bounds.minZ + bounds.maxZ) / 2;
+    outB.box(mx, -0.7, mz, W, 0.5, D, scale3(g, 0.8));
+    const gapAt = (x, z) => { let d = 1e9; for (const f of floors) d = Math.min(d, Math.hypot(Math.max(f.minX - x, 0, x - f.maxX), Math.max(f.minZ - z, 0, z - f.maxZ))); return d; };
+    for (let i = 0, n = 0; i < 900 && n < 150; i++) {
+      const x = oR.range(bounds.minX - 70, bounds.maxX + 70), z = oR.range(bounds.minZ - 70, bounds.maxZ + 70), d = gapAt(x, z) - 3; if (d < 3) continue; n++;
+      const v = 0.8 + oR() * 0.4, c = scale3(g, v), k = oR(), w = Math.min(d, 5 + oR() * 20);
+      if (skin === 'dune') outB.dome(x, -0.6, z, w, Math.min(w * 0.3, 1 + oR() * 5), w * (0.5 + oR() * 0.4), scale3(c, 0.85), scale3(c, 1.15), 16, 4, 0.55);
+      else if (skin === 'ice') { if (k < 0.55) outB.dome(x, -0.6, z, w, Math.min(w * 0.3, 1 + oR() * 4), w * (0.6 + oR() * 0.4), c, scale3(c, 1.15), 14, 3, 0.6); else for (let q = 0; q < 4; q++) { const b = Math.min(w * 0.4, 3.4) * (1 - q * 0.17); outB.cone(x + (oR() - 0.5) * w, -0.5, z + (oR() - 0.5) * w, b, b * (1.3 + oR() * 1.8), 5, scale3(c, 0.7 + oR() * 0.3), 0.3, (oR() - 0.5) * b, (oR() - 0.5) * b, 0.15); } }
+      else if (k < 0.6) outB.dome(x, -0.6, z, w * 0.8, Math.min(w * 0.4, 1.5 + oR() * 5), w * (0.5 + oR() * 0.3), scale3(c, 0.8), scale3(c, 1.25), 12, 3, 0.5);
+      else { const h = 5 + oR() * 7, b = Math.min(w * 0.6, 2 + oR() * 3); outB.cone(x, -0.5, z, 1.3, h, 6, scale3(cRock, 0.6), 0.6, 0, 0, 0.1); outB.dome(x, h - 1.2, z, b, 1.6 + oR(), b, scale3(cRock, 0.55), scale3(cBone, 0.7), 9, 3); }
+    }
+  }
 
   // ----- bucket the solids -----
   const nbx = Math.ceil((bounds.maxX - bounds.minX) / BUCKET) + 1, nbz = Math.ceil((bounds.maxZ - bounds.minZ) / BUCKET) + 1;
@@ -1183,7 +1546,7 @@ export function createDungeon(scene, defId, seed) {
   const disposables = [];
   const addMesh = (b, mat) => { const m = b.mesh(mat); if (m) { root.add(m); disposables.push(m.geometry); } return m; };
   for (const B of rb) { addMesh(B.lit, litMat); addMesh(B.glow, glowMat); }
-  addMesh(flick, flickMat);
+  addMesh(flick, flickMat); addMesh(outB, outMat);
   { const gm = addMesh(glassB, glassMat); if (gm) gm.renderOrder = 2; }
   // per-room destructible meshes (rebuilt from the surviving props whenever one is destroyed)
   const dMats = { lit: litMat, glow: glowMat, flick: flickMat, glass: glassMat };
@@ -1205,15 +1568,8 @@ export function createDungeon(scene, defId, seed) {
   const fightRng = makeRng(baseSeed + 777);
   const lootRng = makeRng(baseSeed + 31337);
   let nextId = 1;
-  const tierFor = (depth, kind) => def.lootTierBase + Math.floor(depth / 3) + (kind === 'cache' ? 1 : kind === 'vault' ? 2 : 0);
+  const tierFor = (depth, kind) => def.lootTierBase + Math.floor(depth / 3) + (kind === 'cache' ? 1 : kind === 'vault' || kind === 'depot' ? 2 : 0);
 
-  const spawn = { x: s0.cx, z: s0.cz + 2 };
-  s0.occupied.push({ x: s0.cx, z: s0.cz, r: 6, reserve: true });
-  const exitPads = [{ x: s0.cx, z: s0.cz - 8, r: 3.2, roomId: s0.id }];
-  s0.occupied.push({ x: exitPads[0].x, z: exitPads[0].z, r: 5, reserve: true });
-  const lootNodes = [];
-  const repairNodes = [];
-  const lootRooms = rooms.filter((r) => r.type === 'loot');
 
   // entry door (toward lowest depth neighbour)
   for (const r of rooms) {
@@ -1222,10 +1578,36 @@ export function createDungeon(scene, defId, seed) {
     r.entry = best ? { x: best.x, z: best.z } : { x: r.cx, z: r.cz };
   }
 
+  let reachNear = null; const canReach = (x, z) => { if (!reachNear) floodMap(); return reachNear({ x, z }, 1.7); };
   // waves
+  function placeUnit(r, kind, wv, used) {
+      const farD = Math.max(r.w, r.d) * 0.42;
+      const m = kind === 'turret' ? 3.5 : 5;
+      // garrison (first wave): wait on the far side of the room, tucked behind pillars / crates / barriers
+      if (wv === 0 && kind !== 'turret' && r.occupied && r.occupied.length && fightRng() < 0.75) {
+        for (let i = 0; i < 36; i++) {
+          const o = r.occupied[Math.floor(fightRng() * r.occupied.length)];
+          const ex = o.x - r.entry.x, ez = o.z - r.entry.z, el = Math.hypot(ex, ez) || 1; if (el < farD) continue;
+          const off = o.r + 2.4 + fightRng() * 1.5, x = o.x + ex / el * off + (fightRng() - 0.5) * 3, z = o.z + ez / el * off + (fightRng() - 0.5) * 3;
+          if (x < r.minX + m || x > r.maxX - m || z < r.minZ + m || z > r.maxZ - m || inOther(r, x, z, 1) || !freeAt(r, x, z, 1.8, 0.5) || !canReach(x, z)) continue;
+          let ok = true; for (const u of used) if ((u.x - x) ** 2 + (u.z - z) ** 2 < 9) { ok = false; break; }
+          if (ok) { used.push({ x, z }); return { x, z }; }
+        }
+      }
+      for (let i = 0; i < 40; i++) {
+        const x = fightRng.range(r.minX + m, r.maxX - m), z = fightRng.range(r.minZ + m, r.maxZ - m);
+        if (Math.hypot(x - r.entry.x, z - r.entry.z) < (wv === 0 ? Math.max(16, farD) : 16) + (i > 30 ? -8 : 0)) continue;
+        if (inOther(r, x, z, 1) || !freeAt(r, x, z, 1.8, 0.5) || !canReach(x, z)) continue;
+        let ok = true; for (const u of used) if ((u.x - x) ** 2 + (u.z - z) ** 2 < 6) { ok = false; break; }
+        if (ok) { used.push({ x, z }); return { x, z }; }
+      }
+      let x = r.cx, z = r.cz;
+      for (let i = 0; i < 80; i++) { const tx = r.cx + fightRng.range(-r.w / 2 + 3, r.w / 2 - 3), tz = r.cz + fightRng.range(-r.d / 2 + 3, r.d / 2 - 3); x = tx; z = tz; if (!inOther(r, tx, tz, 1) && freeAt(r, tx, tz, 2.2, 0.5)) break; }
+      used.push({ x, z }); return { x, z };
+  }
   function genWaves(r) {
     const eff = r.depth + spec.effOff;
-    const pool = Object.keys(ENEMY_KINDS).filter((k) => k !== 'boss' && (ENEMY_KINDS[k].cost <= spec.maxCost || (ENEMY_KINDS[k].big && spec.maxCost >= 7)) && ENEMY_KINDS[k].minDepth <= eff);
+    const pool = Object.keys(ENEMY_KINDS).filter((k) => k !== 'boss' && ENEMY_KINDS[k].minDepth < 90 && (ENEMY_KINDS[k].cost <= spec.maxCost || (ENEMY_KINDS[k].big && spec.maxCost >= 7)) && ENEMY_KINDS[k].minDepth <= eff);
     const caps = { turret: 3, heavy: 2, sniper: 2, artillery: 2, spitter: 3, charger: 4, ravager: 4, gorger: 3, bonecaster: 2, brute: 2, titan: 1, asc_tempest: 3, asc_veil: 2, asc_nova: 2 };
     // faction mix: each room has a dominant faction and sometimes a minor second one
     const FAC = (k) => ENEMY_KINDS[k].faction || 'machine';
@@ -1244,32 +1626,7 @@ export function createDungeon(scene, defId, seed) {
     else if (defId === 'bunker') nWaves = r.depth >= 3 && fightRng() < 0.5 ? 3 : 2;
     else nWaves = r.depth >= 4 || fightRng() < 0.4 ? 3 : 2;
     const waves = [];
-    const used = [];
-    const farD = Math.max(r.w, r.d) * 0.42;
-    const posFor = (kind, wv) => {
-      const m = kind === 'turret' ? 3.5 : 5;
-      // garrison (first wave): wait on the far side of the room, tucked behind pillars / crates / barriers
-      if (wv === 0 && kind !== 'turret' && r.occupied && r.occupied.length && fightRng() < 0.75) {
-        for (let i = 0; i < 36; i++) {
-          const o = r.occupied[Math.floor(fightRng() * r.occupied.length)];
-          const ex = o.x - r.entry.x, ez = o.z - r.entry.z, el = Math.hypot(ex, ez) || 1; if (el < farD) continue;
-          const off = o.r + 2.4 + fightRng() * 1.5, x = o.x + ex / el * off + (fightRng() - 0.5) * 3, z = o.z + ez / el * off + (fightRng() - 0.5) * 3;
-          if (x < r.minX + m || x > r.maxX - m || z < r.minZ + m || z > r.maxZ - m || inOther(r, x, z, 1) || !freeAt(r, x, z, 1.8, 0.5)) continue;
-          let ok = true; for (const u of used) if ((u.x - x) ** 2 + (u.z - z) ** 2 < 9) { ok = false; break; }
-          if (ok) { used.push({ x, z }); return { x, z }; }
-        }
-      }
-      for (let i = 0; i < 40; i++) {
-        const x = fightRng.range(r.minX + m, r.maxX - m), z = fightRng.range(r.minZ + m, r.maxZ - m);
-        if (Math.hypot(x - r.entry.x, z - r.entry.z) < (wv === 0 ? Math.max(16, farD) : 16) + (i > 30 ? -8 : 0)) continue;
-        if (inOther(r, x, z, 1) || !freeAt(r, x, z, 1.8, 0.5)) continue;
-        let ok = true; for (const u of used) if ((u.x - x) ** 2 + (u.z - z) ** 2 < 6) { ok = false; break; }
-        if (ok) { used.push({ x, z }); return { x, z }; }
-      }
-      let x = r.cx, z = r.cz;
-      for (let i = 0; i < 80; i++) { const tx = r.cx + fightRng.range(-r.w / 2 + 3, r.w / 2 - 3), tz = r.cz + fightRng.range(-r.d / 2 + 3, r.d / 2 - 3); x = tx; z = tz; if (!inOther(r, tx, tz, 1) && freeAt(r, tx, tz, 2.2, 0.5)) break; }
-      used.push({ x, z }); return { x, z };
-    };
+    const used = [], posFor = (kind, w) => placeUnit(r, kind, w, used);
     for (let w = 0; w < nWaves; w++) {
       used.length = 0;
       let budget = (spec.base + r.depth * spec.perDepth) * (1 + w * 0.15) * (nWaves === 1 ? 1.15 : 1) * (0.8 + r.w * r.d / 6000) * (r.depth <= 1 ? 0.5 : r.depth === 2 ? 0.75 : 1);   // gentle start: half in the first area, 3/4 in the second
@@ -1303,7 +1660,7 @@ export function createDungeon(scene, defId, seed) {
       let p = null;
       for (let i = 0; i < 40 && !p; i++) {
         const x = fightRng.range(r.minX + 5, r.maxX - 5), z = fightRng.range(r.minZ + 5, r.maxZ - 5);
-        if (Math.hypot(x - away.x, z - away.z) < 10 || Math.hypot(x - r.entry.x, z - r.entry.z) < 14 || inOther(r, x, z, 1) || !freeAt(r, x, z, 1.8, 0.5)) continue;
+        if (Math.hypot(x - away.x, z - away.z) < 10 || Math.hypot(x - r.entry.x, z - r.entry.z) < 14 || inOther(r, x, z, 1) || !freeAt(r, x, z, 1.8, 0.5) || !canReach(x, z)) continue;
         p = { x, z };
       }
       for (let i = 0; i < 80 && !p; i++) { const x = r.cx + fightRng.range(-r.w / 2 + 3, r.w / 2 - 3), z = r.cz + fightRng.range(-r.d / 2 + 3, r.d / 2 - 3); if (!inOther(r, x, z, 1) && freeAt(r, x, z, 2.2, 0.5)) p = { x, z }; }
@@ -1313,26 +1670,121 @@ export function createDungeon(scene, defId, seed) {
     return [wave];
   }
   const used0 = [];
-  for (const r of rooms) {
+  // ----- campaign fights: exact head counts, composition from the difficulty (0..100) and the world's faction weights -----
+  const CAPS = { turret: 3, heavy: 2, sniper: 2, artillery: 2, spitter: 3, charger: 4, ravager: 5, gorger: 3, bonecaster: 2, brute: 2, asc_tempest: 3, asc_veil: 2, asc_nova: 2 };
+  const roomDiff = (r) => Math.max(0, Math.min(100, mission.difficulty + (r.prog - 0.45) * 14));
+  // difficulty -> depth of the free-play dungeons (0 = first rooms, 50 = middle of the bunker, 100 = far end of the station)
+  const effOf = (d) => (d < 50 ? d / 50 * 3.2 : 3.2 + (d - 50) / 50 * 5.8), maxCostOf = (d) => (d < 12 ? 3 : d < 34 ? 4 : d < 58 ? 5 : d < 72 ? 6 : 7), meanCostOf = (d) => 1.5 + d * 0.021;
+  function pickUnits(n, d, small) { // n kinds whose total threat follows the difficulty
+    const eff = effOf(d), mc = small ? Math.min(4, maxCostOf(d)) : maxCostOf(d), pool = Object.keys(ENEMY_KINDS).filter((k) => { const K = ENEMY_KINDS[k]; return K.cost <= mc && K.minDepth <= eff && !K.big && !K.boss; });
+    const FAC = (k) => ENEMY_KINDS[k].faction || 'machine', W = mission.fac || { machine: 0.6, beast: 0.25, ascendant: 0.15 };
+    const pickFac = (not) => { let t = 0; for (const f in W) if (f !== not && pool.some((k) => FAC(k) === f)) t += W[f]; let q = fightRng() * t; for (const f in W) if (f !== not && pool.some((k) => FAC(k) === f) && (q -= W[f]) <= 0) return f; return 'machine'; };
+    const dom = pickFac(null), sec = fightRng() < 0.2 + d * 0.004 ? pickFac(dom) : null, counts = {}, out = [];
+    let budget = n * meanCostOf(d) * (dom === 'machine' ? 1 : 1.2) * (small ? 0.8 : 1);
+    for (let i = 0; i < n; i++) {
+      const left = n - i, room = budget - (left - 1), avg = Math.max(1, budget / left), want = sec && fightRng() < 0.28 ? sec : dom;
+      let opts = pool.filter((k) => ENEMY_KINDS[k].cost <= Math.max(1, room) && (counts[k] || 0) < (CAPS[k] || 99)); if (!opts.length) opts = ['drone'];
+      const sub = opts.filter((k) => FAC(k) === want); if (sub.length) opts = sub;
+      let tw = 0; const ws = opts.map((k) => { const x = (ENEMY_KINDS[k].cost - avg) / 1.7, w = (0.12 + Math.exp(-x * x)) * (counts[k] ? 0.75 : 1.25) * (k === 'turret' ? 0.6 : 1); tw += w; return w; });
+      let q = fightRng() * tw, kind = opts[0]; for (let j = 0; j < opts.length; j++) if ((q -= ws[j]) <= 0) { kind = opts[j]; break; }
+      counts[kind] = (counts[kind] || 0) + 1; budget -= ENEMY_KINDS[kind].cost; out.push(kind);
+    }
+    return out;
+  }
+  const r1 = (v) => Math.round(v * 10) / 10;
+  function missionWaves(r, n) {
+    const d = roomDiff(r), per = 3.6 + d * 0.018, nw = Math.max(Math.ceil(n / 13), Math.min(d < 18 ? 2 : d < 60 ? 3 : 4, Math.max(1, Math.round(n / per)))), waves = [];
+    for (let w = 0, left = n; w < nw; w++) { const c = w === nw - 1 ? left : Math.max(1, Math.floor(left / (nw - w))), used = []; left -= c; waves.push(pickUnits(c, d).map((kind) => { const p = placeUnit(r, kind, w, used); return { kind, x: r1(p.x), z: r1(p.z) }; })); }
+    if (d >= 65 && nw > 1 && mission.boss !== 'titan' && fightRng() < 0.05 + (mission.fac ? mission.fac.beast * 0.2 : 0)) waves[nw - 1][0].kind = 'titan';   // rare brute, never in the opening wave
+    return waves.filter((w) => w.length);
+  }
+  function missionBossWave(r, adds) {
+    const big = PATH_BOSS.has(r.bossKind) && r.bossKind !== 'phantom', rad = big ? 7 : 4.5, used = [], out = [];
+    let p = null; for (let i = 0; i < 200 && !p; i++) { const k = Math.sqrt(i / 200) * 0.36, a = i * 2.4, x = r.cx - (r.entry.x - r.cx) * 0.3 + Math.cos(a) * k * r.w, z = r.cz - (r.entry.z - r.cz) * 0.3 + Math.sin(a) * k * r.d; if (inRoomMargin(r, x, z, rad + 2) && freeAt(r, x, z, i < 120 ? rad : rad * 0.6, 0.5)) p = { x, z }; }
+    if (!p) p = { x: r.cx, z: r.cz };
+    out.push({ kind: r.bossKind, x: r1(p.x), z: r1(p.z), opts: { stage: r.bossStage } }); used.push(p);
+    const turrets = Math.min(3, r.bossKind === 'phantom' ? Math.ceil(adds * 0.4) : Math.floor(adds * 0.25)), kinds = pickUnits(adds - turrets, roomDiff(r), true).map((k) => (k === 'turret' ? 'trooper' : k));
+    for (let i = 0; i < turrets; i++) kinds.unshift('turret');
+    for (const kind of kinds) { const q = placeUnit(r, kind, 1, used); out.push({ kind, x: r1(q.x), z: r1(q.z) }); }
+    return [out];
+  }
+  if (mission) {
+    const bs = rooms.filter((r) => r.type === 'boss'), cs = rooms.filter((r) => r.type === 'combat'), P = missionPlaced(mission);
+    let left = P - bs.length;
+    const each = bs.length ? (cs.length ? Math.min(mission.actBoss ? 8 : 5, Math.max(1, Math.round(P * (bs.length > 1 ? 0.13 : 0.17))), Math.max(0, Math.floor((left - cs.length * 2) / bs.length))) : 0) : 0;
+    const share = bs.map(() => each); left -= each * bs.length; if (!cs.length) for (let i = 0; left > 0; i++, left--) share[i % share.length]++;
+    bs.forEach((r, i) => { r.fight = { waves: missionBossWave(r, share[i]), wave: 0 }; });
+    // the rest by room size, a little heavier toward the end
+    const w = cs.map((r) => (0.7 + 0.6 * r.prog) * Math.sqrt(r.w * r.d) * (0.88 + fightRng() * 0.24)), tot = w.reduce((a, b) => a + b, 0), n = w.map((v) => Math.max(1, Math.floor(v / tot * left)));
+    let rest = left - n.reduce((a, b) => a + b, 0); for (let i = cs.length - 1; rest && cs.length; i = (i + cs.length - 1) % cs.length) { if (rest > 0) { n[i]++; rest--; } else if (n[i] > 1) { n[i]--; rest++; } else if (n.every((v) => v <= 1)) break; }
+    cs.forEach((r, i) => { r.fight = { waves: missionWaves(r, n[i]), wave: 0 }; });
+  } else for (const r of rooms) {
     if (r.type === 'combat') r.fight = { waves: genWaves(r), wave: 0 };
     else if (r.type === 'boss') r.fight = { waves: genBossWave(r), wave: 0 };
   }
+  let placed = 0; for (const r of rooms) if (r.fight) for (const w of r.fight.waves) placed += w.length;
 
   // ----- dynamic objects -----
   const dyn = new THREE.Group(); dyn.name = 'dungeon-dyn'; scene.add(dyn);
-  const mats = [litMat, glowMat, flickMat, glassMat];
+  const mats = [litMat, glowMat, flickMat, glassMat, outMat];
   const geoms = disposables;
   const unitBox = new THREE.BoxGeometry(1, 1, 1); geoms.push(unitBox);
   // loot / repair meshes
-  const kindCol = { crate: 0x3ad0ff, cache: 0xc070ff, vault: 0xffa830 };
+  const kindCol = { crate: 0x3ad0ff, cache: 0xc070ff, vault: 0xffa830, depot: 0xffd880 };
   const beaconMats = {};
   for (const k in kindCol) { beaconMats[k] = new THREE.MeshBasicMaterial({ color: kindCol[k], transparent: true, opacity: 0.3, depthWrite: false, blending: THREE.AdditiveBlending }); mats.push(beaconMats[k]); }
-  const bodyMat = { crate: new THREE.MeshLambertMaterial({ color: 0x4b5666 }), cache: new THREE.MeshLambertMaterial({ color: 0x57406e }), vault: new THREE.MeshLambertMaterial({ color: 0x6e5a36 }) };
+  const bodyMat = { crate: new THREE.MeshLambertMaterial({ color: 0x4b5666 }), cache: new THREE.MeshLambertMaterial({ color: 0x57406e }), vault: new THREE.MeshLambertMaterial({ color: 0x6e5a36 }), depot: new THREE.MeshLambertMaterial({ color: 0x7a6844 }) };
+  for (const k in beaconMats) patchBeam(beaconMats[k], 16);
   const accMat = {}; for (const k in kindCol) { accMat[k] = new THREE.MeshBasicMaterial({ color: kindCol[k] }); mats.push(accMat[k]); mats.push(bodyMat[k]); }
   const dimMat = new THREE.MeshBasicMaterial({ color: 0x2a2f38 }); mats.push(dimMat);
   const beaconGeo = new THREE.BoxGeometry(0.35, 16, 0.35); beaconGeo.translate(0, 8, 0); geoms.push(beaconGeo);
   const animNodes = [];
+  const BRASS = [0.19, 0.115, 0.042], BRASS2 = [0.32, 0.2, 0.08], IRON = [0.05, 0.047, 0.045], HAZ = [0.6, 0.42, 0.05];
+  const partMesh = (b, mat, parent) => { const m = b.mesh(mat); if (m) { geoms.push(m.geometry); parent.add(m); } return m; };
+  const tintMat = (hex, k = 1) => { const m = new THREE.MeshBasicMaterial({ vertexColors: true }); m.color.setHex(hex).multiplyScalar(k); mats.push(m); return m; };
+  // wide soft column of light over the important finds
+  function bigBeam(hex, op, parent, w = 1.3) {
+    const g = new THREE.BoxGeometry(w, 26, w); g.translate(0, 13, 0); geoms.push(g);
+    const m = new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: op, depthWrite: false, blending: THREE.AdditiveBlending }); patchBeam(m, 26); mats.push(m);
+    const b = new THREE.Mesh(g, m); parent.add(b); return b;
+  }
+  // depot: a sealed armoury container. The player opens it from the lit plate in front; two blast doors slide apart
+  function makeDepot(node) {
+    const grp = new THREE.Group(), L = new Batch(), G = new Batch(), body = [0.11, 0.1, 0.075], z0 = -4.65;
+    L.box(0, 0.35, z0, 11.4, 0.7, 6, IRON); L.box(0, 2.9, z0, 10.6, 4.4, 5, body); L.box(0, 5.35, z0, 11, 0.5, 5.4, BRASS); L.box(0, 5.8, z0, 7, 0.5, 2.6, scale3(body, 0.8));
+    for (const x of [-5.2, -2.9, 2.9, 5.2]) L.box(x, 2.9, z0, 0.5, 4.8, 5.7, BRASS); for (const x of [-4.05, 4.05]) { L.box(x, 3, -2.1, 1.7, 2.6, 0.3, scale3(body, 1.4)); for (let i = 0; i < 3; i++) G.box(x, 2.3 + i * 0.7, -1.92, 1.2, 0.16, 0.06, [0.55, 0.36, 0.12]); }
+    for (const x of [-4, 4]) { L.cone(x, 5.6, z0, 0.6, 0.9, 6, BRASS2, 0.7); G.cone(x, 6.4, z0, 0.42, 0.5, 6, [0.9, 0.55, 0.18], 0.6); }
+    L.box(0, 2.6, -2.35, 5.2, 4, 0.2, [0.03, 0.02, 0.01]); G.box(0, 2.4, -2.2, 4.8, 3.4, 0.1, [0.9, 0.5, 0.14]);
+    for (let i = 0; i < 9; i++) G.box(-4.6 + i * 1.15, 5.36, -1.9, 0.56, 0.4, 0.06, i & 1 ? HAZ : [0.08, 0.08, 0.08]);
+    L.box(0, 0.04, 0, 5.6, 0.08, 3.4, IRON); for (const [x, z, w, d] of [[0, 1.6, 5.6, 0.22], [0, -1.6, 5.6, 0.22], [-2.7, 0, 0.22, 3.4], [2.7, 0, 0.22, 3.4]]) G.box(x, 0.1, z, w, 0.05, d, [0.7, 0.44, 0.14]);
+    partMesh(L, litMat, grp); const gm = tintMat(0xffffff); partMesh(G, gm, grp);
+    node._doors = [-1, 1].map((q) => { const d = new THREE.Group(), l = new Batch(), g = new Batch(); l.box(0, 2.5, 0, 2.5, 3.9, 0.4, [0.14, 0.12, 0.085]); l.box(-q * 1.05, 2.5, 0.12, 0.35, 3.9, 0.4, BRASS2); for (let i = 0; i < 3; i++) l.box(0, 1.3 + i * 1.2, 0.2, 2, 0.28, 0.25, BRASS); g.box(-q * 1.14, 2.5, 0.36, 0.1, 1.5, 0.06, [0.9, 0.5, 0.16]); partMesh(l, litMat, d); partMesh(g, gm, d); d.position.set(q * 1.26, 0, -1.95); grp.add(d); return d; });
+    node._beacon = bigBeam(kindCol.depot, 0.3, grp); node._gm = gm; node._anim = 0; node.mesh = grp; grp.position.set(node.x, 0, node.z); dyn.add(grp); return node;
+  }
+  const FUEL_COL = 0xff58c0;
+  function makeFuel(node) {
+    const grp = new THREE.Group(), L = new Batch(), G = new Batch(), can = new THREE.Group(), cl = new Batch(), cg = new Batch(), gm = tintMat(0xffffff);
+    L.cone(0, 0, 0, 2.3, 0.35, 8, IRON, 0.92); L.cone(0, 0.35, 0, 1.6, 0.5, 8, BRASS, 0.85); for (let i = 0; i < 4; i++) { const a = i * 1.5708 + 0.785, c = Math.cos(a), q = Math.sin(a); L.tube([[c * 1.7, 0.2, q * 1.7, 0.2], [c * 1.75, 1.6, q * 1.75, 0.17], [c * 1.1, 2.4, q * 1.1, 0.12]], BRASS, BRASS2); G.box(c * 2.9, 0.06, q * 2.9, 1.6, 0.05, 0.28, [0.8, 0.16, 0.48], -a + Math.PI / 2); }
+    cl.cone(0, 0, 0, 0.95, 0.5, 8, BRASS2, 0.95); cl.cone(0, 2.7, 0, 0.9, 0.55, 8, BRASS2, 0.7); cl.box(0, 3.4, 0, 0.9, 0.18, 0.2, BRASS2); for (let i = 0; i < 4; i++) { const a = i * 1.5708; cl.box(Math.cos(a) * 0.86, 1.6, Math.sin(a) * 0.86, 0.16, 2.4, 0.16, BRASS); }
+    cg.cone(0, 0.5, 0, 0.74, 2.2, 8, [0.85, 0.16, 0.5], 1, 0, 0, 0, 0.35); cg.cone(0, 1.45, 0, 0.8, 0.22, 8, [1, 0.6, 0.82], 1);
+    partMesh(L, litMat, grp); partMesh(G, gm, grp); partMesh(cl, litMat, can); partMesh(cg, gm, can); can.position.y = 0.9; can.scale.setScalar(1.15); grp.add(can);
+    node._can = can; node._gm = gm; node._beacon = bigBeam(FUEL_COL, 0.34, grp); node._anim = 0; node.mesh = grp; grp.position.set(node.x, 0, node.z); dyn.add(grp);
+  }
+  // mech port: a cradle that holds a dormant mech; its arms swing away when the mech is claimed
+  function makePort(p) {
+    const grp = new THREE.Group(), L = new Batch(), G = new Batch(), gm = tintMat(0x8fe8ff), st = [0.085, 0.083, 0.08];
+    L.cone(0, 0, 0, 4.4, 0.12, 10, IRON, 0.98); for (let i = 0; i < 10; i++) { const a = i * 0.6283; if (Math.sin(a) > -0.75) G.box(Math.cos(a) * 3.9, 0.15, Math.sin(a) * 3.9, 1.5, 0.05, 0.22, [0.45, 0.48, 0.5], -a + Math.PI / 2); }
+    L.box(0, 3.4, -4.9, 7.6, 6.8, 1.2, scale3(st, 0.8)); for (let i = 0; i < 4; i++) L.box(0, 1 + i * 1.7, -4.2, 5.4, 0.3, 0.3, BRASS);
+    for (const q of [-1, 1]) { L.box(q * 4.6, 4.2, -3.6, 1.7, 8.4, 2.8, st); L.box(q * 4.6, 0.4, -3.6, 2.2, 0.8, 3.3, BRASS); L.box(q * 4.6, 8.5, -3.6, 2, 0.4, 3.1, BRASS2); G.box(q * 4.6, 5, -2.16, 0.3, 4.6, 0.06, [0.6, 0.66, 0.7]); L.tube([[q * 4.4, 8, -3.4, 0.3], [q * 2.4, 9.3, -3.2, 0.28], [0, 9.6, -3.2, 0.28]], BRASS2); }
+    L.box(0, 9.3, -3.4, 2.4, 0.8, 1.4, st); G.box(0, 8.85, -3.1, 1.8, 0.12, 0.8, [1, 1, 1]);
+    partMesh(L, litMat, grp); partMesh(G, gm, grp);
+    p._arms = [-1, 1].map((q) => { const a = new THREE.Group(), l = new Batch(); l.box(-q * 1.1, 0, 0.9, 0.5, 0.6, 2.6, BRASS2); l.box(-q * 1.5, 0, 2.1, 1.1, 0.9, 0.5, IRON); partMesh(l, litMat, a); a.position.set(q * 4.5, 4.4, -2.4); grp.add(a); return a; });
+    p._gm = gm; p._beacon = bigBeam(0x8fe8ff, 0.22, grp); p._beacon.position.z = -4.9; p._anim = 0; p.mesh = grp; grp.position.set(p.x, 0, p.z); dyn.add(grp);
+  }
+  for (const n of fuelNodes) makeFuel(n);
+  if (mechPort) makePort(mechPort);
   function makeLoot(node) {
+    if (node.kind === 'depot') return makeDepot(node);
     const k = node.kind; const s = k === 'vault' ? 2.6 : k === 'cache' ? 2.1 : 1.7;
     const grp = new THREE.Group();
     const body = new THREE.Mesh(unitBox, bodyMat[k]); body.scale.set(s * 1.3, s * 0.7, s); body.position.y = s * 0.35; grp.add(body);
@@ -1347,8 +1799,8 @@ export function createDungeon(scene, defId, seed) {
     node.mesh = grp; node._pivot = pivot; node._beacon = beacon; node._stripe = stripe; node._anim = 0;
     return node;
   }
-  function addLoot(r, kind, x, z) {
-    { // nudge out of any prop the spot search could not avoid in a crowded room
+  function addLoot(r, kind, x, z, minRarity = kind === 'depot' ? 2 : 0) {
+    if (kind !== 'depot') { // nudge out of any prop the spot search could not avoid in a crowded room
       const q = { x, z };
       for (let pass = 0; pass < 3; pass++) {
         let moved = false;
@@ -1357,13 +1809,13 @@ export function createDungeon(scene, defId, seed) {
       }
       x = q.x; z = q.z;
     }
-    const node = { id: nextId++, x, z, kind, tier: tierFor(r.depth, kind), taken: false, roomId: r.id };
+    const node = { id: nextId++, x, z, kind, tier: tierFor(r.depth, kind), taken: false, roomId: r.id, minRarity };
     r.occupied.push({ x, z, r: 2 });
     lootNodes.push(node); makeLoot(node); return node;
   }
   const repGeo = new THREE.CylinderGeometry(2.2, 2.4, 0.3, 8); geoms.push(repGeo);
   const repCol = new THREE.MeshBasicMaterial({ color: 0x40ff90 }); const repOff = new THREE.MeshBasicMaterial({ color: 0x2a3a32 }); mats.push(repCol, repOff);
-  const repBeaconMat = new THREE.MeshBasicMaterial({ color: 0x40ff90, transparent: true, opacity: 0.2, depthWrite: false, blending: THREE.AdditiveBlending }); mats.push(repBeaconMat);
+  const repBeaconMat = new THREE.MeshBasicMaterial({ color: 0x40ff90, transparent: true, opacity: 0.2, depthWrite: false, blending: THREE.AdditiveBlending }); patchBeam(repBeaconMat, 16); mats.push(repBeaconMat);
   const repBase = new THREE.MeshLambertMaterial({ color: 0x35403c }); mats.push(repBase);
   function addRepair(r, x, z) {
     const node = { id: nextId++, x, z, used: false, roomId: r.id, pool: 0.75, poolMax: 0.75, phase: 0, prog: 0, armed: true, idleT: 0 };
@@ -1392,17 +1844,30 @@ export function createDungeon(scene, defId, seed) {
   const discGeo = new THREE.CircleGeometry(2.6, 28); discGeo.rotateX(-Math.PI / 2); geoms.push(discGeo);
   const padRingMat = new THREE.MeshBasicMaterial({ color: 0x40b0ff, transparent: true, opacity: 0.95, depthWrite: false }); const padDiscMat = new THREE.MeshBasicMaterial({ color: 0x2070ff, transparent: true, opacity: 0.25, depthWrite: false, blending: THREE.AdditiveBlending }); mats.push(padRingMat, padDiscMat);
   const padBeaconGeo = new THREE.BoxGeometry(0.7, 30, 0.7); padBeaconGeo.translate(0, 15, 0); geoms.push(padBeaconGeo);
-  const padBeaconMat = new THREE.MeshBasicMaterial({ color: 0x50c8ff, transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending }); mats.push(padBeaconMat);
-  const padMeshes = [];
+  const padBeaconMat = new THREE.MeshBasicMaterial({ color: 0x50c8ff, transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending }); patchBeam(padBeaconMat, 30); mats.push(padBeaconMat);
+  const padMeshes = [], padRing2 = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.95, depthWrite: false }); padRing2.color = padRingMat.color; mats.push(padRing2);
+  const PAD_ON = 0x40b0ff, PAD_OFF = 0xff2a18; let padFlash = 0;
+  const lockBars = [];
+  function paintPads(locked) { const c = locked ? PAD_OFF : PAD_ON; padRingMat.color.setHex(c).multiplyScalar(locked ? 0.55 : 1); padDiscMat.color.setHex(locked ? 0x7a1008 : 0x2070ff); padBeaconMat.color.setHex(locked ? 0xff3020 : 0x50c8ff); for (const m of lockBars) m.visible = locked; }
   function addExitPad(p) {
     const grp = new THREE.Group();
-    const ring = new THREE.Mesh(ringGeo, padRingMat); ring.position.y = 0.06; grp.add(ring);
-    const disc = new THREE.Mesh(discGeo, padDiscMat); disc.position.y = 0.05; grp.add(disc);
-    for (let i = 0; i < 4; i++) { const a = new THREE.Mesh(unitBox, padRingMat); const ang = i * Math.PI / 2; a.scale.set(0.3, 0.1, 1.0); a.position.set(Math.cos(ang) * 3.6, 0.08, Math.sin(ang) * 3.6); a.rotation.y = -ang; grp.add(a); }
+    { // the landing pad itself: iron deck, brass rim, four lamp masts, approach marks
+      const L = new Batch(), G = new Batch(), X = new Batch();
+      L.cone(0, 0, 0, 7.2, 0.05, 12, [0.05, 0.048, 0.046], 0.995); L.cone(0, 0.02, 0, 4.4, 0.05, 12, [0.085, 0.08, 0.074], 0.99);
+      for (let i = 0; i < 12; i++) { const a = i * 0.5236; L.box(Math.cos(a) * 6.8, 0.08, Math.sin(a) * 6.8, 3.6, 0.14, 0.5, i & 1 ? BRASS2 : BRASS, -a + Math.PI / 2); }
+      for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { L.box(x * 6, 0.3, z * 6, 1.3, 0.6, 1.3, BRASS); L.box(x * 6, 1.6, z * 6, 0.4, 2.8, 0.4, IRON); G.box(x * 6, 3.2, z * 6, 0.8, 0.6, 0.8, [1, 1, 1]); const a = Math.atan2(z, x); for (let i = 0; i < 2; i++) G.box(Math.cos(a) * (4.9 + i * 0.7), 0.12, Math.sin(a) * (4.9 + i * 0.7), 0.24, 0.04, 1.1 - i * 0.3, [0.8, 0.8, 0.8], -a); }
+      for (const q of [-1, 1]) { G.box(q * 1, 0.12, 0, 0.36, 0.04, 2.6, [0.7, 0.7, 0.7]); } G.box(0, 0.12, 0, 2, 0.04, 0.36, [0.7, 0.7, 0.7]);
+      for (const q of [-1, 1]) X.box(0, 0.5, 0, 8.4, 0.35, 0.5, [1, 1, 1], q * 0.785);
+      partMesh(L, litMat, grp); padRingMat.vertexColors = true; partMesh(G, padRingMat, grp); const x = partMesh(X, padRingMat, grp); x.visible = false; lockBars.push(x);
+    }
+    const ring = new THREE.Mesh(ringGeo, padRing2); ring.position.y = 0.14; grp.add(ring);
+    const disc = new THREE.Mesh(discGeo, padDiscMat); disc.position.y = 0.13; grp.add(disc);
+    for (let i = 0; i < 4; i++) { const a = new THREE.Mesh(unitBox, padRing2); const ang = i * Math.PI / 2; a.scale.set(0.3, 0.1, 1.0); a.position.set(Math.cos(ang) * 3.6, 0.08, Math.sin(ang) * 3.6); a.rotation.y = -ang; grp.add(a); }
     const beam = new THREE.Mesh(padBeaconGeo, padBeaconMat); grp.add(beam);
     grp.position.set(p.x, 0, p.z); dyn.add(grp); padMeshes.push(grp);
   }
-  addExitPad(exitPads[0]);
+  for (const p of exitPads) addExitPad(p);
+  paintPads(!!(exitPads[0] && exitPads[0].locked));
 
   // place initial nodes
   const placeRng = makeRng(baseSeed + 555);
@@ -1412,16 +1877,12 @@ export function createDungeon(scene, defId, seed) {
     if (r.type === 'rest' || r.type === 'exit') {
       const sp = findSpot(r, 2.6, 5, placeRng, 2, { x: r.cx, z: r.cz }, 6); addRepair(r, sp.x, sp.z); repairCount++;
     }
-    if (r.type === 'exit') {
-      const sp = findSpot(r, 3.5, 6, placeRng, 2, { x: r.cx, z: r.cz + 6 }, 4);
-      exitPads.push({ x: sp.x, z: sp.z, r: 3.2, roomId: r.id }); r.occupied.push({ x: sp.x, z: sp.z, r: 4 }); addExitPad(exitPads[exitPads.length - 1]);
-    }
   }
   // loot lives only in loot rooms (and in a vault when a boss falls), always well away from the room's entrance door
   const lootSpot = (r, rad, wm, pad) => {
     let best = null, bd = -1;
     for (let i = 0; i < 60; i++) {
-      const sp = findSpot(r, rad, wm, placeRng, pad);
+      const sp = findSpot(r, rad, wm, placeRng, pad); if (!lootOk(r, sp.x, sp.z) || !canReach(sp.x, sp.z)) continue;
       let d = Math.hypot(sp.x - r.entry.x, sp.z - r.entry.z);
       for (const dd of r.doors) d = Math.min(d, Math.hypot(sp.x - dd.x, sp.z - dd.z) * 1.6);
       if (d >= 14) return sp;
@@ -1429,47 +1890,52 @@ export function createDungeon(scene, defId, seed) {
     }
     return best;
   };
+  const dropLoot = (r, kind, rad, wm, pad) => { const sp = lootSpot(r, rad, wm, pad); if (sp) addLoot(r, kind, sp.x, sp.z); };
+  if (depotAt) addLoot(depotAt.room, 'depot', depotAt.x, depotAt.z);
+  const plain = rooms.some((r) => r.type === 'loot' && !r.spec.length);
   for (const r of rooms) {
-    if (r.type === 'loot') {
-      if (r.vault) {
-        const sp = lootSpot(r, 2.6, 5, 2); addLoot(r, 'vault', sp.x, sp.z);
-        const sp2 = lootSpot(r, 2.1, 5, 1.5); addLoot(r, 'cache', sp2.x, sp2.z);
-      } else {
-        const n = 1 + Math.floor(placeRng() * 2);
-        for (let i = 0; i < n; i++) {
-          const kind = i === 0 && placeRng() < 0.35 ? 'cache' : 'crate';
-          const sp = lootSpot(r, 2, 4.5, 1.5); addLoot(r, kind, sp.x, sp.z);
-        }
-      }
-    }
-  }
-  // extra exit pads in far / deep rooms (outpost >= 2, bunker >= 2, station >= 3 including the start pad)
-  {
-    const want = defId === 'station' ? 3 : 2;
-    const score = (r) => r.depth - (r.type === 'combat' ? 1.5 : 0) + Math.hypot(r.cx - s0.cx, r.cz - s0.cz) * 0.02;
-    for (let relax = 0; relax < 3 && exitPads.length < want; relax++) {
-      const cand = rooms.filter((r) => r !== s0 && r.type !== 'boss' && !exitPads.some((p) => p.roomId === r.id) && (relax >= 1 || !r.vault) && (relax >= 2 || (r.depth >= 1 && Math.hypot(r.cx - s0.cx, r.cz - s0.cz) > 45)))
-        .sort((a, b) => score(b) - score(a));
-      for (const r of cand) {
-        if (exitPads.length >= want) break;
-        const sp = findSpot(r, 3.5, 6, placeRng, 2, { x: r.cx, z: r.cz - 4 }, 6);
-        exitPads.push({ x: sp.x, z: sp.z, r: 3.2, roomId: r.id }); r.occupied.push({ x: sp.x, z: sp.z, r: 4 }); addExitPad(exitPads[exitPads.length - 1]);
-      }
-    }
+    if (r.type !== 'loot' && !(r.spec.length && r.type === 'combat' && !plain)) continue;
+    if (r.vault) { dropLoot(r, 'vault', 2.6, 5, 2); dropLoot(r, 'cache', 2.1, 5, 1.5); continue; }
+    const n = r.spec.length ? 1 : 1 + Math.floor(placeRng() * 2);
+    for (let i = 0; i < n; i++) dropLoot(r, i === 0 && placeRng() < 0.35 ? 'cache' : 'crate', 2, 4.5, 1.5);
   }
   // extra repair stations in loot rooms to reach ~1 per 4.5 rooms
-  for (const r of rooms.filter((x) => x.type === 'loot' && !x.vault)) {
+  for (const r of rooms.filter((x) => x.type === 'loot' && !x.vault && !mission)) {
     if (repairCount >= repairTarget) break;
     const sp = findSpot(r, 2.6, 5, placeRng, 2); addRepair(r, sp.x, sp.z); repairCount++;
+  }
+
+  // campaign maps: quiet rooms first, then fight rooms late on the path (so there is a bay before a boss)
+  if (mission) {
+    const order = rooms.filter((r) => r.type === 'empty' || r.type === 'combat' || r.type === 'exit').sort((a, b) => (a.type === 'empty' ? 0 : a.type === 'combat' ? 1 : 2) - (b.type === 'empty' ? 0 : b.type === 'combat' ? 1 : 2) || b.prog - a.prog);
+    for (const r of order) { if (repairCount >= repairTarget) break; const sp = findSpot(r, 2.6, 5, placeRng, 2); if (!freeAt(r, sp.x, sp.z, 2.4, 0)) continue; addRepair(r, sp.x, sp.z); repairCount++; }
+  }
+  if (strict) {   // rules the player relies on: reroll the map if one is broken
+    if (!exitPads.length || (!lootNodes.length && !(mission && mission.boss)) || lootNodes.some((n) => !lootOk(rooms[n.roomId], n.x, n.z))) return null;
+    if (Math.hypot(exitPads[0].x - spawn.x, exitPads[0].z - spawn.z) < 70) return null;
+    if (mission && placed !== missionPlaced(mission)) return null;
+    if (!allReachable()) return null;
+  }
+  // can a wide mech walk from the start to every pad and every important find? (coarse flood fill; breakable cover counts as blocked)
+  function floodMap() {
+    const S = 1.6, W = Math.ceil((bounds.maxX - bounds.minX) / S) + 1, H = Math.ceil((bounds.maxZ - bounds.minZ) / S) + 1, seen = new Uint8Array(W * H), ix = (x) => Math.round((x - bounds.minX) / S), iz = (z) => Math.round((z - bounds.minZ) / S);
+    const open = (x, z) => { let on = false; for (const f of floors) if (x >= f.minX && x <= f.maxX && z >= f.minZ && z <= f.maxZ) { on = true; break; } if (!on || !pointFree(x, z, 1.8)) return false; for (const r of rooms) if (r.fills && x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ && inVoid(r, x, z, 1.8)) return false; return true; };
+    const q = [iz(spawn.z) * W + ix(spawn.x)]; seen[q[0]] = 1;
+    while (q.length) { const c = q.pop(), x = c % W, z = (c / W) | 0; for (let k = 0; k < 4; k++) { const nx = x + (k === 0 ? 1 : k === 1 ? -1 : 0), nz = z + (k === 2 ? 1 : k === 3 ? -1 : 0), j = nz * W + nx; if (nx < 0 || nz < 0 || nx >= W || nz >= H || seen[j]) continue; if (open(bounds.minX + nx * S, bounds.minZ + nz * S)) { seen[j] = 1; q.push(j); } else seen[j] = 2; } }
+    reachNear = (n, rad) => { const k = Math.ceil(rad / S), cx = ix(n.x), cz = iz(n.z); for (let i = -k; i <= k; i++) for (let j = -k; j <= k; j++) { const x = cx + i, z = cz + j; if (x < 0 || z < 0 || x >= W || z >= H || seen[z * W + x] !== 1) continue; if (Math.hypot(bounds.minX + x * S - n.x, bounds.minZ + z * S - n.z) <= rad) return true; } return false; };
+  }
+  function allReachable() {
+    if (!reachNear) floodMap(); const near = reachNear;
+    return exitPads.every((p) => near(p, 2)) && lootNodes.every((n) => near(n, 3.3)) && fuelNodes.every((n) => near(n, 3.3)) && (!mechPort || near(mechPort, 3)) && repairNodes.every((n) => near(n, 2)) && rooms.every((r) => near({ x: r.cx, z: r.cz }, 11));
   }
 
   // ----- scene atmosphere -----
   const prevFog = scene.fog, prevBg = scene.background;
   scene.background = new THREE.Color(theme.fog);
-  scene.fog = new THREE.Fog(theme.fog, 70, 210);
+  scene.fog = new THREE.Fog(theme.fog, look ? look.fog[0] : 70, look ? look.fog[1] : 210);
   const lights = [];
-  const hemi = new THREE.HemisphereLight(new THREE.Color(theme.light).lerp(new THREE.Color(0xffffff), 0.5), new THREE.Color(theme.fog).lerp(new THREE.Color(theme.wall), 0.4), 1.25); scene.add(hemi); lights.push(hemi);
-  const sun = new THREE.DirectionalLight(0xffffff, 0.55); sun.position.set(-0.4, 1, 0.6); scene.add(sun); lights.push(sun);
+  const hemi = new THREE.HemisphereLight(new THREE.Color(theme.light).lerp(new THREE.Color(0xffffff), 0.5), new THREE.Color(theme.fog).lerp(new THREE.Color(theme.wall), 0.4), look ? look.hemi : 1.25); scene.add(hemi); lights.push(hemi);
+  const sun = new THREE.DirectionalLight(look ? look.sun : 0xffffff, look ? 0.7 : 0.55); sun.position.set(-0.4, 1, 0.6); scene.add(sun); lights.push(sun);
   const pl0 = new THREE.PointLight(theme.light, 1.8, 60, 1.5); pl0.position.set(0, 9, 0); scene.add(pl0); lights.push(pl0);
   const pl1 = new THREE.PointLight(theme.trim, 1.1, 110, 1.2); pl1.position.set(0, 12, 0); scene.add(pl1); lights.push(pl1);
 
@@ -1499,16 +1965,44 @@ export function createDungeon(scene, defId, seed) {
     }
   }
 
+  let time = 0;
+  // campaign skies: a deep star field, tumbling rocks (one instanced mesh) and, over the twin moons, the other moon
+  let moon = null, rocks = null; const rockD = [], rockO = new THREE.Object3D();
+  if (look && look.sky === 'stars') {
+    const N = 1100, pos = new Float32Array(N * 3), col = new Float32Array(N * 3);
+    for (let i = 0; i < N; i++) {
+      pos[i * 3] = (lootRng() - 0.5) * 520; pos[i * 3 + 1] = -135 - lootRng() * 30; pos[i * 3 + 2] = -85 + (lootRng() - 0.5) * 380;
+      const b = 0.25 + lootRng() * lootRng() * 0.9, w = lootRng(); col[i * 3] = b * (w < 0.3 ? 1 : 0.8); col[i * 3 + 1] = b * 0.85; col[i * 3 + 2] = b * (w < 0.3 ? 0.7 : 1.1);
+    }
+    const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.BufferAttribute(pos, 3)); sg.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    const sm = new THREE.PointsMaterial({ size: 2, sizeAttenuation: false, vertexColors: true, fog: false }); mats.push(sm); geoms.push(sg);
+    stars = new THREE.Points(sg, sm); stars.frustumCulled = false; dyn.add(stars);
+    const rg = new THREE.IcosahedronGeometry(1, skin === 'station' ? 0 : 1), a = rg.attributes.position; if (skin !== 'station') for (let i = 0; i < a.count; i++) { const x = a.getX(i), y = a.getY(i), z = a.getZ(i), k = 0.86 + 0.24 * Math.sin(x * 5.1 + y * 3.7) * Math.cos(z * 4.3 + y * 2.1); a.setXYZ(i, x * k, y * k, z * k); }
+    const rm = new THREE.MeshLambertMaterial({ color: look.debris, flatShading: true }); mats.push(rm); geoms.push(rg);
+    const want = skin === 'asteroid' ? 90 : 46;
+    for (let t = 0; t < 1500 && rockD.length < want; t++) {
+      const x = lootRng.range(bounds.minX - 60, bounds.maxX + 60), z = lootRng.range(bounds.minZ - 60, bounds.maxZ + 60), q = lootRng(), sz = 1 + q * q * (skin === 'asteroid' ? 11 : 5); let d = 1e9;
+      for (const f of floors) d = Math.min(d, Math.hypot(Math.max(f.minX - x, 0, x - f.maxX), Math.max(f.minZ - z, 0, z - f.maxZ))); if (d < sz * 1.3 + 3) continue;
+      rockD.push({ x, z, y: lootRng.range(-16, 0) - sz * 0.6, sx: sz, sy: sz * lootRng.range(0.45, 0.9), sz: sz * lootRng.range(0.6, 1.1), ph: lootRng() * 6.28, rs: lootRng.range(-0.3, 0.3) / Math.sqrt(sz) });
+    }
+    if (rockD.length) { rocks = new THREE.InstancedMesh(rg, rm, rockD.length); rocks.frustumCulled = false; dyn.add(rocks); rockD.forEach(poseRock); }
+    if (look.moon && typeof document !== 'undefined' && document.createElement) {
+      const tx = new THREE.CanvasTexture(moonCanvas()); tx.colorSpace = THREE.SRGBColorSpace; const g = new THREE.PlaneGeometry(190, 190), m = new THREE.MeshBasicMaterial({ map: tx, transparent: true, fog: false, depthWrite: false }); geoms.push(g); mats.push(m); mats.push(tx);
+      moon = new THREE.Mesh(g, m); moon.rotation.x = -1.0085; moon.renderOrder = -1; moon.frustumCulled = false; dyn.add(moon);
+    }
+  }
+  function poseRock(d, i) { rockO.position.set(d.x, d.y + Math.sin(time * 0.5 + d.ph) * 0.8, d.z); rockO.rotation.set(d.ph + time * d.rs, d.ph * 2 + time * d.rs * 0.7, 0); rockO.scale.set(d.sx, d.sy, d.sz); rockO.updateMatrix(); rocks.setMatrixAt(i, rockO.matrix); }
+
   // drifting dust: a wind-blown haze that follows the player
   const DN = 170, dustPos = new Float32Array(DN * 3);
   for (let i = 0; i < DN; i++) { dustPos[i * 3] = (lootRng() - 0.5) * 130; dustPos[i * 3 + 1] = 0.5 + lootRng() * 12; dustPos[i * 3 + 2] = (lootRng() - 0.5) * 100; }
   const dustG = new THREE.BufferGeometry(); dustG.setAttribute('position', new THREE.BufferAttribute(dustPos, 3)); geoms.push(dustG);
-  const dustM = new THREE.PointsMaterial({ color: 0xe0c090, size: 2.6, sizeAttenuation: false, transparent: true, opacity: 0.32, depthWrite: false, fog: false }); mats.push(dustM);
+  const dustM = new THREE.PointsMaterial({ color: look ? look.dust.color : 0xe0c090, size: look ? look.dust.size : 2.6, sizeAttenuation: false, transparent: true, opacity: look ? look.dust.op : 0.32, depthWrite: false, fog: false }); mats.push(dustM);
+  const wind = look ? look.dust.wind : 3.2, sink = skin === 'ice' ? 2.6 : 0;
   const dust = new THREE.Points(dustG, dustM); dust.frustumCulled = false; dyn.add(dust);
 
   // ----- runtime state -----
   const events = [];
-  let time = 0;
   let curRoom = -1;
   let flickV = 1; const _mood = new THREE.Color();
 
@@ -1533,7 +2027,7 @@ export function createDungeon(scene, defId, seed) {
   }
 
   const dungeon = {
-    def, rooms, floors, spawn, exitPads, lootNodes, repairNodes,
+    def, rooms, floors, spawn, exitPads, lootNodes, repairNodes, fuelNodes, mechPort, placed, env: mission ? skin : null,
     fightsTotal: def.fights, fightsCleared: 0, bounds, doors, corridors,
     walkable(x, z, m) { // on a floor, not inside curved wall mass, clear of solids by m
       m = m || 0; let on = false;
@@ -1556,7 +2050,7 @@ export function createDungeon(scene, defId, seed) {
       }
       for (let i = 0; i < fightRooms.length; i++) {
         const fr = fightRooms[i]; // each room triggers off its OWN rect, once
-        if (!fr.started && !fr.cleared && inRoomMargin(fr, px, pz, 4)) { fr.started = true; fr.fight.wave = 0; events.push({ type: 'fightStart', room: fr }); }
+        if (!fr.started && !fr.cleared && inRoomMargin(fr, px, pz, 4)) { fr.started = true; if (!def.mission) fr.fight.wave = 0; events.push({ type: 'fightStart', room: fr }); }
       }
       // exploration
       for (let i = 0; i < floors.length; i++) {
@@ -1567,7 +2061,7 @@ export function createDungeon(scene, defId, seed) {
       if (dirtyRooms.size) { for (const rid of dirtyRooms) refreshD(rid); dirtyRooms.clear(); }
       // lights
       pl0.position.set(px, 9, pz);
-      { const a = dustG.attributes.position.array; for (let i = 0; i < DN; i++) { const k = i * 3; a[k] += dt * (3.2 + (i % 5) * 0.5); a[k + 1] += Math.sin(time * 0.8 + i) * dt * 0.4; if (a[k] > px + 65) a[k] -= 130; else if (a[k] < px - 65) a[k] += 130; if (a[k + 2] > pz + 50) a[k + 2] -= 100; else if (a[k + 2] < pz - 50) a[k + 2] += 100; } dustG.attributes.position.needsUpdate = true; }
+      { const a = dustG.attributes.position.array; for (let i = 0; i < DN; i++) { const k = i * 3; a[k] += dt * (wind + (i % 5) * 0.5); a[k + 1] += Math.sin(time * 0.8 + i) * dt * 0.4 - sink * dt; if (a[k + 1] < 0.2) a[k + 1] += 12; if (a[k] > px + 65) a[k] -= 130; else if (a[k] < px - 65) a[k] += 130; if (a[k + 2] > pz + 50) a[k + 2] -= 100; else if (a[k + 2] < pz - 50) a[k + 2] += 100; } dustG.attributes.position.needsUpdate = true; }
       if (r) {
         pl1.position.set(r.cx, 12, r.cz); pl1.intensity = (1.1 + 0.15 * Math.sin(time * 1.7)) * (r.type === 'combat' && !r.cleared ? 1.15 + 0.25 * Math.sin(time * 3.1) : 1);
         _mood.setHex(r.type === 'combat' && r.cleared ? 0x40d080 : (MOOD[r.type] || theme.trim));
@@ -1582,6 +2076,7 @@ export function createDungeon(scene, defId, seed) {
       for (const k in beaconMats) beaconMats[k].opacity = bp;
       repBeaconMat.opacity = bp * 0.7;
       for (const n of lootNodes) {
+        if (n.kind === 'depot') { if (n.taken && n._anim < 1) { n._anim = Math.min(1, n._anim + dt * 1.6); const e = n._anim * n._anim * (3 - 2 * n._anim); n._doors[0].position.x = -1.26 - e * 2.2; n._doors[1].position.x = 1.26 + e * 2.2; n._beacon.scale.y = Math.max(0.001, 1 - e); n._gm.color.setScalar(1 + Math.sin(n._anim * Math.PI) * 1.2 - n._anim * 0.45); if (n._anim >= 1) n._beacon.visible = false; } continue; }
         if (n.taken) {
           if (n._anim < 1) {
             n._anim = Math.min(1, n._anim + dt * 2.5);
@@ -1592,10 +2087,22 @@ export function createDungeon(scene, defId, seed) {
         } else { n.mesh.rotation.y += dt * 0.0; n._beacon.scale.y = 1; }
       }
       for (const n of repairNodes) { if (!n.used) n.mesh.children[1].rotation.y += dt * 0.0; }
-      for (const m of padMeshes) m.children[1].material.opacity = padDiscMat.opacity;
-      padDiscMat.opacity = 0.2 + 0.1 * Math.sin(time * 3);
+      if (padFlash > 0) { padFlash = Math.max(0, padFlash - dt * 0.7); padBeaconMat.opacity = 0.35 + padFlash * 0.65; }
+      padDiscMat.opacity = 0.2 + 0.1 * Math.sin(time * 3) + padFlash * 0.6;
+      for (let i = 0; i < fuelNodes.length; i++) {
+        const n = fuelNodes[i]; if (n._anim >= 1) continue; n._can.rotation.y += dt * (n.taken ? 9 : 0.9);
+        if (!n.taken) { n._can.position.y = 1.05 + Math.sin(time * 2) * 0.16; n._gm.color.setScalar(0.92 + 0.16 * Math.sin(time * 4)); continue; }
+        n._anim = Math.min(1, n._anim + dt * 1.5); const e = n._anim; n._can.position.y = 1.05 + e * e * 9; n._can.scale.setScalar(Math.max(0.001, 1.15 * (1 - e * e))); n._beacon.scale.set(1 + e, Math.max(0.001, 1 - e), 1 + e); n._gm.color.setScalar(1 - e * 0.8);
+        if (e >= 1) { n._can.visible = false; n._beacon.visible = false; }
+      }
+      if (mechPort && mechPort._anim < 1) {
+        if (!mechPort.taken) mechPort._gm.color.setHex(0x8fe8ff).multiplyScalar(0.8 + 0.2 * Math.sin(time * 2.4));
+        else { const e = mechPort._anim = Math.min(1, mechPort._anim + dt * 1.2); mechPort._arms[0].rotation.y = -e * 1.5; mechPort._arms[1].rotation.y = e * 1.5; mechPort._gm.color.setHex(0x8fe8ff).multiplyScalar(1 - e * 0.75); mechPort._beacon.scale.y = Math.max(0.001, 1 - e); if (e >= 1) mechPort._beacon.visible = false; }
+      }
       // station extras
       if (stars) stars.position.set(px, 0, pz);
+      if (moon) moon.position.set(px * 0.86 + 62, -128, pz * 0.86 - 112);
+      if (rocks) { let any = false; for (let i = 0; i < rockD.length; i++) { const d = rockD[i], dx = d.x - px, dz = d.z - pz; if (dx * dx + dz * dz < 16900) { poseRock(d, i); any = true; } } if (any) rocks.instanceMatrix.needsUpdate = true; }
       for (const m of debris) {
         const dx = m.position.x - px, dz = m.position.z - pz;
         if (dx * dx + dz * dz > 19600) continue;
@@ -1614,9 +2121,18 @@ export function createDungeon(scene, defId, seed) {
       if (room.cleared) return;
       room.locked = false; room.cleared = true; dungeon.fightsCleared++;
       if (room.type !== 'boss') return;   // only a fallen boss leaves loot behind
-      const sp = findSpot(room, 2.2, 5, placeRng, 1.5, { x: room.cx, z: room.cz }, 5);
-      addLoot(room, 'vault', sp.x, sp.z);
+      if (room.bossKind === 'phantom' && room.bossStage < 2) return;   // it fled: the prize waits in the last room
+      const home = lootRoomOk(room) ? room : rooms.filter((q) => q.type === 'boss' && lootRoomOk(q)).pop() || room;
+      for (let i = mission && mission.actBoss ? 2 : 1; i > 0; i--) {
+        let sp = null; for (let t = 0; t < 80 && !(sp && lootOk(home, sp.x, sp.z) && (t > 60 || pointFree(sp.x, sp.z, 2.4)) && canReach(sp.x, sp.z)); t++) sp = findSpot(home, 2.2, 5, placeRng, 1.5, { x: home.cx, z: home.cz }, 5 + t * 0.2);
+        addLoot(home, 'vault', sp.x, sp.z, 2);
+      }
     },
+
+    // ---- campaign objects
+    unlockExits() { let any = false; for (const p of exitPads) if (p.locked) { p.locked = false; any = true; } if (any) { paintPads(false); padFlash = 1; } },
+    takeFuel(node) { if (!node || node.taken) return false; node.taken = true; return true; },
+    takePort() { if (!mechPort || mechPort.taken) return false; mechPort.taken = true; return true; },
 
     openLoot(node) {
       if (node.taken) return node.tier;
@@ -1962,6 +2478,7 @@ export function createDungeon(scene, defId, seed) {
     return out;
   }
 
+  if (rocks) { const od = dungeon.dispose; dungeon.dispose = () => { rocks.dispose(); od(); }; }
   // spawn: ensure it is free of props (reserved zone guarantees this)
   dungeon.seed = baseSeed;
   return dungeon;

@@ -1,25 +1,35 @@
 import * as THREE from 'three';
-import { CHASSIS, DUNGEONS, ENEMY_KINDS, SAVE_KEY, OLD_SAVE_KEYS, computeStats, makeRng, DEFAULT_SYSTEMS, newProfile, migrateProfile, enabledItems, enabledOn, toggleItem, equipWeapon, equipItem, unequipItem, weaponItems, superItem, sanitizeWeapons, syncGroups, ensureWeapons, CLASS_LABEL, MODELS, SUPER_MODELS, makeComponent, makeSuper, COMP_ORDER, RARITY } from './data.js';
+import { CHASSIS, DUNGEONS, ENEMY_KINDS, SAVE_KEY, OLD_SAVE_KEYS, computeStats, makeRng, DEFAULT_SYSTEMS, newProfile, migrateProfile, enabledItems, enabledOn, toggleItem, equipWeapon, equipItem, unequipItem, weaponItems, superItem, sanitizeWeapons, syncGroups, ensureWeapons, CLASS_LABEL, MODELS, SUPER_MODELS, makeComponent, makeSuper, COMP_ORDER, RARITY, enabledIds, chassisFor, mechOf, mechRarity, MECH_BASE_RARITY, MECH_UPS, MECH_UP_MAX, GEAR_UP_MAX, mechUpCost, gearUpCost, upgradeGear } from './data.js';
+import { newCampaign, curAct, nodeById, reachable, jump, services, completeNode, missionFor, rollMech, storeStock, buyPrice, EJECT_CHANCE } from './campaign.js';
 import { createDungeon } from './world.js';
 import { Combat } from './combat.js';
-import { rollLoot } from './enemies.js';
+import { rollLoot, prewarmEnemy, prewarmFoes } from './enemies.js';
 import { Input } from './input.js';
 import { UI } from './ui.js';
-import { sfx, unlockAudio, setMusic, setMasterVolume } from './audio.js';
+import { LEVEL_FX } from './levelfx.js';
+import { PostFX, AutoQuality, LADDER, FIXED } from './postfx.js';
+import { Hangar } from './hangar.js';
+import * as Mechs from './mechs.js';
+import { sfx, unlockAudio, setMusic, setMasterVolume, setListener, musicState, audioDebug } from './audio.js';
 
 const root = document.getElementById('game');
 const canvas = document.getElementById('view');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+const post = new PostFX(renderer);
 const camera = new THREE.PerspectiveCamera(44, 1, 0.5, 500);
 let scene = new THREE.Scene();
 
+// quality: 'auto' walks down LADDER when frames run long; low / medium / high are fixed
+let autoQ = null;
 function resize() {
-  const w = root.clientWidth || 400, h = root.clientHeight || 700;
-  renderer.setSize(w, h, false);
-  camera.aspect = w / h; camera.updateProjectionMatrix();
+  const w = root.clientWidth || 400, h = root.clientHeight || 700, [q, cap] = FIXED[settings.gfx] || LADDER[autoQ.level];
+  const pr = Math.min(window.devicePixelRatio || 1, cap);
+  if (renderer.getPixelRatio() !== pr) renderer.setPixelRatio(pr);
+  renderer.setSize(w, h, false); post.setup(q, w * pr, h * pr); root.classList.toggle('post', post.on);
+  camera.aspect = w / h; camera.updateProjectionMatrix(); viewH = h * pr;
+  if (run) run.combat.setViewportHeight(viewH);
 }
-new ResizeObserver(resize).observe(root); window.addEventListener('resize', resize); resize();
+let viewH = 700;
 
 // ---------- profile ----------
 let profile = newProfile();
@@ -34,11 +44,12 @@ try {
 // modes: the armory (permanent collection, SAVE_KEY) and the roguelite run (own profile + save, lost with the mech)
 const armory = profile, ROGUE_KEY = 'skydelver.rogue.v1', SET_KEY = 'skydelver.settings.v1';
 let rogue = null;   // { dead } while a roguelite run is the active profile
-const settings = Object.assign({ volume: 0.6, music: true, allies: 0 }, (() => { try { return JSON.parse(localStorage.getItem(SET_KEY)) || {}; } catch (e) { return {}; } })());
-setMasterVolume(settings.volume);
+const settings = Object.assign({ volume: 0.6, music: true, allies: 0, gfx: 'auto', shake: 1, buzz: true, autoQ: LADDER.length - 1 }, (() => { try { return JSON.parse(localStorage.getItem(SET_KEY)) || {}; } catch (e) { return {}; } })());
+setMasterVolume(settings.volume); setMusic(settings.music !== false);
 const save = () => { try { localStorage.setItem(rogue ? ROGUE_KEY : SAVE_KEY, JSON.stringify(profile)); } catch (e) {} };
 const saveSettings = () => { try { localStorage.setItem(SET_KEY, JSON.stringify(settings)); } catch (e) {} };
 let paused = false;
+const buzz = (p) => { if (settings.buzz && navigator.vibrate && navigator.userActivation && navigator.userActivation.hasBeenActive) navigator.vibrate(p); };
 const rpick = (a, r = Math.random) => a[Math.min(a.length - 1, Math.floor(r() * a.length))];
 
 // roguelite profile: one mech, its stock weapons, nothing else (no components, no spare loot)
@@ -47,14 +58,35 @@ function addMech(p, cid, minimal) {
   if (p.loadouts[cid]) return;
   const tmp = { stash: [], loadouts: {} }; ensureWeapons(tmp);
   const keep = (id) => id.startsWith(`st_w_${cid}_`) || id === `st_s_${cid}` || (!minimal && id.startsWith(`st_${cid}_`));
-  for (const it of tmp.stash) if (keep(it.id) && !p.stash.some(x => x.id === it.id)) p.stash.push(it);
+  for (const it of tmp.stash) if (!p.rogue && keep(it.id) && !p.stash.some(x => x.id === it.id)) p.stash.push(it);
   const lo = tmp.loadouts[cid], out = (p.loadouts[cid] = { weapons: lo.weapons.slice(), super: lo.super });
+  if (p.rogue) {   // fresh ids: a mech can be lost and found again while its old starter guns live on elsewhere
+    const tag = '_' + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36), own = new Set([...lo.weapons, lo.super]);
+    for (const it of tmp.stash) if (own.has(it.id)) { it.id += tag; p.stash.push(it); }
+    out.weapons = lo.weapons.map(id => id && id + tag); out.super = lo.super ? lo.super + tag : null;
+  }
   if (!minimal) for (const t of COMP_ORDER) if (lo[t]) out[t] = lo[t].slice();
 }
 function makeRogueProfile(cid) {
-  const p = { v: 5, rogue: true, scrap: 0, stash: [], loadouts: {}, lastChassis: cid, lastDungeon: 'outpost', runs: 0, extractions: 0, owned: [], openDungeons: [Object.keys(DUNGEONS)[0]] };
-  addMech(p, cid, true); return p;
+  const p = { v: 5, rogue: true, scrap: 0, stash: [], loadouts: {}, lastChassis: cid, lastDungeon: 'outpost', runs: 0, extractions: 0, owned: [], mechs: {}, camp: newCampaign() };
+  grantMech(p, cid, MECH_BASE_RARITY[cid] || 0); return p;
 }
+// a claimed mech joins the roster; a better version of an owned one replaces its frame (loadout and garage upgrades stay)
+function grantMech(p, cid, rarity) {
+  if (!p.mechs) p.mechs = {};
+  if (!p.owned.includes(cid)) { addMech(p, cid, true); p.mechs[cid] = { rarity, up: {} }; }
+  else p.mechs[cid] = Object.assign({ up: {} }, p.mechs[cid], { rarity: Math.max(rarity, mechRarity(cid, p.mechs[cid])) });
+}
+// the mech and everything mounted on it are gone
+function loseMech(p, cid) {
+  const gone = new Set(enabledIds(p, cid)), lost = { cid, rarity: mechRarity(cid, mechOf(p, cid)) };
+  p.stash = p.stash.filter(x => !gone.has(x.id)); delete p.loadouts[cid]; delete p.mechs[cid]; if (p.groups) delete p.groups[cid];
+  p.owned = p.owned.filter(x => x !== cid); if (p.owned.length) p.lastChassis = p.owned[0];
+  p.camp.lost++; return lost;
+}
+const othersWaiting = () => !!(rogue && profile.owned.some(c => c !== (run ? run.cid : profile.lastChassis)));
+const pay = (n) => { if ((profile.scrap | 0) < n) return false; profile.scrap -= n; return true; };
+const NO_SCRAP = { ok: false, reason: 'Not enough scrap' };
 function debugLoot(kind, ri, n) {
   let made = 0;
   for (let i = 0; i < n; i++) {
@@ -69,7 +101,7 @@ function debugLoot(kind, ri, n) {
   save(); return `Added ${made} item${made === 1 ? '' : 's'} to the stash.`;
 }
 function debugUnlockAll() {
-  for (const cid of Object.keys(CHASSIS)) addMech(profile, cid, false);
+  for (const cid of Object.keys(CHASSIS)) if (profile.rogue) grantMech(profile, cid, MECH_BASE_RARITY[cid] || 0); else addMech(profile, cid, false);
   const add = (it) => { if (!profile.stash.some(x => x.id === it.id)) profile.stash.push(it); };
   for (let r = 0; r < RARITY.length; r++) {
     for (const t of COMP_ORDER) for (const m of MODELS[t]) add(makeComponent(t, m.id, r, 1 + r, Math.random, { id: `dbg_${t}_${m.id}_${r}` }));
@@ -77,7 +109,6 @@ function debugUnlockAll() {
     for (const m of SUPER_MODELS) add(makeSuper(m.id, r, 1 + r, Math.random, { id: `dbg_s_${m.id}_${r}` }));
   }
   profile.scrap = Math.max(profile.scrap || 0, 9999);
-  if (profile.openDungeons) profile.openDungeons = Object.keys(DUNGEONS);
   save(); return `Unlocked everything: ${profile.stash.length} items, all mechs, all dungeons.`;
 }
 
@@ -88,17 +119,42 @@ const handlers = {
   inRun: () => state === 'run' && !!run,
   onPause: (v) => setPaused(v),
   getSettings: () => settings,
-  onSetting: (k, v) => { settings[k] = v; saveSettings(); if (k === 'volume') setMasterVolume(v); if (k === 'music' && state === 'run') setMusic(v); },
+  onSetting: (k, v) => { settings[k] = v; saveSettings(); if (k === 'volume') setMasterVolume(v); if (k === 'music') setMusic(v); if (k === 'gfx') { autoQ.level = LADDER.length - 1; settings.autoQ = autoQ.level; saveSettings(); resize(); } if (k === 'buzz' && v) buzz(30); },
+  onPreview: (cid, weapons, offset) => hangar.show(cid, weapons, offset, chassisFor(cid, mechOf(profile, cid))),
   onAbandon: () => abandonRun(),
+  onAbort: () => { if (!run) return; setPaused(false); endRun('aborted'); },
+  canAbort: () => othersWaiting(),
+  onDeployNode: (nodeId, cid) => { const c = profile.camp; if (!c || !profile.owned.includes(cid) || !reachable(c).some(n => n.id === nodeId)) return false; startRun(cid, null, missionFor(c, nodeId)); return true; },
+  onJump: () => { const ok = !!profile.camp && jump(profile.camp); if (ok) save(); return ok; },
+  onStore: () => { if (!profile.camp || !services(profile.camp).store) return []; const st = storeStock(profile.camp, rollLoot); save(); return st; },
+  onBuy: (itemId) => {
+    const it = profile.camp && services(profile.camp).store && storeStock(profile.camp, rollLoot).find(x => x.id === itemId);
+    if (!it || it.sold) return { ok: false, reason: 'Sold' }; if (!pay(buyPrice(it))) return NO_SCRAP;
+    const own = JSON.parse(JSON.stringify(it)); own.isNew = true; it.sold = true; profile.stash.push(own); save(); return { ok: true };
+  },
+  onUpgradeMech: (cid, id) => {
+    if (!profile.camp || !services(profile.camp).garage || !profile.owned.includes(cid) || !MECH_UPS[id]) return { ok: false, reason: 'No garage here' };
+    const m = profile.mechs[cid] || (profile.mechs[cid] = { rarity: mechRarity(cid), up: {} }), up = m.up || (m.up = {});
+    if ((up[id] | 0) >= MECH_UP_MAX) return { ok: false, reason: 'Fully upgraded' }; if (!pay(mechUpCost(m, id))) return NO_SCRAP;
+    up[id] = (up[id] | 0) + 1; save(); return { ok: true };
+  },
+  onUpgradeGear: (itemId) => {
+    const it = profile.stash.find(x => x.id === itemId); if (!it || !profile.camp || !services(profile.camp).garage) return { ok: false, reason: 'No garage here' };
+    if ((it.lvl | 0) >= GEAR_UP_MAX) return { ok: false, reason: 'Fully upgraded' }; if (!pay(gearUpCost(it))) return NO_SCRAP;
+    upgradeGear(it); save(); return { ok: true };
+  },
   onModeSelect: () => { if (rogue) save(); rogue = null; profile = armory; ui.showModeSelect(); },
   onRogueInfo: () => ({ saved: !!localStorage.getItem(ROGUE_KEY) }),
-  onRogueNew: () => Object.keys(CHASSIS).sort(() => Math.random() - 0.5).slice(0, 3),
+  onRogueNew: () => Object.keys(CHASSIS).filter(c => !MECH_BASE_RARITY[c]).sort(() => Math.random() - 0.5).slice(0, 3),
   onRoguePick: (cid) => { rogue = { dead: false }; profile = makeRogueProfile(cid); save(); return profile; },
-  onRogueContinue: () => { try { const p = JSON.parse(localStorage.getItem(ROGUE_KEY) || 'null'); if (p && p.rogue) { rogue = { dead: false }; profile = p; return p; } } catch (e) {} return null; },
+  onRogueContinue: () => { try { const p = JSON.parse(localStorage.getItem(ROGUE_KEY) || 'null'); if (p && p.rogue) {
+    if (!p.camp || p.camp.v !== 1) p.camp = newCampaign();   // runs saved before the star map keep their mechs and gear
+    if (!p.mechs) p.mechs = {}; for (const c of p.owned) if (!p.mechs[c]) p.mechs[c] = { rarity: MECH_BASE_RARITY[c] || 0, up: {} };
+    delete p.openDungeons; rogue = { dead: false }; profile = p; save(); return p; } } catch (e) {} return null; },
   onArmory: () => { rogue = null; profile = armory; return profile; },
   onDebug: (what, a = {}) => {
-    if (what === 'mech') { addMech(profile, a.id, !!profile.rogue); save(); return `Added ${CHASSIS[a.id].name}.`; }
-    if (what === 'mechAll') { for (const cid of Object.keys(CHASSIS)) addMech(profile, cid, !!profile.rogue); save(); return 'Added every mech.'; }
+    if (what === 'mech') { if (profile.rogue) grantMech(profile, a.id, MECH_BASE_RARITY[a.id] || 0); else addMech(profile, a.id, false); save(); return `Added ${CHASSIS[a.id].name}.`; }
+    if (what === 'mechAll') { for (const cid of Object.keys(CHASSIS)) if (profile.rogue) grantMech(profile, cid, MECH_BASE_RARITY[cid] || 0); else addMech(profile, cid, false); save(); return 'Added every mech.'; }
     if (what === 'loot') return debugLoot(a.kind, a.rarity, a.n);
     if (what === 'unlockAll') return debugUnlockAll();
     return '';
@@ -118,10 +174,13 @@ const handlers = {
   onRetry: () => startRun(profile.lastChassis, profile.lastDungeon),
   onMenu: () => toMenu(),
 };
-const ui = new UI(root, handlers);
+const ui = new UI(root, handlers), hangar = new Hangar();
 
 let state = 'menu';
 let run = null;
+autoQ = new AutoQuality(Math.max(0, Math.min(LADDER.length - 1, settings.autoQ | 0)), (l) => { settings.autoQ = l; saveSettings(); resize(); });
+hangar.bind(ui.el.menu, () => state === 'menu');
+new ResizeObserver(resize).observe(root); window.addEventListener('resize', resize); resize();
 
 function toMenu() {
   teardown();
@@ -136,41 +195,47 @@ function setPaused(v) {
   paused = !!v; input.setEnabled(!paused); if (!paused) input.reset();
 }
 function abandonRun() {
-  if (!run) return;
+  if (!run) return; if (rogue) { setPaused(false); endRun('aborted'); return; }
   const r = run; r.over = true; paused = false;
-  if (rogue) { rogue.dead = true; try { localStorage.removeItem(ROGUE_KEY); } catch (e) {} }
-  else { profile.scrap += Math.floor(r.scrap / 2); save(); }
+  profile.scrap += Math.floor(r.scrap / 2); save();
   toMenu();
 }
 
 function teardown() {
-  if (run) { run.combat.dispose(); run.dungeon.dispose(); }
+  if (run) { if (run.port && run.port.model) run.port.model.dispose(); run.combat.dispose(); run.dungeon.dispose(); }
   run = null;
   scene = new THREE.Scene();
 }
 
-function startRun(chassisId, dungeonId) {
+// mission: a star-map location (campaign.missionFor); without one, dungeonId picks a free-play dungeon
+function startRun(chassisId, dungeonId, mission) {
   unlockAudio(); setMusic(settings.music !== false);
   teardown(); paused = false;
-  profile.lastChassis = chassisId; profile.lastDungeon = dungeonId; profile.runs++; save();
-  const def = DUNGEONS[dungeonId];
-  const seed = (def.seed * 7919 + Math.floor(Math.random() * 100000)) >>> 0;
+  profile.lastChassis = chassisId; if (!mission) profile.lastDungeon = dungeonId; profile.runs++; save();
+  const def = mission || DUNGEONS[dungeonId], mech = mechOf(profile, chassisId);
+  const seed = mission ? mission.seed : (def.seed * 7919 + Math.floor(Math.random() * 100000)) >>> 0;
   const rng = makeRng(seed ^ 0x9e3779b9);
-  const dungeon = createDungeon(scene, dungeonId, seed);
+  const dungeon = createDungeon(scene, mission || dungeonId, seed);
+  prewarmFoes(true); if (mission && mission.boss) prewarmEnemy(mission.boss);   // build the boss now, not mid-fight
   const others = Object.keys(CHASSIS).filter(k => k !== chassisId);
   const allyIds = others.sort(() => rng() - 0.5).slice(0, Math.max(0, Math.min(2, settings.allies | 0)));   // no allies unless the debug setting asks for them
   const items = enabledItems(profile, chassisId);
   const unfit = sanitizeWeapons(profile, chassisId); if (unfit.length) save();   // adapter/rig disabled: those weapons return to the stash
-  const wItems = weaponItems(profile, chassisId), sItem = superItem(profile, chassisId), wst = computeStats(chassisId, items, wItems, sItem);
-  const loadout = { chassisId, mods: wst.mods, allyIds, systems: wst.sys, groups: syncGroups(profile, chassisId), items, weapons: wst.weapons, ultimate: wst.ultimate };   // ultimate: null = none, else {id, powerMult, chargeMult, rarity}
+  const wItems = weaponItems(profile, chassisId), sItem = superItem(profile, chassisId), wst = computeStats(chassisId, items, wItems, sItem, mech);
+  const loadout = { chassisId, mech, mods: wst.mods, allyIds, systems: wst.sys, groups: syncGroups(profile, chassisId), items, weapons: wst.weapons, ultimate: wst.ultimate };   // ultimate: null = none, else {id, powerMult, chargeMult, rarity}
   if (unfit.length) setTimeout(() => run && ui.toast(unfit.map(w => w.name).join(', ') + ' unequipped: not mountable', 'warn', 3500), 3000);
   const combat = new Combat(scene, dungeon, loadout, rng);
   combat.player.pos.x = dungeon.spawn.x; combat.player.pos.z = dungeon.spawn.z;
   combat.player.mesh && combat.player.mesh.position.set(dungeon.spawn.x, 0, dungeon.spawn.z);
   allyIds.forEach((_, i) => { const a = combat.allies[i]; if (a) { a.pos.x = dungeon.spawn.x + (i ? 4 : -4); a.pos.z = dungeon.spawn.z + 3; a.mesh && a.mesh.position.set(a.pos.x, 0, a.pos.z); } });
-  run = { def, dungeon, combat, rng, loot: [], scrap: 0, extract: 0, time: 0, camPos: new THREE.Vector3(dungeon.spawn.x, 0, dungeon.spawn.z), left: false, zoom: 1, over: false, kills: 0, lowHpWarn: 0, fights: new Set(), nextAmbush: 28, ambushN: 0 };
+  run = { def, dungeon, combat, rng, loot: [], scrap: 0, extract: 0, time: 0, camPos: new THREE.Vector3(dungeon.spawn.x, 0, dungeon.spawn.z), left: false, zoom: 1, over: false, kills: 0, lowHpWarn: 0, fights: new Set(), nextAmbush: 28, ambushN: 0,
+    cid: chassisId, mission: mission || null, pool: mission ? Math.max(0, mission.mechs - (dungeon.placed | 0)) : Infinity, down: 0, fuel: 0, mech: null, port: null, padT: 0 };
+  if (mission && dungeon.mechPort) {   // the dormant mech waiting in the port
+    const offer = rollMech(profile, mission.act, makeRng((mission.seed ^ 0x51ed) >>> 0)), mp = dungeon.mechPort;
+    if (offer) { run.port = { offer, model: null }; try { const m = run.port.model = Mechs.buildPortMech(offer.cid, chassisFor(offer.cid, { rarity: offer.rarity })); m.root.position.set(mp.x, m.root.position.y, mp.z); m.root.rotation.y = mp.yaw || 0; scene.add(m.root); } catch (e) { console.warn('port mech', e); } }
+  }
   camera.position.set(dungeon.spawn.x, 26, dungeon.spawn.z + 16);
-  state = 'run';
+  state = 'run'; combat.setViewportHeight(viewH); post.hurt = 0; post.heat = 0; ui.wipe();
   ui.hideMenu(); ui.showHud(true); input.reset(); input.setEnabled(true);
   ui.setMinimapExpanded(false);
   ui.toast(def.name, 'info', 2200);
@@ -178,43 +243,54 @@ function startRun(chassisId, dungeonId) {
   { const st = wst; if (st.over) setTimeout(() => run && ui.toast('OVERWEIGHT ' + Math.round((st.load - 1) * 100) + '%: speed and turn \u2212' + Math.round(st.pen * 100) + '%', 'warn', 4000), 1200); }
 }
 
+const clearRogueSave = () => { try { localStorage.removeItem(ROGUE_KEY); } catch (e) {} };
+// type: extracted | dead | aborted. In the campaign a lost mech ends the run only when no other mech is waiting; a destroyed one still has a small chance to get out
 function endRun(type) {
   if (!run || run.over) return;
   run.over = true;
-  const r = run;
-  const half = type === 'dead';
-  const scrap = half ? Math.floor(r.scrap / 2) : r.scrap;
-  profile.scrap += scrap;
-  let loot = [];
-  if (!half) {
-    loot = r.loot; for (const it of loot) it.isNew = true; profile.stash.push(...loot); profile.extractions++;
-    if (rogue && profile.openDungeons) { const ids = Object.keys(DUNGEONS), nx = ids[ids.indexOf(r.def.id) + 1]; if (nx && !profile.openDungeons.includes(nx)) profile.openDungeons.push(nx); }
-  }
-  if (rogue && half) { rogue.dead = true; try { localStorage.removeItem(ROGUE_KEY); } catch (e) {} } else save();
+  const r = run, won = type === 'extracted', camp = rogue && profile.camp, m = r.mission;
+  const info = { type, loot: [], scrap: 0, kills: r.kills | 0, dungeonName: r.def.name, rogue: !!rogue, fuel: 0, mech: null, lostMech: null, ejectRoll: false, runOver: false, camp };
+  if (won) {
+    info.scrap = r.scrap; info.loot = r.loot; for (const it of r.loot) it.isNew = true; profile.stash.push(...r.loot); profile.extractions++;
+    if (camp && m) {
+      const before = camp.fuel; completeNode(camp, m.id, r.fuel); info.fuel = camp.fuel - before;
+      if (r.mech) { grantMech(profile, r.mech.cid, r.mech.rarity); info.mech = r.mech; }
+      if (camp.won) { info.type = 'victory'; info.runOver = true; }
+    }
+  } else if (camp) {
+    const spare = othersWaiting(); let saved = type === 'aborted' && spare;
+    if (type === 'dead' && spare) { info.ejectRoll = true; saved = Math.random() < EJECT_CHANCE; if (saved) info.type = 'escaped'; }
+    info.lostMech = loseMech(profile, r.cid); info.runOver = !saved;
+  } else info.scrap = Math.floor(r.scrap / 2);
+  profile.scrap += info.scrap;
+  if (info.runOver) { rogue.dead = true; clearRogueSave(); } else save();
   input.setEnabled(false);
-  sfx(half ? 'death' : 'loot');
-  const info = { type, loot, scrap, kills: r.kills | 0, dungeonName: r.def.name, rogue: !!rogue };
-  setTimeout(() => { state = 'result'; ui.showHud(false); ui.showResult(info); }, half ? 1500 : 200);
+  sfx(won ? 'loot' : 'death');
+  setTimeout(() => { if (run !== r) return; state = 'result'; ui.showHud(false); ui.showResult(info); }, type === 'dead' ? 1500 : 200);
 }
 
+// enemy level for a room: free play climbs with depth; missions follow the location's difficulty (bosses use its base tier)
+const tierFor = (r, room) => (!r.mission ? room.depth + r.def.lootTierBase : room.type === 'boss' ? r.def.lootTierBase : Math.round(1 + r.mission.difficulty * 0.09 + room.depth * 0.15));
 
 // ---------- ambush director: escalating roaming waves, no safe place to retreat ----------
 function spawnAmbush(r, P, extra) {
   const { combat, dungeon, def } = r;
   const t = r.time;
-  const depth = Math.min(4, Math.floor(t / 80));
+  const ms = r.mission, depth = ms ? Math.floor(ms.difficulty / 26 + t / 300) : Math.min(4, Math.floor(t / 80));
+  if (r.pool <= 0) return false;   // every hostile on this map has already shown up
   let alive = 0; for (const e of combat.enemies) if (e.alive && e.roomId >= 900) alive++;
-  const cap = 10 + Math.min(8, Math.floor(t / 90));
+  const cap = ms ? 5 + Math.round(ms.difficulty * 0.1) : 10 + Math.min(8, Math.floor(t / 90));
   if (alive >= cap) return false;
-  let budget = (3 + t / 40 + (extra || 0)) * (r.ambushN < 3 ? 2 / 3 : 1);   // first hunting waves are 2/3 size
-  const kinds = Object.keys(ENEMY_KINDS).filter(k => k !== 'boss' && k !== 'titan' && ENEMY_KINDS[k].minDepth <= depth + 1);
+  let budget = (ms ? 3 + ms.difficulty * 0.13 + Math.min(6, t / 90) + (extra || 0) : 3 + t / 40 + (extra || 0)) * (r.ambushN < 3 ? 2 / 3 : 1);   // first hunting waves are 2/3 size
+  const kinds = Object.keys(ENEMY_KINDS).filter(k => k !== 'boss' && k !== 'titan' && k !== 'turret' && ENEMY_KINDS[k].minDepth <= depth + (ms ? 0 : 1) && !(ms && r.rng() > 0.25 + 1.5 * (ms.fac[ENEMY_KINDS[k].faction] || 0)));
+  if (!kinds.length) kinds.push('trooper');
   const picks = [];
-  while (budget > 0 && picks.length < cap - alive) {
+  while (budget > 0 && picks.length < Math.min(cap - alive, r.pool)) {
     const k = r.rng.pick(kinds); const c = ENEMY_KINDS[k].cost;
     if (c > budget + 1) { if (r.rng() < 0.3) break; continue; }
     picks.push(k); budget -= c;
   }
-  if (!picks.length) return false;
+  if (!picks.length) picks.push('drone');
   const groups = Math.min(3, 1 + Math.floor(picks.length / 3));
   // prefer spawn points well off-screen (they arrive hunting); otherwise stage a visible entrance
   let pts = dungeon.ambushPoints ? dungeon.ambushPoints(P.pos.x, P.pos.z, 72, 140, groups, r.rng) : [];
@@ -225,7 +301,8 @@ function spawnAmbush(r, P, extra) {
   const ENTR = ['drop', 'rise', 'burst', 'cloak', 'door'];
   const roomId = 900 + (r.ambushN++);
   const list = picks.map((kind, i) => { const p = pts[i % pts.length]; return { kind, x: p.x + (r.rng() - 0.5) * 6, z: p.z + (r.rng() - 0.5) * 6, entr: theatrical ? ENTR[Math.floor(r.rng() * ENTR.length)] : undefined }; });
-  combat.spawnEnemies(list, roomId, def.lootTierBase + Math.floor(t / 120));
+  r.pool -= list.length;
+  combat.spawnEnemies(list, roomId, ms ? tierFor(r, { depth: 2 }) : def.lootTierBase + Math.floor(t / 120));
   for (const e of combat.enemies) if (e.roomId === roomId && e.alert) e.alert(P.pos.x, P.pos.z);
   return true;
 }
@@ -238,7 +315,7 @@ function offscreenWave(list, P, r, isBoss) {
   const pts = r.dungeon.ambushPoints ? r.dungeon.ambushPoints(P.pos.x, P.pos.z, 68, 150, Math.min(4, 1 + Math.floor(need.length / 3)), r.rng).filter(p => Math.hypot(p.x - P.pos.x, p.z - P.pos.z) >= 64) : [];
   if (!pts.length) return list;
   let i = 0;
-  return list.map(s => { if (!need.includes(s)) return s; const p = pts[i++ % pts.length]; return { kind: s.kind, x: p.x + (r.rng() - 0.5) * 6, z: p.z + (r.rng() - 0.5) * 6 }; });
+  return list.map(s => { if (!need.includes(s) || s.opts) return s; const p = pts[i++ % pts.length]; return { kind: s.kind, x: p.x + (r.rng() - 0.5) * 6, z: p.z + (r.rng() - 0.5) * 6 }; });
 }
 
 // garrison: wave 1 of a fight room is already standing on its far side (behind cover) when you get there; it streams in while you are still ~100m away
@@ -246,7 +323,7 @@ const SMALL = new Set(['drone', 'trooper', 'charger']);
 function stageRoom(room, r) {
   if (room._staged || !room.fight) return; room._staged = true;
   const list = r.dungeon.nextWave(room); if (!list) return;
-  const tier = room.depth + r.def.lootTierBase;
+  const tier = tierFor(r, room);
   room._turrets = list.filter(s => s.kind === 'turret');
   r.combat.spawnEnemies(list.filter(s => s.kind !== 'turret'), room.id, tier);
 }
@@ -272,7 +349,7 @@ function wallBursts(room, P, r, small) {
 }
 function reinforce(room, P, r) {
   const list = r.dungeon.nextWave(room); if (!list) return false;
-  const combat = r.combat, tier = room.depth + r.def.lootTierBase;
+  const combat = r.combat, tier = tierFor(r, room);
   let rest = list, bursts = [];
   if (room.fight.wave >= 2 && r.rng() < 0.45) {
     const small = list.filter(s => SMALL.has(s.kind)).slice(0, 3);
@@ -325,7 +402,32 @@ function updateRepairBays(r, P, dt, moveIntent) {
   if (!active) r.bay = null;
 }
 
+const bossName = (k) => (ENEMY_KINDS[k] ? ENEMY_KINDS[k].label : 'Boss').toUpperCase();
+const spot = (n) => (!n ? 'none' : n.taken ? 'taken' : 'here');
+
+// missions: boss toughness follows the location's difficulty (early bosses must be beatable with early gear)
+const lerpD = (d, pts) => { for (let i = 1; i < pts.length; i++) if (d <= pts[i][0]) { const [a, x] = pts[i - 1], [b, y] = pts[i]; return x + (y - x) * Math.max(0, (d - a) / (b - a)); } return pts[pts.length - 1][1]; };
+function scaleBoss(r, list) {
+  if (!r.mission) return list; const d = r.mission.difficulty, hpMul = r.mission.actBoss ? lerpD(d, [[50, 1], [70, 1.15], [100, 1.4]]) : lerpD(d, [[10, 0.3], [50, 0.5], [70, 0.7], [100, 1]]), dmgMul = lerpD(d, [[10, 0.55], [50, 0.75], [70, 0.9], [100, 1.1]]);
+  return list.map(s => (ENEMY_KINDS[s.kind].cost < 10 ? s : Object.assign({}, s, { opts: Object.assign({ hpMul, dmgMul }, s.opts) })));
+}
+
+// a fallen or fleeing boss takes its remaining guards with it, so no hidden straggler keeps the room (and the pad) locked
+function bossDown(r, b) {
+  if (!r.mission || !b || b.roomId >= 900) return; const rm = r.dungeon.rooms[b.roomId]; if (!rm || rm.type !== 'boss' || b.kind !== rm.bossKind) return;
+  for (const e of r.combat.enemies) if (e !== b && e.alive && e.roomId === b.roomId) { e.shield = 0; e.takeDamage(e.maxHp * 10, null); }
+}
+
 // ---------- run update ----------
+// how hard the fight is right now, for the score: hostiles that are after you, weighted by size and closeness
+let scoreT = 0;
+function feedScore(now) {
+  if (now - scoreT < 120) return; scoreT = now; const r = run, fight = state === 'run' && r && !r.over;
+  if (!fight) { musicState({ mode: 'menu', heat: 0, boss: false, low: false, paused: false }); return; }
+  const c = r.combat, P = c.player; setListener(r.camPos.x, r.camPos.z); let x = 0, boss = false;
+  for (const e of c.enemies) { if (!e.alive || !e.alerted || (e.ent && !e.ent.done)) continue; const d = Math.hypot(e.pos.x - P.pos.x, e.pos.z - P.pos.z); if (d > 65) continue; if (e.boss || e.kind === 'titan') boss = true; x += (0.6 + e.radius) * (e.kind === 'turret' && d > 40 ? 0.2 : d < 38 ? 1 : 0.45); }
+  musicState({ mode: 'run', heat: 1 - Math.exp(-x / 9), boss, low: P.hp < P.maxHp * 0.25 && P.alive, paused, env: (r.mission && r.mission.env) || (r.def.id === 'station' ? 'station' : 'dune') });
+}
 function updateRun(dt) {
   const r = run, { combat, dungeon } = r;
   r.time += dt;
@@ -338,15 +440,18 @@ function updateRun(dt) {
   const P = combat.player;
 
   for (const ev of events) {
+    if (ev.type === 'enemyKilled' || ev.type === 'enemyEscaped') bossDown(r, ev.enemy);
     if (ev.type === 'enemyKilled') {
-      r.kills++;
+      r.kills++; if (!(ev.enemy && ev.enemy.summoned)) r.down++; if (ev.enemy && (ev.enemy.boss || ev.enemy.radius > 2.2)) buzz([20, 30, 45]); else buzz(9);
       { // rare salvage: small enemies are the likeliest to carry a part
         const cost = (ENEMY_KINDS[ev.enemy && ev.enemy.kind] || {}).cost || 3;
-        if (!(ev.enemy && ev.enemy.boss) && r.rng() < (cost <= 2 ? 0.035 : cost <= 4 ? 0.02 : 0.01)) {
+        if (!(ev.enemy && (ev.enemy.boss || ev.enemy.summoned)) && r.rng() < (cost <= 2 ? 0.035 : cost <= 4 ? 0.02 : 0.01)) {
           const item = rollLoot(r.def.lootTierBase, r.rng); r.loot.push(item);
-          ui.toast('Salvaged: ' + item.name, 'loot', 2200); sfx('loot', 0.5);
+          ui.lootToast(item); sfx('loot', 0.5);
         }
       }
+    } else if (ev.type === 'enemyEscaped') {
+      r.down++; ui.toast('It escaped. Follow it!', 'warn', 2400); sfx('door'); buzz([30, 40, 30]);
     } else if (ev.type === 'pickup') {
       if (ev.kind === 'scrap') r.scrap += ev.amount;
     } else if (ev.type === 'playerDied') {
@@ -357,7 +462,7 @@ function updateRun(dt) {
     } else if (ev.type === 'allyDown') {
       ui.toast('Ally mech down!', 'warn', 1500);
     } else if (ev.type === 'overheat') {
-      ui.toast('OVERHEAT!', 'bad', 1500);
+      ui.toast('OVERHEAT!', 'bad', 1500); buzz([40, 40, 40]);
     }
   }
 
@@ -367,13 +472,13 @@ function updateRun(dt) {
       sfx('door');
       r.fights.add(ev.room);
       const w = ev.room.fight;
-      const tier = ev.room.depth + r.def.lootTierBase;
-      if (ev.room.type === 'boss') { const list = dungeon.nextWave(ev.room); if (list) combat.spawnEnemies(list, ev.room.id, tier); }
+      const tier = tierFor(r, ev.room);
+      if (ev.room.type === 'boss') { const list = dungeon.nextWave(ev.room); if (list) combat.spawnEnemies(scaleBoss(r, list), ev.room.id, tier); }
       else {
         stageRoom(ev.room, r); ev.room._wt = 0;
         if (ev.room._turrets && ev.room._turrets.length) { combat.spawnEnemies(ev.room._turrets.map(t => ({ kind: t.kind, x: t.x, z: t.z, entr: 'rise' })), ev.room.id, tier); ev.room._turrets = null; }
       }
-      if (ev.room.type === 'boss') ui.toast('WARDEN PRIME', 'warn', 1500);
+      if (ev.room.type === 'boss') ui.toast(bossName(ev.room.bossKind || 'boss'), 'warn', 1800);
       ev.room._waveToast = w ? w.waves.length : 1;
     }
   }
@@ -390,10 +495,11 @@ function updateRun(dt) {
     if (alive > 0) continue;
     const wave = room.type === 'boss' ? dungeon.nextWave(room) : null;
     if (wave) {
-      combat.spawnEnemies(wave, room.id, room.depth + r.def.lootTierBase);
+      combat.spawnEnemies(wave, room.id, tierFor(r, room));
     } else {
       r.fights.delete(room);
       dungeon.fightCleared(room);
+      if (room.type === 'boss' && r.mission && r.mission.actBoss && !dungeon.rooms.some(x => x.type === 'boss' && !x.cleared)) { dungeon.unlockExits && dungeon.unlockExits(); sfx('ultimate', 0.7); }
       combat.reviveAllies && combat.reviveAllies();
       combat.coolPlayer(30);
       sfx('door');
@@ -419,46 +525,62 @@ function updateRun(dt) {
       const dx = n.x - P.pos.x, dz = n.z - P.pos.z;
       if (dx * dx + dz * dz < 3.6 * 3.6) {
         const tier = dungeon.openLoot(n);
-        const n_items = n.kind === 'vault' ? 3 : n.kind === 'cache' ? 2 : 1;
+        const n_items = n.kind === 'vault' || n.kind === 'depot' ? 3 : n.kind === 'cache' ? 2 : 1;
         for (let i = 0; i < n_items; i++) {
-          const item = rollLoot(tier, r.rng);
+          const item = rollLoot(tier, r.rng, { minRarity: n.minRarity | 0 });
           r.loot.push(item);
-          ui.toast(item.type === 'weapon' ? `${item.name} [${item.slotKind === 'super' ? 'SUPER \u00B7 ' : ''}${CLASS_LABEL[item.wclass] || 'WEAPON'}]` : item.name, 'loot', 2200);
+          ui.lootToast(item);
         }
         const sc = 15 + tier * 10 + Math.floor(r.rng() * 20);
-        r.scrap += sc;
+        r.scrap += sc; buzz([12, 40, 24]); combat.lootFx(n.x, n.z);
         sfx('loot');
         if (r.rng() < 0.4 && r.fights.size === 0 && spawnAmbush(r, P, 2 + tier)) ui.toast('Loot beacon! Hostiles inbound', 'warn', 2000);
       }
     }
     updateRepairBays(r, P, dt, moveIntent);
+    for (const n of dungeon.fuelNodes || []) if (!n.taken && Math.hypot(n.x - P.pos.x, n.z - P.pos.z) < 3.6) {
+      dungeon.takeFuel(n); r.fuel++; ui.toast('Fuel cell secured', 'good', 2400); combat.lootFx(n.x, n.z); sfx('loot'); buzz([20, 40, 30]);
+    }
+    const mp = dungeon.mechPort;
+    if (mp && !mp.taken && Math.hypot(mp.x - P.pos.x, mp.z - P.pos.z) < 6) {
+      dungeon.takePort(); combat.lootFx(mp.x, mp.z); sfx('ultimate', 0.7); buzz([20, 40, 30]);
+      if (r.port) { r.mech = r.port.offer; if (r.port.model) r.port.model.setActive(true); const q = RARITY[r.mech.rarity]; ui.toast('', 'loot r' + r.mech.rarity, 3600, `<span><small>${q.name} mech claimed</small>${CHASSIS[r.mech.cid].name}</span>`, q.color); }
+      else { const it = rollLoot(r.def.lootTierBase + 2, r.rng, { minRarity: 3 }); r.loot.push(it); ui.lootToast(it); }
+    }
+    if (r.port && r.port.model) r.port.model.update(dt);
   }
 
   // extraction
-  let onPad = false;
+  let onPad = false; r.padT = Math.max(0, r.padT - dt);
   const inRoom = null;
   for (const pad of dungeon.exitPads) {
     const dx = pad.x - P.pos.x, dz = pad.z - P.pos.z;
-    if (dx * dx + dz * dz < pad.r * pad.r) onPad = true;
+    if (dx * dx + dz * dz >= pad.r * pad.r) continue;
+    if (!pad.locked) onPad = true; else if (r.padT <= 0) { r.padT = 5; ui.toast('Pad locked: defeat the boss', 'warn', 2200); }
   }
   if (onPad && !inRoom && !r.over) {
     r.extract += dt;
-    if (r.extract >= 2.2) { ui.toast('EXTRACTED', 'good', 1500); endRun('extracted'); }
+    if (r.extract >= 2.2) { ui.toast(r.mission ? 'LIFT-OFF' : 'EXTRACTED', 'good', 1500); endRun('extracted'); }
   } else r.extract = Math.max(0, r.extract - dt * 2);
 
   // hud
   let boss = null;
-  for (const e of combat.enemies) if (e.boss && e.alive) boss = { hp: e.hp, max: e.maxHp, name: 'WARDEN PRIME' };
+  for (const e of combat.enemies) {
+    if (!e.alive || !(e.boss || (e.kind === 'titan' && dungeon.rooms[e.roomId] && dungeon.rooms[e.roomId].bossKind === 'titan'))) continue;
+    if (!boss || e.maxHp > boss.max) boss = { hp: e.hp, max: e.maxHp, name: e.barName || bossName(e.kind) };
+  }
   const hud = combat.getHud();
   ui.updateHud(hud, { dungeonName: r.def.name, 
-    scrap: r.scrap, lootCount: r.loot.length, extractFrac: Math.min(1, r.extract / 2.2), boss });
+    scrap: r.scrap, lootCount: r.loot.length, extractFrac: Math.min(1, r.extract / 2.2), boss,
+    camp: !!r.mission, remaining: r.mission ? Math.max(0, r.mission.mechs - r.down) : null, fuelHere: spot(dungeon.fuelNodes && dungeon.fuelNodes[0]), portHere: spot(dungeon.mechPort), padLocked: !!(dungeon.exitPads[0] && dungeon.exitPads[0].locked) });
   ui.updateMinimap(dungeon, { x: P.pos.x, z: P.pos.z, yaw: P.yaw }, combat.getMinimapEntities());
   if (hud.hp / hud.maxHp < 0.25 && r.time - r.lowHpWarn > 4 && !r.over) { r.lowHpWarn = r.time; sfx('lowhp'); }
-  if (P._lastHp !== undefined && P.hp < P._lastHp) ui.flashDamage(Math.min(1, (P._lastHp - P.hp) / (P.maxHp * 0.25)));
+  if (P._lastHp !== undefined && P.hp < P._lastHp) { const hit = Math.min(1, (P._lastHp - P.hp) / (P.maxHp * 0.25)); ui.flashDamage(hit); post.hurt = Math.max(post.hurt, 0.25 + hit * 0.75); buzz(15 + hit * 45); }
   P._lastHp = P.hp;
 
   // camera: close in the start room, zooms out after leaving; leads toward facing direction
-  const shake = combat.shakeAmt || 0;
+  post.hurt *= Math.exp(-dt * 5); { const hr = P.overheated ? 1 : Math.max(0, (hud.heat / hud.maxHeat - 0.7) / 0.3); post.heat += (Math.min(1, hr) - post.heat) * Math.min(1, dt * 4); }
+  const shake = (combat.shakeAmt || 0) * settings.shake;
   if (!r.left) {
     const sr = dungeon.rooms.find(x => x.type === 'start');
     if (sr && (Math.abs(P.pos.x - sr.cx) > sr.w / 2 + 1 || Math.abs(P.pos.z - sr.cz) > sr.d / 2 + 1)) r.left = true;
@@ -494,19 +616,22 @@ input.aimFn = (cx, cy) => {
 
 // ---------- loop ----------
 let last = performance.now();
-import { LEVEL_FX } from './levelfx.js';
 function frame(now) {
   requestAnimationFrame(frame);
-  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (document.hidden) { last = now; return; }
+  const menu = state === 'menu';
+  if (menu && now - last < 30) return;   // the hangar runs at ~30 fps: cool phone, long battery
+  const raw = (now - last) / 1000, dt = Math.min(0.05, raw); last = now; feedScore(now);
+  if (state === 'run' && !paused && !FIXED[settings.gfx]) autoQ.frame(raw);
   if (state === 'run' && run && !paused) updateRun(dt * (run.combat && run.combat.timeScale || 1));
-  LEVEL_FX.uTime.value = now / 1000; { const pp = state === 'run' && run && run.combat && run.combat.player ? run.combat.player.pos : null; LEVEL_FX.uPlayer.value.set(pp ? pp.x : 1e5, 0, pp ? pp.z : 1e5); }
+  LEVEL_FX.uTime.value = now / 1000; if (!menu) { const pp = state === 'run' && run && run.combat && run.combat.player ? run.combat.player.pos : null; LEVEL_FX.uPlayer.value.set(pp ? pp.x : 1e5, 0, pp ? pp.z : 1e5); }
   { const f = document.getElementById('deathflash'); if (f) f.style.opacity = state === 'run' && run && run.combat ? Math.min(1, run.combat.deathFlash || 0) : 0; }
-  if (state === 'run' || state === 'result') renderer.render(scene, camera);
-  else renderer.clear();
+  if (menu) { post.hurt = post.heat = 0; if (ui.el.menu.dataset.tab === 'map') return;   /* the star map covers the hangar */ hangar.update(dt, camera.aspect, viewH); if (ui.wantsStage()) post.render(hangar.scene, hangar.camera, now / 1000); }
+  else post.render(scene, camera, now / 1000);
 }
 requestAnimationFrame(frame);
 window.addEventListener('pointerdown', () => unlockAudio(), { once: true });
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape') ui.togglePause(); });
-window.__game = { camera, get run() { return run; }, get profile() { return profile; }, startRun, ui, THREE };
+window.__game = { audio: audioDebug, camera, post, renderer, hangar, settings, resize, get run() { return run; }, input, step: (dt) => updateRun(dt), handlers, endRun, grantMech, missionFor, render: () => post.render(scene, camera, performance.now() / 1000), get rogue() { return rogue; }, get profile() { return profile; }, startRun, ui, THREE };
 
-toMenu();
+toMenu(); setTimeout(prewarmFoes, 900);
