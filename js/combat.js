@@ -261,7 +261,7 @@ export class Combat {
     this.rng = rng || Math.random;
     this.mods = loadout.mods || computeMods([]);
     this.root = new THREE.Group(); this.root.name = 'combat'; scene.add(this.root);
-    this.time = 0; this.shakeAmt = 0; this.damageTaken = 0; this.scrap = 0;
+    this.time = 0; this.shakeAmt = 0; this.stepAt = -9; this.stepSide = 1; this.stepKick = 0; this.damageTaken = 0; this.scrap = 0;
     this.enemies = []; this.allies = []; this.projs = []; this.pickups = [];
     this.events = []; this.curRoomId = -1; this.curTier = 1;
     this.uniforms = { uScale: { value: 700 } };
@@ -1047,6 +1047,16 @@ export class Combat {
     else this.smokeParts.emit(wx, wy, wz, 0, 2.5, 0, 1.0, 0.6, 1.8, 0x2a2c30, 0.6, -0.3, 0.5);
   }
 
+  // A foot lands: thud, dust squeezed out from under it and, for your own mech, a jolt of the camera (main.js) that grows with mass.
+  _footfall(m, side, k) {
+    const mass = m.chassis.mass || 2, sc = m.model.scale, s = Math.sin(m.legYaw), c = Math.cos(m.legYaw), x = m.pos.x + (c * side * 0.8 + s * 0.9) * sc, z = m.pos.z + (-s * side * 0.8 + c * 0.9) * sc;
+    if (m !== this.player) { sfxAt('step', 0.35 + mass * 0.12, x, z); return; }
+    k = 0.5 + 0.5 * k; this.stepAt = this.time; this.stepSide = side; this.stepKick = 0.55 * Math.pow(mass, 0.95) * k;
+    if (mass < 2.8) sfx('stomp', (0.6 + mass * 0.2) * k); else sfx('stompL', (0.55 + mass * 0.1) * k);
+    const n = mass < 2.8 ? 5 : 8, v = 2 + mass * 0.7;
+    for (let i = 0; i < n; i++) { const a = (i + this.rng()) / n * TAU, dx = Math.cos(a), dz = Math.sin(a); this.smokeParts.emit(x + dx * 0.5 * sc, 0.25, z + dz * 0.5 * sc, dx * v, 0.5 + this.rng() * 0.5, dz * v, 0.4 + this.rng() * 0.25, 0.35 * sc, (0.9 + mass * 0.16) * sc, 0x9a8468, 0.42, -0.2, 3); }
+  }
+
   // Linear inertia: velocity ramps toward the target velocity at chassis.accel (speeding up / turning at speed) or chassis.brake (slowing).
   _moveMech(m, mx, mz, spd, dt) {
     const ch = m.chassis, boost = m.boosting;
@@ -1067,7 +1077,7 @@ export class Combat {
     if (sp > 0.6) { const want = Math.atan2(m.vel.x, m.vel.z), r = ch.turn * 1.5; m.legYaw += clamp(angDiff(m.legYaw, want), -r * dt, r * dt); // phase rate locks the planted foot to the ground: hip swing amplitude 0.65 rad over the leg's length -> foot speed = body speed at mid-stance
       m.walk += dt * sp / (0.65 * m.model.H * 0.9 * m.model.scale);
       const sk = Math.floor((m.walk - Math.PI / 2) / Math.PI); // a foot plants each time a hip reaches full forward swing
-      if (sk !== m._stepK) { m._stepK = sk; if (m === this.player) this.shakeAmt = Math.max(this.shakeAmt, 0.04 * Math.pow(ch.mass || 2, 1.2)); sfxAt('step', (m === this.player ? 0.6 : 0.35) + (ch.mass || 2) * 0.12, m.pos.x, m.pos.z); } }
+      if (sk !== m._stepK) { m._stepK = sk; this._footfall(m, sk & 1 ? -1 : 1, Math.min(1, sp / (ch.speed * 0.6))); } }
   }
 
   // Angular inertia: yaw velocity accelerates at chassis.turnAccel toward a speed profile that avoids overshoot (sqrt braking curve).

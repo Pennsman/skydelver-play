@@ -5,6 +5,7 @@ import { createDungeon } from './world.js';
 import { Combat } from './combat.js';
 import { rollLoot, prewarmEnemy, prewarmFoes } from './enemies.js';
 import { Input } from './input.js';
+import { Pad } from './gamepad.js';
 import { UI } from './ui.js';
 import { LEVEL_FX } from './levelfx.js';
 import { PostFX, AutoQuality, LADDER, FIXED } from './postfx.js';
@@ -48,8 +49,8 @@ const settings = Object.assign({ volume: 0.6, music: true, allies: 0, gfx: 'auto
 setMasterVolume(settings.volume); setMusic(settings.music !== false);
 const save = () => { try { localStorage.setItem(rogue ? ROGUE_KEY : SAVE_KEY, JSON.stringify(profile)); } catch (e) {} };
 const saveSettings = () => { try { localStorage.setItem(SET_KEY, JSON.stringify(settings)); } catch (e) {} };
-let paused = false;
-const buzz = (p) => { if (settings.buzz && navigator.vibrate && navigator.userActivation && navigator.userActivation.hasBeenActive) navigator.vibrate(p); };
+let paused = false, pad = null;
+const buzz = (p) => { if (pad && pad.on) { const ms = Array.isArray(p) ? p.reduce((a, b) => a + b, 0) : p; pad.rumble(Math.min(1, ms / 90), Math.min(1, 0.2 + ms / 120), Math.max(60, ms * 1.6)); return; } if (settings.buzz && navigator.vibrate && navigator.userActivation && navigator.userActivation.hasBeenActive) navigator.vibrate(p); };
 const rpick = (a, r = Math.random) => a[Math.min(a.length - 1, Math.floor(r() * a.length))];
 
 // roguelite profile: one mech, its stock weapons, nothing else (no components, no spare loot)
@@ -175,6 +176,7 @@ const handlers = {
   onMenu: () => toMenu(),
 };
 const ui = new UI(root, handlers), hangar = new Hangar();
+pad = ui.pad = new Pad(root, input, ui, { inRun: () => state === 'run' && !!run && !run.over, drive: () => { const p = run && run.combat.player, d = p && p.chassis.drive; return d ? { steps: d, idx: p.driveIdx === undefined ? d.length - 1 : p.driveIdx } : null; }, unlock: unlockAudio, rumbleOn: () => !!settings.buzz });
 
 let state = 'menu';
 let run = null;
@@ -596,8 +598,11 @@ function updateRun(dt) {
   const k = Math.min(1, dt * 0.75);
   r.camPos.x += (wantX - r.camPos.x) * k;
   r.camPos.z += (wantZ - r.camPos.z) * k;
-  camera.position.set(r.camPos.x + (Math.random() - 0.5) * shake, H + (Math.random() - 0.5) * shake * 0.5, r.camPos.z + back + (Math.random() - 0.5) * shake);
-  camera.lookAt(r.camPos.x, 0, r.camPos.z);
+  // footfall: the whole view drops on impact and springs back, tilting towards the foot that landed; scaled with height so it looks the same at any zoom
+  if (combat.stepAt !== r.stepSeen) { r.stepSeen = combat.stepAt; if (combat.stepAt >= 0) pad.rumble(0.12 + combat.stepKick * 0.16, 0.08, 45 + combat.stepKick * 14); }
+  const st = combat.time - combat.stepAt, jolt = st < 0.4 ? combat.stepKick * settings.shake * Math.exp(-st * 13) * Math.cos(st * 30) : 0, jz = jolt * H * 0.0085;
+  camera.position.set(r.camPos.x + (Math.random() - 0.5) * shake, H + (Math.random() - 0.5) * shake * 0.5, r.camPos.z + back + jz + (Math.random() - 0.5) * shake);
+  camera.lookAt(r.camPos.x, 0, r.camPos.z + jz); if (jolt) camera.rotateZ(jolt * 0.0024 * combat.stepSide);
   camera.updateMatrixWorld();
   r.mechPos = P.pos;
 }
@@ -619,6 +624,7 @@ let last = performance.now();
 function frame(now) {
   requestAnimationFrame(frame);
   if (document.hidden) { last = now; return; }
+  pad.poll(now);
   const menu = state === 'menu';
   if (menu && now - last < 30) return;   // the hangar runs at ~30 fps: cool phone, long battery
   const raw = (now - last) / 1000, dt = Math.min(0.05, raw); last = now; feedScore(now);
@@ -632,6 +638,6 @@ function frame(now) {
 requestAnimationFrame(frame);
 window.addEventListener('pointerdown', () => unlockAudio(), { once: true });
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape') ui.togglePause(); });
-window.__game = { audio: audioDebug, camera, post, renderer, hangar, settings, resize, get run() { return run; }, input, step: (dt) => updateRun(dt), handlers, endRun, grantMech, missionFor, render: () => post.render(scene, camera, performance.now() / 1000), get rogue() { return rogue; }, get profile() { return profile; }, startRun, ui, THREE };
+window.__game = { audio: audioDebug, camera, post, renderer, hangar, settings, resize, get run() { return run; }, input, step: (dt) => updateRun(dt), handlers, endRun, grantMech, missionFor, render: () => post.render(scene, camera, performance.now() / 1000), get rogue() { return rogue; }, get profile() { return profile; }, startRun, ui, pad, THREE };
 
 toMenu(); setTimeout(prewarmFoes, 900);

@@ -276,7 +276,7 @@ export class UI {
     c.fillStyle = '#ffc060'; c.strokeStyle = '#1a0e04'; c.lineWidth = 1.5;
     c.beginPath(); c.moveTo(0, -s); c.lineTo(s * 0.75, s * 0.8); c.lineTo(0, s * 0.35); c.lineTo(-s * 0.75, s * 0.8); c.closePath(); c.fill(); c.stroke();
     c.restore();
-    if (big) { c.fillStyle = 'rgba(240,200,140,.75)'; c.font = `700 ${Math.round(W / 36)}px ui-monospace,Consolas,monospace`; c.textAlign = 'center'; c.fillText('TAP MAP TO CLOSE', W / 2, H - Math.round(W / 14)); }
+    if (big) { c.fillStyle = 'rgba(240,200,140,.75)'; c.font = `700 ${Math.round(W / 36)}px ui-monospace,Consolas,monospace`; c.textAlign = 'center'; c.fillText(this.pad && this.pad.on ? this.pad.names()[3] + ' TO CLOSE' : 'TAP MAP TO CLOSE', W / 2, H - Math.round(W / 14)); }
   }
 
   // ----------------------------------------------------------------- Menu
@@ -297,7 +297,7 @@ export class UI {
   }
   showModeSelect() { this.state.screen = 'mode'; this.closePause(true); this.showMenu(); }
 
-  _on(el, fn) { el.addEventListener('click', (e) => { e.stopPropagation(); unlockAudio(); sfx('ui'); fn(e); }); return el; }
+  _on(el, fn) { el.dataset.nav = ''; el.addEventListener('click', (e) => { e.stopPropagation(); unlockAudio(); sfx('ui'); fn(e); }); return el; }
 
   _renderMenu() {
     const S = this.state, p = S.profile, M = this.el.menu;
@@ -489,7 +489,8 @@ export class UI {
       const opt = (label, key, opts) => { const r = row(label), seg = document.createElement('div'); seg.className = 'seg'; for (const [v, t] of opts) { const b = btn(r, t, st[key] === v ? 'solid' : '', () => { h.onSetting && h.onSetting(key, v); this._renderPause(); }); seg.appendChild(b); } r.appendChild(seg); };
       opt('GRAPHICS', 'gfx', [['auto', 'AUTO'], ['low', 'LOW'], ['medium', 'MEDIUM'], ['high', 'HIGH']]);
       opt('SCREEN SHAKE', 'shake', [[1, 'FULL'], [0.4, 'REDUCED'], [0, 'OFF']]);
-      if (navigator.vibrate) opt('VIBRATION', 'buzz', [[true, 'ON'], [false, 'OFF']]);
+      if (navigator.vibrate || (this.pad && this.pad.on)) opt('VIBRATION', 'buzz', [[true, 'ON'], [false, 'OFF']]);
+      if (this.pad && this.pad.on) { const N = this.pad.names(); note(`${N[0]} utility \u00B7 ${N[2]} reload \u00B7 ${N[3]} map \u00B7 D-pad \u2195 drive \u00B7 triggers and bumpers fire groups`); }
       if (inRun) {
         if (S.profile && S.profile.camp) abortCard(this, body);
         else { sec('RUN'); const a = row(); const ab = btn(a, 'ABANDON RUN', 'rd', () => { if (!this._confirmAb) { this._confirmAb = true; ab.textContent = 'TAP AGAIN TO ABANDON'; return; } this._confirmAb = false; this.closePause(true); h.onAbandon && h.onAbandon(); });

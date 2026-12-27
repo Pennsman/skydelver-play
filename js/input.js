@@ -13,6 +13,7 @@ export class Input {
     this.stickL = { id: -1, x: 0, y: 0 };
     this.stickR = { id: -1, x: 0, y: 0 };
     this.mouse = { active: false, x: 0, y: 0, ax: 0, az: 0 };
+    this.pad = null; // [lx, ly, rx, ry] while a controller is in use (gamepad.js)
     this.btnPtrs = new Map(); // pointerId -> btn name
     this.elL = root.querySelector('#stickL'); this.elR = root.querySelector('#stickR');
     this.knobL = root.querySelector('#knobL'); this.knobR = root.querySelector('#knobR');
@@ -139,12 +140,16 @@ export class Input {
         const m = Math.hypot(this.stickL.x, this.stickL.y);
         if (m > 0.12) { const s = Math.min(1, (m - 0.12) / 0.78) / m; mx += this.stickL.x * s; mz += this.stickL.y * s; }
       }
+      const pd = this.pad;
+      if (pd) { const m = Math.hypot(pd[0], pd[1]); if (m > 0.16) { const s = Math.min(1, (m - 0.16) / 0.76) / m; mx += pd[0] * s; mz += pd[1] * s; } }
       const ml = Math.hypot(mx, mz);
       if (ml > 1) { mx /= ml; mz /= ml; }
       // aim: right stick wins; else mouse
       if (this.stickR.id !== -1) {
         const m = Math.hypot(this.stickR.x, this.stickR.y);
         if (m > 0.2) { ax = this.stickR.x / m; az = this.stickR.y / m; }
+      } else if (pd) {
+        const m = Math.hypot(pd[2], pd[3]); if (m > 0.3) { ax = pd[2] / m; az = pd[3] / m; }
       } else if (this.mouse.active) {
         // aim from the mech's own position on screen (main.js supplies aimFn: client px -> world direction from the mech)
         const a = this.aimFn && this.mouse.cx !== undefined ? this.aimFn(this.mouse.cx, this.mouse.cy) : null;
