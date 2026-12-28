@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { CHASSIS } from './data.js';
 import { buildMech } from './combat.js';
 import { poseLegs } from './mechs.js';
+import { displayFoe, poseFoe } from './enemies.js';
 import { patchLevelMat, LEVEL_FX } from './levelfx.js';
 import { Particles, BlobShadows } from './fxkit.js';
 
@@ -27,13 +28,25 @@ export class Hangar {
     this.holder = new THREE.Group(); s.add(this.holder);
     this.yaw = -0.55; this.spin = 0; this.drag = null; this.key = ''; this.m = null; this.t = 0; this.inT = 1; this.off = 0; this.offTo = 0; this.dim = 0;
   }
+  _clear() {
+    if (this.m) { this.holder.remove(this.m.root); for (const x of this.m.matList) x.dispose(); this.m = null; }
+    if (this.foe) { this.holder.remove(this.foe.mesh); this.foe.dispose(); this.foe = null; }
+    this.holder.scale.setScalar(1); this.holder.position.y = 0; this.holder.updateMatrixWorld();   // the next model is measured against this
+  }
+  // library: an enemy on the stand. Big ones are scaled down to fit it. Returns the enemy, so the page can show its real stats
+  showFoe(kind, offset) {
+    this.offTo = offset; const key = 'foe|' + kind; if (key === this.key) return this.foe;
+    this._clear(); this.key = key; this.cid = null; const e = this.foe = displayFoe(kind); this.holder.add(e.mesh); this.holder.rotation.y = 0; this.holder.position.y = 0;
+    poseFoe(e, 0.016); e.mesh.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(e.body), w = Math.max(b.max.x - b.min.x, b.max.z - b.min.z), k = Math.min(1, 6.4 / b.max.y, 7.5 / w);
+    this.holder.scale.setScalar(k); this.r = e.radius * k; this.height = Math.max(3.6, b.max.y * k, w * k * 0.85); this.inT = 0; this.yaw = -1.1; this.spin = 1.8; return e;
+  }
   // offset: where the mech sits, in screen widths from centre (-0.2 = left of centre)
   // ch: optional chassis object (data.js chassisFor), so rarer versions show their own finish
   show(cid, weapons, offset, chIn) {
     this.offTo = offset;
     const ch = chIn || CHASSIS[cid], key = cid + '|' + ((ch && ch.rarity) | 0) + '|' + (weapons || []).join(); if (key === this.key) return;
     const swap = cid !== this.cid; this.key = key; this.cid = cid; if (!ch) return;
-    if (this.m) { this.holder.remove(this.m.root); for (const x of this.m.matList) x.dispose(); }
+    this._clear();
     this.m = buildMech(cid, ch, false, weapons); this.holder.add(this.m.root); this.r = ch.radius;
     this.height = new THREE.Box3().setFromObject(this.m.root).max.y;
     this.accent = ch.accent; if (swap) { this.inT = 0; this.yaw = -1.35; this.spin = 2.2; }
@@ -55,6 +68,10 @@ export class Hangar {
       m.mats.accent.emissiveIntensity = 0.35 + (1 - k) * 2.5; m.mats.body.emissive.setHex(0xffb060); m.mats.body.emissiveIntensity = (1 - k) * 0.7;
       if (m.orbit) m.orbit(t, { moveAmt: 0, overheated: false, _op: 1 });
       this.shadow.begin(); this.shadow.add(0, 0, this.r * 1.5); this.shadow.end();
+    }
+    if (this.foe) {
+      this.inT = Math.min(1, this.inT + dt * 2.6); const k = 1 - Math.pow(1 - this.inT, 3); this.holder.rotation.y = this.yaw; this.holder.position.y = (1 - k) * -0.9;
+      poseFoe(this.foe, dt); this.shadow.begin(); this.shadow.add(0, 0, this.r * 1.5); this.shadow.end();
     }
     if (Math.random() < dt * 14) this.dust.emit((Math.random() - 0.5) * 26, Math.random() * 9, (Math.random() - 0.5) * 16, 0.25, 0.12, 0, 5 + Math.random() * 3, 0.07, 0.05, 0xffc080, 0.55);
     this.dust.update(dt);

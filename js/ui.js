@@ -1,22 +1,24 @@
 // Skydelver UI: HUD, minimap, menus, results. DOM lives in index.html (HUD) and is built here (menu/result).
-import { CHASSIS, DUNGEONS, RARITY, COMP_TYPES, COMP_ORDER, computeStats, enabledItems, enabledOn, statLines, SYSTEMS, defaultGroups, DEFAULT_SYSTEMS,
+import { SHOCK_MULT, CHASSIS, SIZE_NAME, rosterOf, DUNGEONS, RARITY, COMP_TYPES, COMP_ORDER, computeStats, enabledItems, enabledOn, statLines, SYSTEMS, defaultGroups, DEFAULT_SYSTEMS,
   WEAPON_NAMES, WEAPON_CLASS, CLASS_LABEL, weaponItems, mountReason, sanitizeWeapons, sysIdsOf, syncGroups, SUPER_NAMES, isSuper, weaponLoc, superItem, chassisFor, mechOf, mechRarity } from './data.js';
 import { sfx, unlockAudio } from './audio.js';
 import { icon, hasIcon, glyph } from './icons.js';
-import { WEAPONS, ABILITIES } from './combat.js';
+import { WEAPONS, ABILITIES, missileUses } from './combat.js';
+import { renderLibrary } from './library.js';
 import { renderMap, renderCampaignResult, abortCard, mechTag } from './starmap.js';
 
 const ABIL = {
   shield: 'Shield Bubble', cloak: 'Cloak', dash: 'Dash', repair: 'Repair Burst',
   blastWave: 'Blast Wave', coolantBurst: 'Coolant Burst',
   orbitalStrike: 'Orbital Strike', overdrive: 'Overdrive', sanctuary: 'Sanctuary',
+  pounce: 'Pounce', regrow: 'Regrowth', targetLock: 'Target Lock', brace: 'Siege Stance', charge: 'Gore Charge', sporeCloud: 'Spore Cloud', brood: 'Brood', blink: 'Blink', emberTrail: 'Ember Trail',
   staticVeil: 'Static Veil', phaseShift: 'Phase Shift', gravityWell: 'Gravity Well', stormSurge: 'Storm Surge', mirage: 'Mirage', meteorCall: 'Meteor Call', tempest: 'Tempest', eclipse: 'Eclipse', supernova: 'Supernova',
   rampage: 'Feral Rampage', deadeye: 'Deadeye',
 };
-const CLASS_NAME = { machine: 'Mech gun', ascendant: 'Arcane', mutant: 'Mutation' };
-const MOUNT_TXT = { machine: 'Mounts on Mech chassis and Mutants. Ascendants need the Gun Mount Rig system.', ascendant: 'Mounts on Ascendants. Mech chassis need the Aether Adapter system. Mutants cannot channel it.', mutant: 'Mounts on Mutants. Any other chassis needs the Biograft Harness system.' };
+const CLASS_NAME = { machine: 'Mech gun', ascendant: 'Arcane', mutant: 'Bioid growth' };
+const MOUNT_TXT = { machine: 'Mounts on Mech chassis and Bioids. Ascendants need the Gun Mount Rig system.', ascendant: 'Mounts on Ascendants. Mech chassis need the Aether Adapter system. Bioids cannot channel it.', mutant: 'Mounts on Bioids. Any other chassis needs the Biograft Harness system.' };
 // fallback descriptions for supers whose ability is missing from combat.js ABILITIES
-const SUPER_FALLBACK = { rampage: { name: 'Feral Rampage', icon: '\u{1F98D}', drain: 0.12, desc: 'The mutant frenzy: faster, harder-hitting and resistant to damage while the meter drains.' } };
+const SUPER_FALLBACK = { rampage: { name: 'Feral Rampage', icon: '\u{1F98D}', drain: 0.12, desc: 'A Bioid frenzy: faster, harder-hitting and resistant to damage while the meter drains.' } };
 const CLASS_COL = { machine: '#8fb8d8', ascendant: '#c89cff', mutant: '#9fd47a' };
 const gIcon = (id) => icon(id.startsWith('ab:') ? id.slice(3) : id);
 const gName = (id) => id.startsWith('ab:') ? (ABIL[id.slice(3)] || id.slice(3)) : (WEAPON_NAMES[id] || id);
@@ -63,6 +65,7 @@ export class UI {
     this.el.menuBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
     this._lowSfx = 0; this._vigTimer = 0;
     { const g = document.createElement('div'); g.className = 'ghost'; this.el.hpBar.insertBefore(g, this.el.hpFill); this.el.hpGhost = g; }   // recent damage drains behind the bar
+    { const d = document.createElement('div'); d.className = 'plates hidden'; this.el.hpBar.appendChild(d); this.el.plates = d; }   // front / sides / rear armor left
     this.el.menuBtn.innerHTML = icon('menu'); for (const b of this.gb) b.rl.querySelector('.ico').innerHTML = icon('reload');
     this.el.wipe = document.createElement('div'); this.el.wipe.id = 'wipe'; root.appendChild(this.el.wipe);
   }
@@ -71,7 +74,7 @@ export class UI {
   _set(key, val, fn) { if (this.cache[key] !== val) { this.cache[key] = val; fn(val); } }
   _syncBtn() {
     const up = (el) => !this.el[el].classList.contains('hidden');
-    this.el.menuBtn.classList.toggle('hidden', !((this.hudOn || (up('menu') && this.state.titleSeen)) && !up('result')));
+    this.el.menuBtn.classList.toggle('hidden', !((this.hudOn || (up('menu') && this.state.titleSeen)) && !up('result') && !this.libOpen));
   }
   showHud(show) {
     this.hudOn = !!show; this._syncBtn();
@@ -102,6 +105,8 @@ export class UI {
     if (low) { const n = performance.now(); if (n - this._lowSfx > 2500) { this._lowSfx = n; sfx('lowhp'); } }
     const sh = hud.shield > 0 ? Math.min(1, hud.shield / Math.max(1, hud.maxHp * 0.5)) : 0;
     set('sh', Math.round(sh * 100), () => { E.shFill.style.transform = `scaleX(${sh})`; });
+    { const w = hud.plates, q = (v) => Math.round(v * 10); // armor plates: only shown once something has eaten into them
+      set('arm', w && w.show ? [w.front, w.side, w.rear].map(q).join() : '', (v) => { const c = (f) => (f > 0.66 ? '#e8d8b0' : f > 0.05 ? '#ff9a3a' : 'rgba(255,60,30,.35)'); E.plates.classList.toggle('hidden', !v); if (v) E.plates.style.borderColor = `${c(w.front)} ${c(w.side)} ${c(w.rear)}`; }); }
     const heatF = hud.maxHeat > 0 ? Math.max(0, Math.min(1, hud.heat / hud.maxHeat)) : 0;
     set('ht', Math.round(heatF * 200), () => { E.heatFill.style.transform = `scaleX(${heatF})`; });
     set('htt', Math.round(heatF * 100) + (hud.overheated ? 'o' : ''), () => { E.heatTxt.textContent = hud.overheated ? 'VENTING' : Math.round(heatF * 100) + '%'; });
@@ -135,9 +140,10 @@ export class UI {
         B.nm.textContent = u.map(w => (w.startsWith('ab:') ? gName(w).split(' ').pop() : gName(w)).slice(0, u.length > 1 ? 5 : g.ids.length > 1 ? 7 : 9).toUpperCase()).join('+') + (g.ids.length > 1 && u.length === 1 ? ' x' + g.ids.length : '');
       });
       set('go' + i, !!g.on, (v) => B.el.classList.toggle('on', v));
-      const hasBar = g.ammoMax > 0 || g.bar !== undefined;
+      const hasBar = g.ammoMax > 0 || g.bar !== undefined || g.usesMax > 0;
+      set('gu' + i, g.usesMax ? g.uses : -1, (v) => { if (v < 0) delete B.el.dataset.uses; else B.el.dataset.uses = v; });
       set('ge' + i, !hasBar, (v) => B.ammo.classList.toggle('empty', v));
-      if (hasBar) { const f = g.ammoMax > 0 ? (g.reloading ? g.reloading : g.ammo / g.ammoMax) : g.bar; set('gf' + i, Math.round(f * 100), () => { B.fill.style.transform = `scaleX(${f})`; }); set('gr' + i, !!g.reloading, (v) => B.el.classList.toggle('reloading', v)); }
+      if (hasBar) { const wait = !g.ammoMax && g.usesMax && g.uses > 0 && g.wait > 0, f = g.ammoMax > 0 ? (g.reloading ? g.reloading : g.ammo / g.ammoMax) : g.usesMax ? (wait ? 1 - g.wait : g.uses / g.usesMax) : g.bar; set('gf' + i, Math.round(f * 100), () => { B.fill.style.transform = `scaleX(${f})`; }); set('gr' + i, !!g.reloading || !!wait, (v) => B.el.classList.toggle('reloading', v)); }
       set('gc' + i, !!g.canReload, (v) => B.rl.classList.toggle('hidden', !v));
     }
     // boss
@@ -165,7 +171,8 @@ export class UI {
     set(key + 'm', meter, (v) => B.el.classList.toggle('meter', v));
     if (meter) { const ch = Math.max(0, Math.min(1, a.charge ?? 0)); set(key + 'ch', Math.round(ch * 180), () => B.ring.style.setProperty('--p', (ch * 360) + 'deg')); }
     set(key + 'up', a.upkeep > 0 ? Math.round(a.upkeep) : 0, (v) => { B.up.textContent = v > 0 ? '+' + v + '/s' : ''; });
-    set(key + 'ac', !!a.active, (v) => { B.el.classList.toggle('on', v); B.st.textContent = v ? 'ON' : ''; });
+    set(key + 'ac', !!a.active, (v) => B.el.classList.toggle('on', v));
+    set(key + 'st', !a.active ? '' : a.left > 0 ? Math.ceil(a.left) + 's' : 'ON', (v) => { B.st.textContent = v; });
     set(key + 'r', !!a.ready && !a.active, (v) => B.el.classList.toggle('ready', v));
     const lk = !!a.locked || (!a.ready && !a.active);
     set(key + 'lk', lk, (v) => B.el.classList.toggle('locked', v));
@@ -295,6 +302,17 @@ export class UI {
     this.root.classList.add('inmenu');
     this._renderMenu(); this._syncBtn();
   }
+  // library: opens over the menus, or over a paused run
+  openLibrary() {
+    this.libRun = !!(this.h.inRun && this.h.inRun()); this.libOpen = true; this.closePause(true);
+    if (this.libRun) { this.showHud(false); this.el.menu.classList.remove('hidden'); this.root.classList.add('inmenu'); }
+    this._renderMenu(); this._syncBtn();
+  }
+  closeLibrary() {
+    this.libOpen = false;
+    if (this.libRun) { this.hideMenu(); this.showHud(true); this.openPause(); } else this._renderMenu();
+    this._syncBtn();
+  }
   showModeSelect() { this.state.screen = 'mode'; this.closePause(true); this.showMenu(); }
 
   _on(el, fn) { el.dataset.nav = ''; el.addEventListener('click', (e) => { e.stopPropagation(); unlockAudio(); sfx('ui'); fn(e); }); return el; }
@@ -310,7 +328,8 @@ export class UI {
       M.onclick = () => { M.classList.remove('titlescreen'); S.titleSeen = true; unlockAudio(); sfx('ui'); this._renderMenu(); this._syncBtn(); };
       return;
     }
-    M.onclick = null;
+    if (this.libOpen) return renderLibrary(this, M);
+    M.classList.remove('libflat'); M.onclick = null;
     M.dataset.tab = S.screen; M.classList.toggle('stage', true); if (S.screen !== 'game') M._tab = '';
     if (S.screen === 'mode') return this._renderMode(M);
     if (S.screen === 'pick') return this._renderPick(M);
@@ -380,15 +399,15 @@ export class UI {
   _mechStage(sc, ids, cur, mods, mechFor, pick) {
     const rar = (id) => RARITY[mechRarity(id, mechFor(id))];
     const rail = document.createElement('div'); rail.className = 'chips scroll';
-    for (const id of ids) {
+    for (const g of rosterOf(ids)) { if (ids.length > 3) { const h = document.createElement('div'); h.className = 'cgrp'; h.textContent = g.label; rail.appendChild(h); } for (const id of g.ids) {
       const c = CHASSIS[id], b = document.createElement('div'); b.className = 'chip' + (id === cur ? ' on' : ''); b.style.setProperty('--c', rar(id).color);
-      b.innerHTML = `<b>${esc(c.name)}</b><small><em>${rar(id).name}</em> ${esc(c.role)}</small>`; this._on(b, () => pick(id)); rail.appendChild(b);
-    }
+      b.innerHTML = `<b>${esc(c.name)}</b><small><em>${rar(id).name}</em> ${SIZE_NAME[c.size]}</small>`; this._on(b, () => pick(id)); rail.appendChild(b);
+    } }
     const c = chassisFor(cur, mechFor(cur)), d = document.createElement('div'); d.className = 'mdetail'; d.style.setProperty('--c', hex(c.accent));
     const st = (ic, lab, val, frac) => `<div class="sbar">${icon(ic)}<span>${lab}</span><i><u style="width:${Math.round(Math.min(1, frac) * 100)}%"></u></i><b>${val}</b></div>`;
     const kit = [...c.weapons.map(w => [w, WEAPON_NAMES[w] || w]), ...[c.utility, c.offense, c.ultimate].filter(Boolean).map(a => [a, ABIL[a] || SUPER_NAMES[a] || a, a === c.ultimate])];
-    d.innerHTML = `<h2>${esc(c.name)}</h2><div class="role"><span class="rtag" style="--c:${rar(cur).color}">${rar(cur).name}</span>${esc(c.role)}</div><p>${esc(c.blurb)}</p>
-      <div class="sbars">${st('hull', 'HULL', Math.round(c.hp * mods.hpMult), c.hp * mods.hpMult / 700)}${st('speed', 'SPEED', (c.speed * mods.speedMult).toFixed(1), c.speed * mods.speedMult / 13.5)}${st('heat', 'HEAT', Math.round(c.heatCap * mods.heatCapMult), c.heatCap * mods.heatCapMult / 160)}${st('cooling', 'COOL', Math.round(c.cool * mods.coolMult), c.cool * mods.coolMult / 26)}</div>
+    d.innerHTML = `<h2>${esc(c.name)}</h2><div class="role"><span class="rtag" style="--c:${rar(cur).color}">${rar(cur).name}</span>${SIZE_NAME[c.size]} \u00B7 ${esc(c.role)}</div><p>${esc(c.blurb)}</p>
+      <div class="sbars">${st('hull', 'HULL', Math.round(c.hp * mods.hpMult), c.hp * mods.hpMult / 850)}${st('speed', 'SPEED', (c.speed * mods.speedMult).toFixed(1), c.speed * mods.speedMult / 13.5)}${st('heat', 'HEAT', Math.round(c.heatCap * mods.heatCapMult), c.heatCap * mods.heatCapMult / 160)}${st('cooling', 'COOL', Math.round(c.cool * mods.coolMult), c.cool * mods.coolMult / 26)}</div>
       <div class="kit">${kit.map(([i, n, u]) => `<div class="k${u ? ' u' : ''}">${icon(i)}<span>${esc(n)}</span></div>`).join('')}</div>`;
     sc.append(rail, d);
   }
@@ -404,7 +423,7 @@ export class UI {
     const extra = [mods.dmgMult > 1 ? `DMG <b>+${pc(mods.dmgMult - 1)}%</b>` : '', mods.rangeMult > 1 ? `RANGE <b>+${pc(mods.rangeMult - 1)}%</b>` : '', mods.cdrMult > 1 ? `HASTE <b>+${pc(mods.cdrMult - 1)}%</b>` : ''].filter(Boolean).map(x => `<span>${x}</span>`).join('');
     box.innerHTML = `<div class="hh"><span>${esc(ch.name)} \u00B7 WEIGHT <b class="${st.over ? 'bad' : 'ok'}">${st.weight.toFixed(1)}</b> / ${st.maxWeight}t</span><span>LOAD <b>${pc(st.load)}%</b></span></div>
       <div class="hbar wbar"><i style="width:${fill * 100}%;background:${st.over ? '#c8442a' : '#e0a24a'}"></i><u style="left:${mark * 100}%"></u></div>${warn}
-      <div class="hh" style="margin:1.2cqh 0 0"><span>SPEED <b>${(ch.speed * st.spdMul * mods.speedMult).toFixed(1)}</b></span><span>TURN <b>${(ch.turn * st.turnMul).toFixed(1)}</b></span><span>ARMOR <b>${st.armor}</b> (\u2212${pc(1 - 100 / (100 + st.armor))}% dmg)</span><span>COOL <b>${((ch.cool + st.coolAdd) * mods.coolMult).toFixed(1)}/s</b></span><span>HEAT <b>${Math.round(ch.heatCap * mods.heatCapMult)}</b></span><span>HULL <b>${Math.round(ch.hp * mods.hpMult)}</b></span><span>SHIELD <b>${shTxt}</b></span>${extra}</div>`;
+      <div class="hh" style="margin:1.2cqh 0 0"><span>SPEED <b>${(ch.speed * st.spdMul * mods.speedMult).toFixed(1)}</b></span><span>TURN <b>${(ch.turn * st.turnMul).toFixed(1)}</b></span><span>ARMOR F <b>${st.armor.front}</b> S <b>${st.armor.side}</b> R <b>${st.armor.rear}</b></span><span>COOL <b>${((ch.cool + st.coolAdd) * mods.coolMult).toFixed(1)}/s</b></span><span>HEAT <b>${Math.round(ch.heatCap * mods.heatCapMult)}</b></span><span>HULL <b>${Math.round(ch.hp * mods.hpMult)}</b></span><span>SHIELD <b>${shTxt}</b></span>${extra}</div>`;
     sc.appendChild(box);
     return st;
   }
@@ -442,6 +461,7 @@ export class UI {
     if (saved) btns.unshift(['CONTINUE', 'solid', () => { const p = this.h.onRogueContinue && this.h.onRogueContinue(); if (p) { S.chassis = (p.owned && p.owned[0]) || p.lastChassis; S.dungeon = p.lastDungeon || 'outpost'; S.screen = 'game'; S.tab = p.camp ? 'dungeon' : 'mech'; this.showMenu(p); } }]);
     wrap.appendChild(mk('THREE WORLDS', 'CAMPAIGN', 'Pick a route. Take the fuel. Beat the last boss.', btns, 'main'));
     wrap.appendChild(mk('ARMORY', 'FREE PLAY', 'Every mech and your permanent stash.', [['ENTER ARMORY', '', () => { const p = this.h.onArmory && this.h.onArmory(); S.screen = 'game'; this.showMenu(p || S.profile); }]], ''));
+    const lib = document.createElement('div'); lib.className = 'btn libb'; lib.innerHTML = icon('book') + ' LIBRARY'; this._on(lib, () => this.openLibrary()); wrap.appendChild(lib);
     M.appendChild(wrap);
     this._preview(CHASSIS[S.chassis] ? S.chassis : 'bulwark', null, -0.24);
   }
@@ -464,7 +484,7 @@ export class UI {
   wantsStage() { return this.state.titleSeen; }
 
   // ---- menu panel: settings, abandon, debug
-  togglePause() { if (!this.el.pause.classList.contains('hidden')) this.closePause(); else if (!this.el.menuBtn.classList.contains('hidden')) this.openPause(); }
+  togglePause() { if (this.libOpen) this.closeLibrary(); else if (!this.el.pause.classList.contains('hidden')) this.closePause(); else if (!this.el.menuBtn.classList.contains('hidden')) this.openPause(); }
   openPause() { this.pauseMsg = ''; this._confirmAb = false; this.h.onPause && this.h.onPause(true); this.el.pause.classList.remove('hidden'); this._renderPause(); }
   closePause(silent) { if (this.el.pause.classList.contains('hidden')) return; this.el.pause.classList.add('hidden'); if (!silent) this.h.onPause && this.h.onPause(false); }
   _renderPause() {
@@ -474,6 +494,7 @@ export class UI {
     const hd = document.createElement('div'); hd.className = 'ph';
     hd.innerHTML = '<b>MENU</b>';
     for (const [id, label] of [['settings', 'SETTINGS'], ['debug', 'DEBUG']]) { const t = document.createElement('div'); t.className = 'tab' + (this.pauseTab === id ? ' on' : ''); t.style.cssText = 'flex:none;min-width:16cqh;padding:1.4cqh 2cqh'; t.textContent = label; this._on(t, () => { this.pauseTab = id; this._renderPause(); }); hd.appendChild(t); }
+    const lb = document.createElement('div'); lb.className = 'btn'; lb.style.cssText = 'flex:none;min-width:16cqh;margin-left:auto'; lb.textContent = 'LIBRARY'; this._on(lb, () => this.openLibrary()); hd.appendChild(lb);
     const cl = document.createElement('div'); cl.className = 'btn solid'; cl.style.cssText = 'flex:none;min-width:14cqh'; cl.textContent = inRun ? 'RESUME' : 'CLOSE'; this._on(cl, () => this.closePause()); hd.appendChild(cl);
     P.appendChild(hd);
     const body = document.createElement('div'); body.className = 'pbody'; P.appendChild(body);
@@ -506,7 +527,7 @@ export class UI {
       btn(r1, 'ADD MECH', '', () => say(h.onDebug('mech', { id: ms.value })));
       btn(r1, 'ADD ALL', '', () => say(h.onDebug('mechAll')));
       sec('LOOT');
-      const kinds = [['any', 'Any type']].concat(COMP_ORDER.map(t => [t, COMP_TYPES[t].name]), [['weapon:machine', 'Mech guns'], ['weapon:ascendant', 'Arcane weapons'], ['weapon:mutant', 'Mutation weapons'], ['super:machine', 'Mech supers'], ['super:ascendant', 'Arcane supers'], ['super:mutant', 'Mutation supers']]);
+      const kinds = [['any', 'Any type']].concat(COMP_ORDER.map(t => [t, COMP_TYPES[t].name]), [['weapon:machine', 'Mech guns'], ['weapon:ascendant', 'Arcane weapons'], ['weapon:mutant', 'Bioid weapons'], ['super:machine', 'Mech supers'], ['super:ascendant', 'Arcane supers'], ['super:mutant', 'Bioid supers']]);
       const r2 = row('TYPE'); const ks = sel(r2, kinds, this._dbgKind || 'any'); ks.addEventListener('change', () => { this._dbgKind = ks.value; });
       const rs = sel(r2, [['-1', 'Any rarity']].concat(RARITY.map((x, i) => [String(i), x.name])), this._dbgRar || '-1'); rs.addEventListener('change', () => { this._dbgRar = rs.value; });
       const cn = document.createElement('input'); cn.type = 'number'; cn.min = 1; cn.max = 50; cn.value = this._dbgN || 1; cn.style.width = '10cqh'; cn.addEventListener('change', () => { this._dbgN = cn.value; }); cn.addEventListener('click', (e) => e.stopPropagation()); r2.appendChild(cn);
@@ -601,7 +622,7 @@ export class UI {
     mkHead('weapons', 'WEAPONS', `<span class="cnt">${wi.filter(Boolean).length}/${nw}</span> hardpoints \u00B7 super: ${su ? esc(su.name) : 'empty'} \u00B7 ${owned.length} owned`);
     if (!open.weapons) return;
     const fb = document.createElement('div'); fb.className = 'wfilter';
-    for (const [id, lab] of [['all', 'ALL'], ['machine', 'MECH'], ['ascendant', 'ARCANE'], ['mutant', 'MUTATION']]) { const t = document.createElement('div'); t.className = 'wf' + (wf === id ? ' on' : ''); t.textContent = lab; this._on(t, () => { S.wfilter = id; this._renderMenu(); }); fb.appendChild(t); }
+    for (const [id, lab] of [['all', 'ALL'], ['machine', 'MECH'], ['ascendant', 'ARCANE'], ['mutant', 'BIOID']]) { const t = document.createElement('div'); t.className = 'wf' + (wf === id ? ' on' : ''); t.textContent = lab; this._on(t, () => { S.wfilter = id; this._renderMenu(); }); fb.appendChild(t); }
     const ut = document.createElement('div'); ut.className = 'wf tog' + (un ? ' on' : ''); ut.textContent = (un ? '\u2611 ' : '\u2610 ') + 'UNCLAIMED'; ut.title = 'Hide weapons equipped on other mechs'; this._on(ut, () => { S.wunclaimed = !un; this._renderMenu(); }); fb.appendChild(ut);
     sc.appendChild(this._rarSelect('weapons'));
     sc.appendChild(fb);
@@ -677,20 +698,34 @@ export class UI {
       const A = ABILITIES[it.base] || SUPER_FALLBACK[it.base] || {};
       out.push(row('Ability', esc(A.name || SUPER_NAMES[it.base] || it.base)));
       if (A.desc) out.push(`<div class="ir inote">${esc(A.desc)}</div>`);
+      if (A.shock) out.push(row('Vs shields', `+${Math.round((SHOCK_MULT - 1) * 100)}% damage`));
       out.push(row('Power', `+${Math.round((s.powerMult || 0) * 100)}%${'' } <small>(damage / duration / area)</small>`), row('Charge rate', `+${Math.round((s.chargeMult || 0) * 100)}%`));
       if (A.drain > 0) out.push(row('Meter', `drains in ~${(1 / A.drain / (1 + 0) ).toFixed(0)}s at full charge`)); else if (A.delay) out.push(row('Meter', 'spends the whole meter on release'));
     } else {
       const W = WEAPONS[it.base];
       if (W) {
         const dm = s.dmgMult || 0, rm = s.rateMult || 0, hm = Math.max(-0.8, s.heatMult || 0), gm = s.rangeMult || 0, n = W.count || 1;
+        if (W.ramp) {
+          const d = W.dmg * W.rate * (1 + dm) * (1 + rm), h = W.heat * W.rate * (1 + hm) * (1 + rm);
+          out.push(row('Damage/sec', `${f(d)} \u2192 ${f(d * W.ramp.dmg)}${dl(dm)} <small>after ${W.ramp.t}s on one target</small>`), row('Range', `${f(W.range * (1 + gm))}m${dl(gm)} <small>base ${f(W.range)}</small>`), row('Heat/sec', `${f(h)}${dl(hm, true)}`), row('Melts armor', `${Math.round(W.melt * 100)}% \u2192 ${Math.round(W.melt * W.ramp.melt * 100)}% of damage`));
+          out.push('<div class="ir inote">Losing the target or switching to another starts the build-up over.</div>');
+        } else if (W.uses) {
+          const ch = CHASSIS[this.state.chassis] || {}, mods = computeStats(this.state.chassis, enabledItems(this.state.profile, this.state.chassis)).mods, u = missileUses(W.uses, ch, mods, it.special && it.special.id), v = W.dmg * (1 + dm) * n, bon = u - W.uses;
+          out.push(row('Damage/launch', `${Math.round(v)}${n > 1 ? ` <small>${n} \u00D7 ${Math.round(W.dmg * (1 + dm))}</small>` : ''}${dl(dm)}`), row('Uses', `${u}${bon > 0 ? ` <i class="up">(+${bon})</i> <small>on this mech</small>` : ''}`));
+          if (u > 1) out.push(row('Reload', `${f(W.reloadT / (1 + rm))}s${dl(rm)}`)); out.push(row('Range', `${f(W.range * (1 + gm))}m${dl(gm)}`), row('Blast', `${W.aoe}m`), row('Heat/launch', `${f(W.heat * (1 + hm))}${dl(hm, true)}`));
+          out.push(`<div class="ir inote">${W.homing ? 'Homing. ' : 'Flies straight. '}Tap its group to launch. Refill at a repair bay. In a group with guns it waits for a target worth it.</div>`);
+        } else {
         out.push(row('Damage/shot', `${f(W.dmg * (1 + dm))}${n > 1 ? ' \u00D7 ' + n : ''}${dl(dm)} <small>base ${f(W.dmg)}</small>`));
         out.push(row('Fire rate', `${f(W.rate * (1 + rm))}/s${dl(rm)} <small>base ${f(W.rate)}</small>`));
         out.push(row('Dmg/sec (approx)', f(W.dmg * (1 + dm) * n * W.rate * (1 + rm))));
         out.push(row('Range', `${f(W.range * (1 + gm))}m${dl(gm)} <small>base ${f(W.range)}</small>`));
-        out.push(row('Heat/shot', `${(W.heat * 2 * (1 + hm)).toFixed(1)}${dl(hm, true)} <small>base ${(W.heat * 2).toFixed(1)}</small>`));
+        out.push(row('Heat/shot', `${(W.heat * (1 + hm)).toFixed(1)}${dl(hm, true)} <small>base ${W.heat.toFixed(1)}</small>`));
+        if (W.melt) out.push(row('Melts armor', `${Math.round(W.melt * 100)}% of damage`));
+        if (W.shock) out.push(row('Vs shields', `+${Math.round((SHOCK_MULT - 1) * 100)}% damage`));
         if (W.ammo) out.push(row('Ammo', `${W.ammo} rounds \u00B7 ${W.reloadT}s reload`));
-        const notes = [W.pierce ? `pierces ${W.pierce}` : '', W.chain ? `chains to ${W.chain} more (${W.chainR}m)` : '', W.aoe ? `blast radius ${W.aoe}m` : '', W.homing ? 'homing' : '', W.lob ? 'lobbed shell' : '', W.linger ? `leaves a ${W.linger.r}m ${W.linger.slow ? 'slowing ' : ''}pool (${W.linger.dps} dps, ${W.linger.life}s)` : '', n > 1 ? `${n} projectiles per shot` : ''].filter(Boolean);
-        if (notes.length) out.push(row('Projectile', esc(notes.join(' \u00B7 '))));
+        const notes = [W.melee ? 'hits everything in front of you, within reach' : '', W.melee && W.melee.stun ? 'stuns' : '', W.fire ? 'sets targets on fire' : '', W.pierce ? `pierces ${W.pierce}` : '', W.chain ? `chains to ${W.chain} more (${W.chainR}m)` : '', W.aoe ? `blast radius ${W.aoe}m` : '', W.homing ? 'homing' : '', W.lob ? 'lobbed shell' : '', W.linger ? `leaves a ${W.linger.r}m ${W.linger.slow ? 'slowing ' : ''}pool (${W.linger.dps} dps, ${W.linger.life}s)` : '', n > 1 ? `${n} projectiles per shot` : ''].filter(Boolean);
+        if (notes.length) out.push(row(W.melee ? 'Swing' : 'Projectile', esc(notes.join(' \u00B7 '))));
+        }
       }
     }
     out.push(row('Weight', it.weight + 't'), row('Rarity', `<span style="color:${r.color}">${r.name}</span>`), row('Value', '\u2699' + (it.value | 0)));
@@ -757,7 +792,7 @@ export class UI {
     const wMul = (coolMul > 1 ? 0.6 : 1) * (od ? 2.5 : 1), hMul = od ? 0.5 : 1;
     const cooling = cool0 * 1.5 * coolMul;
     // ammo weapons: average heat over the whole fire+reload cycle (cooling keeps running during reload)
-    const wHeat = (w) => { const d = w.d, r = d.rate * w.rm * wMul, h = d.heat * 2 * hMul * w.hm; return d.ammo ? h * d.ammo / (d.ammo / r + d.reloadT) : h * r; };
+    const wHeat = (w) => { const d = w.d, r = d.rate * w.rm * wMul, h = d.heat * hMul * w.hm; return d.uses ? h * w.rm / d.reloadT : d.ammo ? h * d.ammo / (d.ammo / r + d.reloadT) : h * r; };
     for (const it of items) if (it.ws) it.heat = it.ws.reduce((a, d) => a + wHeat(d), 0);
     for (const it of items) it.v = it.kind === 'move' ? cool0 * 0.5 * coolMul : (it.heat || 0) * (it.kind === 'weapon' ? 1 : hMul);
     const act = items.filter(i => isOn(i) && i.v > 0), total = act.reduce((a, i) => a + i.v, 0), net = total - cooling, scale = Math.max(total, cooling) * 1.08 || 1;

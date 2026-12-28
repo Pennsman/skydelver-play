@@ -1608,10 +1608,10 @@ function buildDungeon(scene, defId, seed, tryNo, strict) {
   function genWaves(r) {
     const eff = r.depth + spec.effOff;
     const pool = Object.keys(ENEMY_KINDS).filter((k) => k !== 'boss' && ENEMY_KINDS[k].minDepth < 90 && (ENEMY_KINDS[k].cost <= spec.maxCost || (ENEMY_KINDS[k].big && spec.maxCost >= 7)) && ENEMY_KINDS[k].minDepth <= eff);
-    const caps = { turret: 3, heavy: 2, sniper: 2, artillery: 2, spitter: 3, charger: 4, ravager: 4, gorger: 3, bonecaster: 2, brute: 2, titan: 1, asc_tempest: 3, asc_veil: 2, asc_nova: 2 };
+    const caps = { turret: 3, heavy: 2, sniper: 2, artillery: 2, spitter: 3, charger: 4, ravager: 4, gorger: 3, bonecaster: 2, brute: 2, bio_stalker: 4, bio_hulk: 2, titan: 1, asc_tempest: 3, asc_veil: 2, asc_nova: 2 };
     // faction mix: each room has a dominant faction and sometimes a minor second one
     const FAC = (k) => ENEMY_KINDS[k].faction || 'machine';
-    const facW = eff <= 0 ? { machine: 0.86, beast: 0.14, ascendant: 0 } : { machine: 0.55, beast: 0.25, ascendant: 0.2 };
+    const facW = eff <= 0 ? { machine: 0.86, beast: 0.14, bioid: 0, ascendant: 0 } : { machine: 0.5, beast: 0.2, bioid: 0.12, ascendant: 0.18 };
     for (const f in facW) if (!pool.some((k) => FAC(k) === f)) facW[f] = 0;
     const pickFac = (excl) => {
       let t = 0; for (const f in facW) if (f !== excl) t += facW[f];
@@ -1671,13 +1671,13 @@ function buildDungeon(scene, defId, seed, tryNo, strict) {
   }
   const used0 = [];
   // ----- campaign fights: exact head counts, composition from the difficulty (0..100) and the world's faction weights -----
-  const CAPS = { turret: 3, heavy: 2, sniper: 2, artillery: 2, spitter: 3, charger: 4, ravager: 5, gorger: 3, bonecaster: 2, brute: 2, asc_tempest: 3, asc_veil: 2, asc_nova: 2 };
+  const CAPS = { turret: 3, heavy: 2, sniper: 2, artillery: 2, spitter: 3, charger: 4, ravager: 5, gorger: 3, bonecaster: 2, brute: 2, bio_stalker: 4, bio_hulk: 2, asc_tempest: 3, asc_veil: 2, asc_nova: 2 };
   const roomDiff = (r) => Math.max(0, Math.min(100, mission.difficulty + (r.prog - 0.45) * 14));
   // difficulty -> depth of the free-play dungeons (0 = first rooms, 50 = middle of the bunker, 100 = far end of the station)
   const effOf = (d) => (d < 50 ? d / 50 * 3.2 : 3.2 + (d - 50) / 50 * 5.8), maxCostOf = (d) => (d < 12 ? 3 : d < 34 ? 4 : d < 58 ? 5 : d < 72 ? 6 : 7), meanCostOf = (d) => 1.5 + d * 0.021;
   function pickUnits(n, d, small) { // n kinds whose total threat follows the difficulty
     const eff = effOf(d), mc = small ? Math.min(4, maxCostOf(d)) : maxCostOf(d), pool = Object.keys(ENEMY_KINDS).filter((k) => { const K = ENEMY_KINDS[k]; return K.cost <= mc && K.minDepth <= eff && !K.big && !K.boss; });
-    const FAC = (k) => ENEMY_KINDS[k].faction || 'machine', W = mission.fac || { machine: 0.6, beast: 0.25, ascendant: 0.15 };
+    const FAC = (k) => ENEMY_KINDS[k].faction || 'machine', W = mission.fac || { machine: 0.55, beast: 0.2, bioid: 0.1, ascendant: 0.15 };
     const pickFac = (not) => { let t = 0; for (const f in W) if (f !== not && pool.some((k) => FAC(k) === f)) t += W[f]; let q = fightRng() * t; for (const f in W) if (f !== not && pool.some((k) => FAC(k) === f) && (q -= W[f]) <= 0) return f; return 'machine'; };
     const dom = pickFac(null), sec = fightRng() < 0.2 + d * 0.004 ? pickFac(dom) : null, counts = {}, out = [];
     let budget = n * meanCostOf(d) * (dom === 'machine' ? 1 : 1.2) * (small ? 0.8 : 1);

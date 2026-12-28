@@ -91,7 +91,7 @@ export class Pad {
 
   // menus are rebuilt on every change: pick the control that took the place of the one that had focus
   _keep(top) {
-    const S = this.ui.state, scope = [top.id || top.className, top.id === 'menu' ? [S.screen, S.tab, S.svc, S.storeTab, S.garTab].join() : top.id === 'pause' ? this.ui.pauseTab : ''].join('|');
+    const S = this.ui.state, scope = [top.id || top.className, top.id === 'menu' ? [this.ui.libOpen && this.ui.lib.tab, S.screen, S.tab, S.svc, S.storeTab, S.garTab].join() : top.id === 'pause' ? this.ui.pauseTab : ''].join('|');
     const panel = !!top.querySelector('.npanel .deploy'), opened = panel && !this.panel; this.panel = panel;
     if (scope === this.scope && this.focus && this.focus.isConnected && top.contains(this.focus) && !opened) { this._note(this.focus); return; }
     const L = this._list(top); if (!L.length) { this._mark(null); return; }
@@ -125,7 +125,7 @@ export class Pad {
     const ax = this.ax, x = Math.abs(ax[0]) > 0.55 && Math.abs(ax[0]) >= Math.abs(ax[1]) ? Math.sign(ax[0]) : 0, y = Math.abs(ax[1]) > 0.55 && !x ? Math.sign(ax[1]) : 0;
     const dir = down[UP] || y < 0 ? 'up' : down[DOWN] || y > 0 ? 'down' : down[LEFT] || x < 0 ? 'left' : down[RIGHT] || x > 0 ? 'right' : '';
     if (dir !== this.dir) { this.dir = dir; this.rep = 0.36; if (dir) this._step(top, dir); } else if (dir && (this.rep -= dt) <= 0) { this.rep = 0.1; this._step(top, dir); }
-    if (Math.abs(ax[2]) > 0.25 || Math.abs(ax[3]) > 0.25) { const f = this.focus, sc = (f && f.closest('.scroll, .pbody, .lootlist')) || q('.scroll, .pbody, .lootlist, .mdetail'); if (sc) { const k = top.clientHeight * 1.6 * dt; sc.scrollTop += ax[3] * k; sc.scrollLeft += ax[2] * k; } }
+    if (Math.abs(ax[2]) > 0.25 || Math.abs(ax[3]) > 0.25) { const f = this.focus, sc = q('.lib .mdetail') || (f && f.closest('.scroll, .pbody, .lootlist')) || q('.scroll, .pbody, .lootlist, .mdetail'); if (sc) { const k = top.clientHeight * 1.6 * dt; sc.scrollTop += ax[3] * k; sc.scrollLeft += ax[2] * k; } }
     if (hit(LB) || hit(RB)) {
       const t = [...top.querySelectorAll('.segb')], T = t.length ? t : [...top.querySelectorAll('.tab')]; if (T.length) click(T[(T.findIndex((e) => e.classList.contains('on')) + (hit(RB) ? 1 : -1) + T.length) % T.length]);
     } else if (hit(A)) {

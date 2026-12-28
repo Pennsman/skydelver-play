@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CHASSIS, DUNGEONS, ENEMY_KINDS, SAVE_KEY, OLD_SAVE_KEYS, computeStats, makeRng, DEFAULT_SYSTEMS, newProfile, migrateProfile, enabledItems, enabledOn, toggleItem, equipWeapon, equipItem, unequipItem, weaponItems, superItem, sanitizeWeapons, syncGroups, ensureWeapons, CLASS_LABEL, MODELS, SUPER_MODELS, makeComponent, makeSuper, COMP_ORDER, RARITY, enabledIds, chassisFor, mechOf, mechRarity, MECH_BASE_RARITY, MECH_UPS, MECH_UP_MAX, GEAR_UP_MAX, mechUpCost, gearUpCost, upgradeGear } from './data.js';
+import { CHASSIS, DUNGEONS, ENEMY_KINDS, SAVE_KEY, OLD_SAVE_KEYS, fixPlates, computeStats, makeRng, DEFAULT_SYSTEMS, newProfile, migrateProfile, enabledItems, enabledOn, toggleItem, equipWeapon, equipItem, unequipItem, weaponItems, superItem, sanitizeWeapons, syncGroups, ensureWeapons, CLASS_LABEL, MODELS, SUPER_MODELS, makeComponent, makeSuper, COMP_ORDER, RARITY, enabledIds, chassisFor, mechOf, mechRarity, MECH_BASE_RARITY, MECH_UPS, MECH_UP_MAX, GEAR_UP_MAX, mechUpCost, gearUpCost, upgradeGear } from './data.js';
 import { newCampaign, curAct, nodeById, reachable, jump, services, completeNode, missionFor, rollMech, storeStock, buyPrice, EJECT_CHANCE } from './campaign.js';
 import { createDungeon } from './world.js';
 import { Combat } from './combat.js';
@@ -122,6 +122,7 @@ const handlers = {
   getSettings: () => settings,
   onSetting: (k, v) => { settings[k] = v; saveSettings(); if (k === 'volume') setMasterVolume(v); if (k === 'music') setMusic(v); if (k === 'gfx') { autoQ.level = LADDER.length - 1; settings.autoQ = autoQ.level; saveSettings(); resize(); } if (k === 'buzz' && v) buzz(30); },
   onPreview: (cid, weapons, offset) => hangar.show(cid, weapons, offset, chassisFor(cid, mechOf(profile, cid))),
+  onLibPreview: (it) => { if (it.foe) return hangar.showFoe(it.foe, -0.08); if (it.mech) hangar.show(it.mech[0], it.mech[1], -0.08); return null; },
   onAbandon: () => abandonRun(),
   onAbort: () => { if (!run) return; setPaused(false); endRun('aborted'); },
   canAbort: () => othersWaiting(),
@@ -151,6 +152,7 @@ const handlers = {
   onRogueContinue: () => { try { const p = JSON.parse(localStorage.getItem(ROGUE_KEY) || 'null'); if (p && p.rogue) {
     if (!p.camp || p.camp.v !== 1) p.camp = newCampaign();   // runs saved before the star map keep their mechs and gear
     if (!p.mechs) p.mechs = {}; for (const c of p.owned) if (!p.mechs[c]) p.mechs[c] = { rarity: MECH_BASE_RARITY[c] || 0, up: {} };
+    fixPlates(p.stash); for (const k in p.camp.stock || {}) fixPlates(p.camp.stock[k]);
     delete p.openDungeons; rogue = { dead: false }; profile = p; save(); return p; } } catch (e) {} return null; },
   onArmory: () => { rogue = null; profile = armory; return profile; },
   onDebug: (what, a = {}) => {
@@ -181,7 +183,7 @@ pad = ui.pad = new Pad(root, input, ui, { inRun: () => state === 'run' && !!run 
 let state = 'menu';
 let run = null;
 autoQ = new AutoQuality(Math.max(0, Math.min(LADDER.length - 1, settings.autoQ | 0)), (l) => { settings.autoQ = l; saveSettings(); resize(); });
-hangar.bind(ui.el.menu, () => state === 'menu');
+hangar.bind(ui.el.menu, () => state === 'menu' || ui.libOpen);
 new ResizeObserver(resize).observe(root); window.addEventListener('resize', resize); resize();
 
 function toMenu() {
@@ -373,7 +375,7 @@ function updateRepairBays(r, P, dt, moveIntent) {
     const dx = n.x - P.pos.x, dz = n.z - P.pos.z, d = Math.hypot(dx, dz);
     if (!n.armed && d > BAY_R * 1.8) n.armed = true; // must step off before re-entering
     if (n.phase === 0) {
-      const need = P.hp < P.maxHp * 0.995 || P.heat > 15;
+      const need = P.hp < P.maxHp * 0.995 || P.heat > 15 || P.armorWorn || P.missilesSpent;
       if (n.armed && need && P.alive && d < BAY_R && !moveIntent) {
         n.idleT += dt;
         if (n.idleT > 0.3) { n.phase = 1; n.prog = 0; n.armed = false; r.bay = n; ui.toast('Repair bay powering up…', 'good', 2200); sfx('vent', 0.5); }
@@ -389,11 +391,12 @@ function updateRepairBays(r, P, dt, moveIntent) {
       if (wantsOut && n.prog < 1) { n.phase = 3; n.prog = n.prog; }
       else if (n.prog >= 1) { n.phase = 2; sfx('heal', 0.6); }
     } else if (n.phase === 2) {
-      const amt = Math.min(BAY_RATE * dt, n.pool);
-      P.hp = Math.min(P.maxHp, P.hp + amt * P.maxHp); n.pool -= amt;
+      const amt = P.hp < P.maxHp * 0.999 || P.heat >= 2 || P.armorWorn ? Math.min(BAY_RATE * dt, n.pool) : 0;   // only missiles left to load: no hull charge spent
+      P.hp = Math.min(P.maxHp, P.hp + amt * P.maxHp); n.pool -= amt; P.mendArmor(amt * 2.5);
+      if (n.pool > 0) n.pool = Math.max(0, n.pool - 0.12 * combat.restock(P, dt));   // missiles come out of the same charge
       combat.coolPlayer(0); P.heat = Math.max(0, P.heat - 40 * dt);
       n.fxT = (n.fxT || 0) - dt; if (n.fxT <= 0) { n.fxT = 0.35; combat.spawnFx('heal', P.pos.x, P.pos.z, { count: 3 }); }
-      if (wantsOut || n.pool <= 0.0001 || (P.hp >= P.maxHp * 0.999 && P.heat < 2)) { n.phase = 3; n.prog = 1; ui.toast(n.pool <= 0.0001 ? 'Repair bay depleted' : 'Powering down…', 'warn', 1500); }
+      if (wantsOut || n.pool <= 0.0001 || (P.hp >= P.maxHp * 0.999 && P.heat < 2 && !P.armorWorn && !P.missilesSpent)) { n.phase = 3; n.prog = 1; ui.toast(n.pool <= 0.0001 ? 'Repair bay depleted' : 'Powering down…', 'warn', 1500); }
     }
     if (n.phase === 3) {
       n.prog = Math.max(0, n.prog - dt / BAY_DOWN);
@@ -459,6 +462,8 @@ function updateRun(dt) {
     } else if (ev.type === 'playerDied') {
       ui.toast('MECH DESTROYED', 'bad', 2000);
       endRun('dead');
+    } else if (ev.type === 'noLaunch') {
+      sfx('ui', 0.6); ui.toast(ev.why === 'empty' ? 'No missiles left. Refill at a repair bay' : ev.why === 'reload' ? 'Missiles reloading' : 'No target for the missiles', 'warn', 1300);
     } else if (ev.type === 'ultReady') {
       ui.toast('ULTIMATE READY', 'good', 1500);
     } else if (ev.type === 'allyDown') {
@@ -625,7 +630,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   if (document.hidden) { last = now; return; }
   pad.poll(now);
-  const menu = state === 'menu';
+  const menu = state === 'menu' || ui.libOpen;   // the library can also open over a paused run
   if (menu && now - last < 30) return;   // the hangar runs at ~30 fps: cool phone, long battery
   const raw = (now - last) / 1000, dt = Math.min(0.05, raw); last = now; feedScore(now);
   if (state === 'run' && !paused && !FIXED[settings.gfx]) autoQ.frame(raw);

@@ -9,7 +9,7 @@ const state = { mode: 'menu', heat: 0, boss: false, low: false, paused: false, e
 export function setMasterVolume(v) { userVol = Math.max(0, Math.min(1, +v || 0)); if (master) master.gain.value = userVol * 1.5; }
 
 // ---- rendering: what a fight needs first, then menus and instruments
-const FIRST = ['ui', 'autocannon', 'hit', 'pulse', 'laser', 'scatter', 'rail', 'missile', 'boomS', 'boomM', 'stomp', 'stompL', 'm_drone', 'm_choir', 'm_oud', 'm_reed', 'm_low', 'm_mid', 'm_frame', 'm_bass'];
+const FIRST = ['ui', 'autocannon', 'hit', 'pulse', 'laser', 'beam', 'beamhot', 'scatter', 'rail', 'missile', 'boomS', 'boomM', 'stomp', 'stompL', 'm_drone', 'm_choir', 'm_oud', 'm_reed', 'm_low', 'm_mid', 'm_frame', 'm_bass'];
 const QUEUE = [...FIRST, ...Object.keys(SOUNDS).filter(n => !FIRST.includes(n))];
 const store = (name, v, b) => { (raw[name] || (raw[name] = []))[v] = b; };
 let fellBack = false;
@@ -46,8 +46,8 @@ if (typeof window !== 'undefined') {
 }
 
 // ---- playing
-const GAP = { hit: 48, hitflesh: 48, hitshield: 60, eshot: 45, eplasma: 60, crumble: 70, boomS: 45, boomM: 60, boomL: 120, pickup: 55, step: 90, stomp: 90, stompL: 90, hurt: 80 }, DUCK = { boomL: 0.45, death: 0.3, ultimate: 0.4, boomM: 0.72, rail: 0.75, storm: 0.78 };
-const FLAT = new Set(['ui', 'loot', 'heal', 'ready', 'lowhp', 'extract', 'overheat', 'ultimate', 'reload', 'shield']);   // these keep their exact pitch
+const GAP = { flame: 70, missile: 40, beam: 90, beamhot: 90, hit: 48, hitflesh: 48, hitshield: 60, eshot: 45, eplasma: 60, crumble: 70, boomS: 45, boomM: 60, boomL: 120, pickup: 55, step: 90, stomp: 90, stompL: 90, hurt: 80 }, DUCK = { boomL: 0.45, death: 0.3, ultimate: 0.4, boomM: 0.72, rail: 0.75, ppc: 0.78, launch: 0.7, hcannon: 0.8, storm: 0.78 };
+const FLAT = new Set(['beam', 'beamhot', 'ui', 'loot', 'heal', 'ready', 'lowhp', 'extract', 'overheat', 'ultimate', 'reload', 'shield']);   // these keep their exact pitch
 function duck(to) { const t = ctx.currentTime, g = duckBus.gain; if (g.value < to) return; g.cancelScheduledValues(t); g.setTargetAtTime(to, t, 0.015); g.setTargetAtTime(1, t + 0.16, 0.32); }
 function fire(name, vol, pan) {
   const now = performance.now(); if (now - (lastPlay[name] || 0) < (GAP[name] || 26)) return; if (voices > 34 || (voices > 22 && vol < 0.3)) return;
