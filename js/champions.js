@@ -37,8 +37,8 @@ export function champBuild(e, o) {
 export function champUpdate(c, e, dt) {
   const T = e.champ, P = c.player, up = e.up === undefined || e.up > 0.5, show = e.alive && up && e._vis !== false; e.chK += ((show ? 1 : 0) - e.chK) * Math.min(1, dt * 5);
   e.chM.visible = e.chK > 0.02; e.chM.rotation.y += dt * (T.id === 'swift' ? 2.4 : 0.7); e.chM.scale.setScalar(Math.max(0.01, (e.radius * 1.25 + 0.7) * e.chK)); e.chM.material.opacity = 0.6 + 0.25 * Math.sin(e.age * 5);
-  if (!show || !e.alerted) return;
-  if (c.rng() < dt * 9) { const a = c.rng() * 6.283, r = e.radius * 1.2; c.addParts.emit(e.pos.x + Math.cos(a) * r, 0.4, e.pos.z + Math.sin(a) * r, 0, 3 + c.rng() * 3, 0, 0.8, 0.28, 0.05, T.col, 0.9); }
+  if (!e.alive || !up || e._clr === false || !e.alerted) return;   // it still acts from your blind spot
+  if (show && c.rng() < dt * 9) { const a = c.rng() * 6.283, r = e.radius * 1.2; c.addParts.emit(e.pos.x + Math.cos(a) * r, 0.4, e.pos.z + Math.sin(a) * r, 0, 3 + c.rng() * 3, 0, 0.8, 0.28, 0.05, T.col, 0.9); }
   const d = Math.hypot(P.pos.x - e.pos.x, P.pos.z - e.pos.z); if (d > 46 || (e.chT -= dt) > 0) return;
   if (T.id === 'storm') { e.chT = 4.2; if (P.alive) c.hazards.once('glyph', P.pos.x + (P.vel ? P.vel.x * 0.5 : 0), P.pos.z + (P.vel ? P.vel.z * 0.5 : 0), 3.2); }
   else if (T.id === 'warlord') { e.chT = 6; c.ring(e.pos.x, e.pos.z, 2, 17, 0.6, T.col, 0.7); for (const o of c.enemies) if (o !== e && o.alive && !o.boss && !(o.def && o.def.structure) && Math.hypot(o.pos.x - e.pos.x, o.pos.z - e.pos.z) < 17) o.rage = Math.max(o.rage, 4); }

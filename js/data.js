@@ -290,6 +290,14 @@ export const CHASSIS = {
   },
 };
 
+// How much each mech sees, in degrees around where it faces; the rest is a blind spot. front: also blind over this many degrees dead ahead (eyes on the sides).
+const VIEW = { bulwark: 155, bastion: 155, mender: 155, jackal: 180, talon: 180, wraith: 120, nova: 155, cinder: 155, oracle: 360, veil: 210, wisp: 210, tempest: 210, matriarch: 240, gorehorn: 210, behemoth: 210, harrow: 210, vitriol: 100, skitter: 330 };
+for (const id in VIEW) CHASSIS[id].view = VIEW[id];
+CHASSIS.skitter.viewFront = 30;
+// cosines of the edges of a view: in sight when a <= cos(angle off the nose) <= b. slack: widen by this angle (radians)
+export const viewEdges = (ch, slack = 0) => { const h = Math.min(Math.PI, (ch.view || 360) * Math.PI / 360 + slack), f = (ch.viewFront || 0) * Math.PI / 360 - slack; return [h >= Math.PI ? -2 : Math.cos(h), f > 0 ? Math.cos(f) : 2]; };
+export const viewText = (ch) => ch.viewFront ? `both sides, blind ${ch.viewFront}\u00B0 ahead and ${360 - ch.view}\u00B0 behind` : ch.view >= 360 ? 'all around' : ch.view + '\u00B0 ahead';
+
 // Roster order for menus: by type, then light to heavy. rosterOf(ids) -> [{ fac, label, ids }], empty types left out.
 export const SIZE_NAME = { light: 'Light', medium: 'Medium', heavy: 'Heavy' };
 const _SIZE = ['light', 'medium', 'heavy'];

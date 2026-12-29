@@ -17,7 +17,7 @@ export class Sight {
     for (const s of props) this._prop(s, 2);
     this.data = new Uint8Array(N * N * 2); this.tex = new THREE.DataTexture(this.data, N, N, THREE.RGFormat, THREE.UnsignedByteType); this.tex.minFilter = this.tex.magFilter = THREE.LinearFilter; this.tex.needsUpdate = true;
     this.u = { uSeen: { value: this.tex }, uSeenO: { value: new THREE.Vector4(this.ox, this.oz, 1 / (N * CELL), 0) } };
-    this.t = 0; this.rev = 0; this.grew = 0;   // rev: bumped when enough new ground was seen for the map to redraw
+    this.t = 0; this.yaw = 0; this.rev = 0; this.grew = 0;   // rev: bumped when enough new ground was seen for the map to redraw
   }
   _prop(s, v) {
     const i0 = Math.max(0, Math.floor((s.x0 - this.ox) / CELL)), i1 = Math.min(this.W - 1, Math.floor((s.x1 - this.ox) / CELL)), j0 = Math.max(0, Math.floor((s.z0 - this.oz) / CELL)), j1 = Math.min(this.H - 1, Math.floor((s.z1 - this.oz) / CELL));
@@ -43,15 +43,27 @@ export class Sight {
       if (blocked) return;
     }
   }
-  look(x, z) {
+  // eye: { yaw, view, front } in degrees (data.js VIEW). Nothing: sees all around
+  look(x, z, eye) {
     const W = this.W, H = this.H, T = this.tgt; for (const k of this.lit) T[k] = 0; this.lit.length = this.edge.length = 0;
     const cx = Math.floor((x - this.ox) / CELL), cz = Math.floor((z - this.oz) / CELL); this._mark(cx, cz, 0); for (const o of OCT) this._cast(cx, cz, 1, 1, 0, o);
     // a wall you can see shows its top and a little of what lies behind it, fading out; only solid cells, so no neighbouring room is given away
     const E = this.edge; for (let e = 0; e < E.length; e += 3) { const i = E[e], j = E[e + 1], f = E[e + 2], w = this.wall[j * W + i]; if (!w) continue;
       for (const [a, b, g] of RIM) { if (w === 2 && a * a + b * b > 8) continue; const u = i + a, v = j + b; if (u < 0 || v < 0 || u >= W || v >= H) continue; const k = v * W + u, q = f * g; if (this.wall[k] !== w || T[k] >= q) continue; if (T[k] === 0) this.lit.push(k); T[k] = q; } }
+    if (eye && eye.view < 360) this._blind(x, z, eye);
   }
-  update(dt, x, z, cx, cz) {
-    if ((this.t -= dt) <= 0) { this.t = 0.08; this.look(x, z); }
+  // darken what lies outside the mech's field of view, bar the ground right at its feet
+  _blind(x, z, eye) {
+    const T = this.tgt, W = this.W, L = this.lit, fx = Math.sin(eye.yaw), fz = Math.cos(eye.yaw), h = eye.view * Math.PI / 360, f = (eye.front || 0) * Math.PI / 360, S = 0.09;   // S: half width of the soft edge, radians
+    for (let n = 0; n < L.length; n++) {
+      const k = L[n], i = k % W, dx = this.ox + (i + 0.5) * CELL - x, dz = this.oz + ((k - i) / W + 0.5) * CELL - z, d = Math.sqrt(dx * dx + dz * dz); if (d < 4) continue;
+      const a = Math.acos(Math.max(-1, Math.min(1, (dx * fx + dz * fz) / d))); let q = (h + S - a) / (2 * S); if (f) q = Math.min(q, (a - f + S) / (2 * S)); if (q >= 1) continue;
+      T[k] *= Math.max(0, q, 1 - (d - 4) / 3);
+    }
+  }
+  update(dt, x, z, cx, cz, eye) {
+    this.t -= dt; const turn = eye && eye.view < 360 ? Math.abs(Math.atan2(Math.sin(eye.yaw - this.yaw), Math.cos(eye.yaw - this.yaw))) : 0;
+    if (this.t <= 0 || (this.t < 0.05 && turn > 0.05)) { this.t = 0.08; this.yaw = eye ? eye.yaw : 0; this.look(x, z, eye); }   // sooner while turning
     const W = this.W, H = this.H, T = this.tgt, V = this.vis, M = this.mem, D = this.data, up = Math.min(1, dt * 9), dn = Math.min(1, dt * 4), i0 = Math.round((cx - this.ox) / CELL) - N / 2, j0 = Math.round((cz - this.oz) / CELL) - N / 2;
     for (let j = 0, p = 0; j < N; j++) for (let i = 0; i < N; i++, p += 2) {
       const u = i + i0, v = j + j0; if (u < 0 || v < 0 || u >= W || v >= H) { D[p] = D[p + 1] = 0; continue; }

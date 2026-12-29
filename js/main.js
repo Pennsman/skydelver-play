@@ -473,7 +473,7 @@ function updateRun(dt) {
   }
 
   // dungeon events
-  for (const ev of dungeon.update(dt, P.pos, r.camPos)) {
+  for (const ev of dungeon.update(dt, P.pos, r.camPos, P.alive ? { yaw: P.yaw, view: P.chassis.view, front: P.chassis.viewFront } : null)) {
     if (ev.type === 'fightStart') {
       sfx('door');
       r.fights.add(ev.room);

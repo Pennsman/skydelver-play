@@ -15,8 +15,8 @@ class Snd {
   noise(v, type, f0, f1, q, o, p) { let lo = 0, bd = 0; const k = 1 / q, T = p || o.d * 1.5; return this.each(o, (t) => { const h = f1 + (f0 - f1) * exp(-t / T), f = 2 * sin(Math.PI * min(0.24, h / SR)), x = nz() * (type === 'hp' ? 1.2 : min(5, Math.sqrt(SR * 0.5 / (type === 'lp' ? h : h / q))));   // narrow bands get the gain they lose
     for (let j = 0; j < 2; j++) { lo += f * 0.5 * bd; const hi = x - lo - k * bd; bd += f * 0.5 * hi; if (j) return v * (type === 'lp' ? lo : type === 'bp' ? bd * k * 1.4 : hi); } }); }
   fm(v, f0, f1, p, ratio, ind, indD, o) { let c = 0, m = 0; return this.each(o, (t) => { const f = f1 + (f0 - f1) * exp(-t / p); c += TAU * f / SR; m += TAU * f * ratio / SR; return v * sin(c + sin(m) * ind * exp(-t / indD)); }); }
-  // detuned saws through a falling lowpass
-  saw(v, f0, f1, p, c0, c1, o, det = 0.007, q = 0.8) { const ph = [rnd(), rnd(), rnd()]; let lo = 0, bd = 0; return this.each(o, (t) => { const f = f1 + (f0 - f1) * exp(-t / p); let x = 0; for (let j = 0; j < 3; j++) { const dt = f * (1 + (j - 1) * det) / SR; let q = ph[j] += dt; if (q >= 1) q = ph[j] -= 1; let s = 2 * q - 1; if (q < dt) { const u = q / dt; s -= u + u - u * u - 1; } else if (q > 1 - dt) { const u = (q - 1) / dt; s -= u * u + u + u + 1; } x += s; } const g = 2 * sin(Math.PI * min(0.24, (c1 + (c0 - c1) * exp(-t / (o.d * 1.2))) / SR)); lo += g * bd; bd += g * (x / 3 - lo - bd / q); return v * lo; }); }
+  // detuned saws through a falling lowpass (gm: above this the filter runs away to infinity)
+  saw(v, f0, f1, p, c0, c1, o, det = 0.007, q = 0.8) { const gm = 0.95 * (Math.sqrt(1 / (q * q) + 4) - 1 / q), ph = [rnd(), rnd(), rnd()]; let lo = 0, bd = 0; return this.each(o, (t) => { const f = f1 + (f0 - f1) * exp(-t / p); let x = 0; for (let j = 0; j < 3; j++) { const dt = f * (1 + (j - 1) * det) / SR; let q = ph[j] += dt; if (q >= 1) q = ph[j] -= 1; let s = 2 * q - 1; if (q < dt) { const u = q / dt; s -= u + u - u * u - 1; } else if (q > 1 - dt) { const u = (q - 1) / dt; s -= u * u + u + u + 1; } x += s; } const g = min(gm, 2 * sin(Math.PI * min(0.24, (c1 + (c0 - c1) * exp(-t / (o.d * 1.2))) / SR))); lo += g * bd; bd += g * (x / 3 - lo - bd / q); return v * lo; }); }
   // struck metal: inharmonic partials, high ones die first
   metal(v, f, o, set = [1, 1.51, 2.27, 2.93, 4.1, 5.43]) { set.forEach((r, i) => { const fr = f * r * rr(0.99, 1.01), w = TAU * fr / SR, a = v / (1 + i * 0.55); if (fr < SR * 0.45) this.each({ ...o, d: o.d / (1 + i * 0.5) }, (t, n) => a * sin(w * n + i)); }); return this; }
   click(v, t = 0) { return this.noise(v, 'hp', 5200, 2600, 0.7, { t, a: 0.0002, d: 0.0022 }); }
@@ -127,6 +127,7 @@ export function render(name, v) {
   const [, db, fn] = SOUNDS[name]; seed = 7919 * (v + 1); for (let i = 0; i < name.length; i++) seed = (seed * 31 + name.charCodeAt(i)) >>> 0;
   lean = name.startsWith('m_') ? 1 : 0.72;
   const s = fn(v).hp(name.startsWith('m_') ? 28 : 38); if (SNAP[name]) s.snap(...SNAP[name]); if (!LOOPS.has(name)) s.fade(min(0.12, s.n / SR * 0.3));
+  for (let i = 0; i < s.n; i++) if (!Number.isFinite(s.b[i])) s.b[i] = 0;   // one bad sample would silence the whole mixer for good
   const b = s.b, g = 0.34 * pow(10, db / 20) / (loud(b) || 1); let pk = 0; for (let i = 0; i < b.length; i++) pk = max(pk, abs(b[i] *= g));
   if (pk > 0.98) for (let i = 0; i < b.length; i++) { const x = b[i], u = abs(x); if (u > 0.7) b[i] = (x < 0 ? -1 : 1) * (0.7 + 0.28 * tanh((u - 0.7) / 0.28)); }   // round off peaks: density instead of clipping
   return b;

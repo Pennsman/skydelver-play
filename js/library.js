@@ -2,7 +2,7 @@
 // Every number is read from the game's own data, so balance changes show up here by themselves. Only the enemy notes and rules are written by hand.
 import { TRAITS } from './champions.js';
 import { CHASSIS, SIZE_NAME, rosterOf, ENEMY_KINDS, WEAPON_NAMES, WEAPON_CLASS, WEAPON_WEIGHT, SUPER_MODELS, SUPER_NAMES, MODELS, COMP_TYPES, SPECIALS, WEAPON_SPECIALS, SYSTEMS, SYS_WEIGHT, RARITY, MECH_BASE_RARITY,
-  SHOCK_MULT, RAW_MULT, DMG_TYPES, dmgType, GEAR_UP_MAX, MECH_UP_MAX, makeComponent, statLines } from './data.js';
+  SHOCK_MULT, RAW_MULT, DMG_TYPES, dmgType, GEAR_UP_MAX, MECH_UP_MAX, makeComponent, statLines, viewText } from './data.js';
 import { WEAPONS, ABILITIES } from './combat.js';
 import { ENVS, FEATURES, FUEL_NEED } from './campaign.js';
 import { icon } from './icons.js';
@@ -106,7 +106,7 @@ const PAGES = {
     const c = CHASSIS[id], sh = c.innateShield, guns = {}; for (const w of c.weapons) guns[w] = (guns[w] || 0) + 1;
     return { id, name: c.name, sub: `${SIZE_NAME[c.size]} \u00B7 ${c.role}`, color: hex(c.accent), mech: [id, c.weapons], html: () => head(c.name, `${SIZE_NAME[c.size]} \u00B7 ${esc(c.role)} \u00B7 from ${RARITY[MECH_BASE_RARITY[id] || 0].name}`)
       + bar('hull', 'HULL', c.hp, c.hp / 850) + (sh ? bar('shield', 'SHIELD', sh.max, sh.max / 400) : '') + bar('speed', 'SPEED', f1(c.speed), c.speed / 13.5) + bar('heat', 'HEAT', c.heatCap, c.heatCap / 320) + bar('cooling', 'COOL', c.cool, c.cool / 26)
-      + row('Armor', c.noPlating ? 'none, cannot fit plating' : c.armor + ' all sides') + row('Weight limit', c.maxWeight + 't') + row('Hardpoints', c.weapons.length)
+      + row('Armor', c.noPlating ? 'none, cannot fit plating' : c.armor + ' all sides') + row('Weight limit', c.maxWeight + 't') + row('Sees', viewText(c)) + row('Hardpoints', c.weapons.length)
       + (c.regen ? row('Heals', `${f1(c.regen * 100)}% hull/s, ${f1(c.regen * 30)}% under fire`) : '') + (c.faction === 'mutant' ? row('Weak to', weakTo('raw')) : '') + (c.meleeMult ? row('Melee damage', '+' + pct(c.meleeMult - 1)) : '') + (c.missileAdd ? row('Missile racks', `+${c.missileAdd} use`) : '')
       + row('Starts with', Object.keys(guns).map(w => (guns[w] > 1 ? guns[w] + '\u00D7 ' : '') + esc(WEAPON_NAMES[w])).join(', '))
       + [c.utility, c.ultimate].filter(Boolean).map(abil).join('') };

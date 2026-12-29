@@ -1,6 +1,6 @@
 // Skydelver combat: player mech, allies, weapons/heat/autofire, abilities, projectiles, fx, pickups.
 import * as THREE from 'three';
-import { CHASSIS, FIRE_CONE_DEG, computeMods, computeStats, chassisFor, SYSTEMS, defaultGroups, SHIELD_LOCK, SHOCK_MULT, RAW_MULT, DMG_TYPES, dmgType } from './data.js';
+import { CHASSIS, FIRE_CONE_DEG, computeMods, computeStats, chassisFor, SYSTEMS, defaultGroups, SHIELD_LOCK, SHOCK_MULT, RAW_MULT, DMG_TYPES, dmgType, viewEdges } from './data.js';
 import { SysFx } from './sysfx.js';
 import { createEnemy, rollDrops, SH_V, SH_F } from './enemies.js';
 import { champUpdate, champDown } from './champions.js';
@@ -798,7 +798,7 @@ export class Combat {
     let cur = from, dmg = p.damage; const R2 = p.chainR * p.chainR;
     for (let k = 0; k < p.chain; k++) {
       let best = null, bd = R2;
-      for (const e of this.enemies) { if (!e.alive || e._vis === false || hit.indexOf(e) >= 0) continue; const dx = e.pos.x - cur.pos.x, dz = e.pos.z - cur.pos.z, d = dx * dx + dz * dz; if (d < bd) { bd = d; best = e; } }
+      for (const e of this.enemies) { if (!e.alive || e._clr === false || hit.indexOf(e) >= 0) continue; const dx = e.pos.x - cur.pos.x, dz = e.pos.z - cur.pos.z, d = dx * dx + dz * dz; if (d < bd) { bd = d; best = e; } }
       if (!best) break;
       dmg *= 0.75;
       this._bolt(cur.pos.x, 2.4, cur.pos.z, best.pos.x, 2.4, best.pos.z, p.color);
@@ -809,7 +809,7 @@ export class Combat {
   _cluster(m, maxD) {
     let best = null, bn = 0; const md2 = maxD * maxD;
     for (const e of this.enemies) {
-      if (!e.alive || e._vis === false) continue; const dx = e.pos.x - m.pos.x, dz = e.pos.z - m.pos.z; if (dx * dx + dz * dz > md2) continue;
+      if (!e.alive || e._clr === false) continue; const dx = e.pos.x - m.pos.x, dz = e.pos.z - m.pos.z; if (dx * dx + dz * dz > md2) continue;
       let n = 1 + (e.boss ? 3 : 0);
       for (const o of this.enemies) if (o !== e && o.alive && Math.abs(o.pos.x - e.pos.x) < 8 && Math.abs(o.pos.z - e.pos.z) < 8) n += 1 + (o.maxHp > 300 ? 1 : 0);
       if (n > bn) { bn = n; best = e; }
@@ -821,7 +821,7 @@ export class Combat {
     if (m.shieldHp <= 0) return;
     const R = U.def.radius, sc = m.model.scale; let n = 0;
     for (const e of this.enemies) {
-      if (!e.alive || e._vis === false) continue; const dx = e.pos.x - m.pos.x, dz = e.pos.z - m.pos.z, rr = R + e.radius;
+      if (!e.alive || e._clr === false) continue; const dx = e.pos.x - m.pos.x, dz = e.pos.z - m.pos.z, rr = R + e.radius;
       if (dx * dx + dz * dz < rr * rr) { this._bolt(m.pos.x, 3 * sc, m.pos.z, e.pos.x, 2.2, e.pos.z, 0x9ff6ff); this._hitEnemy(e, U.def.dmg * (isP ? this.mods.dmgMult : 0.6), { src: m, el: U.def }); if (++n >= 2) break; }
     }
     if (n) sfxAt('arc', 0.6, m.pos.x, m.pos.z);
@@ -864,7 +864,7 @@ export class Combat {
       if (L.t <= 0) {
         L.t = L.def.interval; let pick = null, n = 0;
         const TR = L.def.radius * this._uRad(p);
-        for (const e of this.enemies) if (e.alive && e._vis !== false && Math.hypot(e.pos.x - p.pos.x, e.pos.z - p.pos.z) < TR + 8 && this.rng() * ++n < 1) pick = e;
+        for (const e of this.enemies) if (e.alive && e._clr !== false && Math.hypot(e.pos.x - p.pos.x, e.pos.z - p.pos.z) < TR + 8 && this.rng() * ++n < 1) pick = e;
         let x, z;
         if (pick) { x = pick.pos.x + (this.rng() - 0.5) * 2; z = pick.pos.z + (this.rng() - 0.5) * 2; } else { const a = this.rng() * TAU, r = Math.sqrt(this.rng()) * TR; x = p.pos.x + Math.cos(a) * r; z = p.pos.z + Math.sin(a) * r; }
         this.strikes.push({ x, z, t: 0.3, dmg: L.def.dmg * p.upow * this.mods.dmgMult, r: L.def.strikeR, c1: 0x9ff6ff, c2: 0xffffff, warned: false, el: L.def });
@@ -1746,7 +1746,7 @@ export class Combat {
     }
     if (isP) L.ready = !L.on && L.charge >= 0.3 && m.alive && L.lockT <= 0 && !m.overheated;
   }
-  _enemyVisible(e) { return e.alive && e._vis !== false; }
+  _enemyVisible(e) { return e.alive && e._clr !== false; }
   _orbitalSalvo(count) {
     const p = this.player, dm = this.mods.dmgMult * p.upow, def = ABILITIES.orbitalStrike;
     let best = null, bn = -1;
@@ -1844,7 +1844,7 @@ export class Combat {
         for (const d of drops) this.addPickup(d.type, d.amount, e.pos.x, e.pos.z);
         { const er = e.boss ? 8 : Math.max(1.6, e.radius * 1.7); this.explosionFx(e.pos.x, e.pos.z, er, 0xff9040); this.sparks(e.pos.x, 1.5, e.pos.z, 0xffe9a0, 10, 11, 0.6, 0.4); this.spawnFx('fire', e.pos.x, e.pos.z, { y: 1.5, scale: 1.5 }); this.shakeAmt = Math.max(this.shakeAmt, e.boss ? 1.5 : Math.min(0.7, 0.2 + er * 0.1)); } sfxAt(e.boss ? 'boomL' : e.radius > 1.9 ? 'boomM' : 'boomS', 1, e.pos.x, e.pos.z);
       }
-      if (e.removeMe) { this.scene.remove(e.mesh); en.splice(i, 1); }
+      if (e.removeMe) { this._telHome(e); this.scene.remove(e.mesh); en.splice(i, 1); }
     }
     // knockback
     const kb = this._knock;
@@ -1870,11 +1870,13 @@ export class Combat {
   }
 
   // Hide enemies the player cannot see (no opaque LOS, > 9 units away) unless they were hit / fired recently.
+  // _clr: nothing solid in the way (abilities and missiles go by this). _vis: also inside the mech's field of view.
+  // In the blind spot the enemy itself is hidden, but its warnings on the ground still show.
   _updateEnemyVisibility() {
-    const p = this.player, dun = this.dungeon, t = this.time;
+    const p = this.player, dun = this.dungeon, t = this.time, all = !p.alive || !(p.chassis.view < 360), fx = Math.sin(p.yaw), fz = Math.cos(p.yaw);
     for (const e of this.enemies) {
       if (e.removeMe || !e.mesh) continue;
-      if (!e.alive) { if (!e.mesh.visible) e.mesh.visible = true; continue; }
+      if (!e.alive) { this._telHome(e); if (!e.mesh.visible) e.mesh.visible = true; continue; }
       let vis;
       const dx = e.pos.x - p.pos.x, dz = e.pos.z - p.pos.z, d2 = dx * dx + dz * dz;
       if (!p.alive || d2 < 81) vis = true;
@@ -1883,9 +1885,12 @@ export class Combat {
         if (!(e._losT >= 0) || t - e._losT >= 0.15) { e._losT = t + this.rng() * 0.05; e._losV = dun.los ? dun.los(p.pos.x, p.pos.z, e.pos.x, e.pos.z) : true; }
         vis = e._losV;
       }
+      let arc = all; if (!arc) { const d = Math.sqrt(d2), r = e.radius || 1; arc = d < r + p.radius + 2.5; if (!arc) { const c = (dx * fx + dz * fz) / d, E = viewEdges(p.chassis, Math.asin(Math.min(1, r * 0.6 / d))); arc = c >= E[0] && c <= E[1]; } }
+      e._clr = vis; e._arc = arc; if (vis && !arc) { if (e.tel.parent !== this.root) this.root.add(e.tel); e.tel.position.copy(e.mesh.position); vis = false; } else this._telHome(e);
       e._vis = vis; if (e.mesh.visible !== vis) e.mesh.visible = vis;
     }
   }
+  _telHome(e) { if (e.tel && e.tel.parent !== e.mesh) { e.mesh.add(e.tel); e.tel.position.set(0, 0, 0); } }
 
   // ------------------------------------------------------------------ pickups
   _updatePickups(dt) {
@@ -1930,7 +1935,7 @@ export class Combat {
     // target rings
     for (let i = 0; i < this.tRings.length; i++) {
       const mk = this.tMarks[i], r = this.tRings[i];
-      if (mk.e && mk.e.alive && p.alive) {
+      if (mk.e && mk.e.alive && mk.e._vis !== false && p.alive) {
         const s = mk.e.radius * 1.35 + 0.4 + Math.sin(t * 8 + i) * 0.12; r.visible = true; r.position.set(mk.e.pos.x, 0.15, mk.e.pos.z); r.scale.set(s, 1, s); r.rotation.y = t * 2;
       } else r.visible = false;
     }
@@ -2034,14 +2039,14 @@ export class Combat {
   getMinimapEntities() {
     const m = this.mm; let n = 0;
     const slot = (arr, i) => arr[i] || (arr[i] = { x: 0, z: 0, boss: false });
-    m.enemies.length = 0; for (const e of this.enemies) if (e.alive && (e._vis !== false || (e.boss && Math.hypot(e.pos.x - this.player.pos.x, e.pos.z - this.player.pos.z) < 40))) { const s = this._mmPool[n] || (this._mmPool[n] = { x: 0, z: 0, boss: false }); s.x = e.pos.x; s.z = e.pos.z; s.boss = !!(e.boss || e.fakeBoss); m.enemies.push(s); n++; }
+    m.enemies.length = 0; for (const e of this.enemies) if (e.alive && (e._vis !== false || (e.boss && e._arc !== false && Math.hypot(e.pos.x - this.player.pos.x, e.pos.z - this.player.pos.z) < 40))) { const s = this._mmPool[n] || (this._mmPool[n] = { x: 0, z: 0, boss: false }); s.x = e.pos.x; s.z = e.pos.z; s.boss = !!(e.boss || e.fakeBoss); m.enemies.push(s); n++; }
     m.allies.length = 0; for (const a of this.allies) if (a.alive) { const s = this._mmPool[n] || (this._mmPool[n] = { x: 0, z: 0, boss: false }); s.x = a.pos.x; s.z = a.pos.z; m.allies.push(s); n++; }
     m.pickups.length = 0; for (const k of this.pickups) { const s = this._mmPool[n] || (this._mmPool[n] = { x: 0, z: 0, boss: false }); s.x = k.x; s.z = k.z; m.pickups.push(s); n++; }
     return m;
   }
 
   dispose() {
-    for (const e of this.enemies) { this.scene.remove(e.mesh); if (!e.removeMe && e.dispose) e.dispose(); e.alive = false; e.removeMe = true; }
+    for (const e of this.enemies) { this._telHome(e); this.scene.remove(e.mesh); if (!e.removeMe && e.dispose) e.dispose(); e.alive = false; e.removeMe = true; }
     this.enemies.length = 0;
     this.scene.remove(this.root);
     this.sysfx.dispose();

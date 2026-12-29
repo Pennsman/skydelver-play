@@ -897,8 +897,8 @@ function buildDungeon(scene, defId, seed, tryNo, strict) {
     wallPoint(r, rnd = Math.random) { const W = r.wallPts; for (let i = 0; i < 12 && W && W.length; i++) { const p = W[Math.floor(rnd() * W.length)]; if (!p.inner && clearAt(p.x + p.nx * 9, p.z + p.nz * 9) > 3) return { x: p.x + p.nx * 5, z: p.z + p.nz * 5, yaw: Math.atan2(p.nx, p.nz) }; } return null; },
     getRoomAt: roomAt, solids, CLS: { OPQ, GLS, GRT, LOW },
 
-    update(dt, playerPos, view = playerPos) {
-      time += dt; events.length = 0; sight.update(dt, playerPos.x, playerPos.z, view.x, view.z);
+    update(dt, playerPos, view = playerPos, eye) {
+      time += dt; events.length = 0; sight.update(dt, playerPos.x, playerPos.z, view.x, view.z, eye);
       const px = playerPos.x, pz = playerPos.z;
       // room tracking
       const r = roomAt(px, pz);
