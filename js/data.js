@@ -223,22 +223,22 @@ export const CHASSIS = {
     blurb: 'Drags enemies into a Gravity Well, then cuts down the whole line.',
   },
   // ---- BIOIDS: grown, not built. The body is alive but empty; a creature seals itself inside and becomes its mind.
-  // regen = share of the hull healed per second (after 3s without a hit; 30% of it under fire). meleeMult = melee damage.
+  // Huge hulls, no healing of their own. They never shut down from heat: past the limit it burns the hull (combat.js _burn). meleeMult = melee damage.
   skitter: {
     name: 'SKITTER', size: 'light', role: 'Bioid Hunter', faction: 'mutant', color: 0x8a5a4a, accent: 0xff9a6a,
     crew: ['Nhim (assimilated)', 'The Second Heartbeat'],
-    hp: 470, speed: 12.6, turn: 8.2, armor: 2, weight: 4, maxWeight: 14, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 190, cool: 14, radius: 1.35, scale: 0.92,
-    regen: 0.02, meleeMult: 1.15,
+    hp: 940, speed: 12.6, turn: 8.2, armor: 2, weight: 4, maxWeight: 14, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 190, cool: 14, radius: 1.35, scale: 0.92,
+    meleeMult: 1.15,
     mass: 1.4, accel: 30, brake: 34, turnAccel: 26,
     weapons: ['claws', 'bonespur'],
     utility: 'pounce', ultimate: 'rampage',
-    blurb: 'A light Bioid: the fastest thing on two legs. Two hardpoints and a tiny weight limit. Pounce onto prey, rake it with claws, then run and let the flesh close.',
+    blurb: 'A light Bioid: the fastest thing on two legs. Tiny weight limit. Pounce onto prey and rake it with claws. Two more bone arms can grow out of its open ribs.',
   },
   behemoth: {
     name: 'BEHEMOTH', size: 'heavy', role: 'Bioid Hulk', faction: 'mutant', color: 0x6a5a48, accent: 0xffb070,
     crew: ['Old Maro (assimilated)', 'Something That Was His Dog', 'The Marrow Choir'],
-    hp: 780, speed: 7.8, turn: 2.6, armor: 8, weight: 15, maxWeight: 56, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 210, cool: 11, radius: 2, scale: 1.25,
-    regen: 0.01, meleeMult: 1.25,
+    hp: 1560, speed: 7.8, turn: 2.6, armor: 8, weight: 15, maxWeight: 56, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 210, cool: 11, radius: 2, scale: 1.25,
+    meleeMult: 1.25,
     drive: [0.5, 1],
     mass: 4.6, accel: 7, brake: 8, turnAccel: 5,
     weapons: ['maul', 'acidspitter', 'sporepod'],
@@ -248,8 +248,8 @@ export const CHASSIS = {
   harrow: {
     name: 'HARROW', size: 'medium', role: 'Bioid Reaper', faction: 'mutant', color: 0x7a6a50, accent: 0xffc07a,
     crew: ['Teodra (assimilated)', 'The Many Knives'],
-    hp: 540, speed: 10, turn: 5.6, armor: 5, weight: 8, maxWeight: 29, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 200, cool: 13, radius: 1.65, scale: 1.08,
-    regen: 0.017, meleeMult: 1.2,
+    hp: 1080, speed: 10, turn: 5.6, armor: 5, weight: 8, maxWeight: 29, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 200, cool: 13, radius: 1.65, scale: 1.08,
+    meleeMult: 1.2,
     mass: 2.9, accel: 17, brake: 18, turnAccel: 13,
     weapons: ['claws', 'claws', 'bonespur'],
     utility: 'pounce', ultimate: 'rampage',
@@ -258,8 +258,8 @@ export const CHASSIS = {
   vitriol: {
     name: 'VITRIOL', size: 'medium', role: 'Bioid Blightcaster', faction: 'mutant', color: 0x5f6a3e, accent: 0xc8ff5a,
     crew: ['Doctor Pell (assimilated)', 'His Garden'],
-    hp: 540, speed: 8.8, turn: 4.2, armor: 5, weight: 9, maxWeight: 30, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 230, cool: 14, radius: 1.75, scale: 1.1,
-    regen: 0.016, meleeMult: 1.1,
+    hp: 1080, speed: 8.8, turn: 4.2, armor: 5, weight: 9, maxWeight: 30, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 230, cool: 14, radius: 1.75, scale: 1.1,
+    meleeMult: 1.1,
     drive: [0.5, 1],
     mass: 3.4, accel: 11, brake: 12, turnAccel: 7,
     weapons: ['acidspitter', 'acidspitter', 'sporepod'],
@@ -269,8 +269,8 @@ export const CHASSIS = {
   gorehorn: {
     name: 'GOREHORN', size: 'heavy', role: 'Bioid Ram', faction: 'mutant', color: 0x7a4030, accent: 0xff9060,
     crew: ['Captain Dree (assimilated)', 'The Red Thing'],
-    hp: 700, speed: 8.6, turn: 2.8, armor: 8, weight: 14, maxWeight: 50, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 210, cool: 12, radius: 1.95, scale: 1.22,
-    regen: 0.013, meleeMult: 1.3,
+    hp: 1400, speed: 8.6, turn: 2.8, armor: 8, weight: 14, maxWeight: 50, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 210, cool: 12, radius: 1.95, scale: 1.22,
+    meleeMult: 1.3,
     drive: [0.5, 1],
     mass: 4.8, accel: 8, brake: 8, turnAccel: 5.5,
     weapons: ['maul', 'maul', 'bonespur'],
@@ -280,13 +280,13 @@ export const CHASSIS = {
   matriarch: {
     name: 'MATRIARCH', size: 'heavy', role: 'Bioid Brood Mother', faction: 'mutant', color: 0x7a5668, accent: 0xff9ac0,
     crew: ['Sister Oriel (assimilated)', 'Her Unborn'],
-    hp: 640, speed: 7.2, turn: 2.8, armor: 5, weight: 14, maxWeight: 52, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 240, cool: 14, radius: 2, scale: 1.24,
-    regen: 0.013, meleeMult: 1.15,
+    hp: 1280, speed: 7.2, turn: 2.8, armor: 5, weight: 14, maxWeight: 52, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 240, cool: 14, radius: 2, scale: 1.24,
+    meleeMult: 1.15,
     drive: [0.5, 1],
     mass: 4.4, accel: 7, brake: 8, turnAccel: 5,
     weapons: ['sporepod', 'sporepod', 'acidspitter'],
     utility: 'regrow', ultimate: 'rampage',
-    blurb: 'Heals faster than any other giant. Buries the field in spores and lets them rot.',
+    blurb: 'Buries the field in spores and lets them rot. Room for six growths.',
   },
 };
 
@@ -294,6 +294,10 @@ export const CHASSIS = {
 const VIEW = { bulwark: 155, bastion: 155, mender: 155, jackal: 180, talon: 180, wraith: 120, nova: 155, cinder: 155, oracle: 360, veil: 210, wisp: 210, tempest: 210, matriarch: 240, gorehorn: 210, behemoth: 210, harrow: 210, vitriol: 100, skitter: 330 };
 for (const id in VIEW) CHASSIS[id].view = VIEW[id];
 CHASSIS.skitter.viewFront = 30;
+// Hardpoints on each body. `weapons` above only fills the first few; the rest start empty and grow or bolt on a visible mount when used.
+const SLOTS = { bulwark: 5, bastion: 6, mender: 4, jackal: 4, talon: 5, wraith: 4, tempest: 4, veil: 4, nova: 5, wisp: 2, cinder: 4, oracle: 5, skitter: 4, harrow: 5, vitriol: 5, behemoth: 5, gorehorn: 5, matriarch: 6 };
+for (const id in SLOTS) CHASSIS[id].slots = SLOTS[id];
+export const slotList = (ch) => Array.from({ length: ch.slots }, (_, i) => ch.weapons[i] || null);   // starting weapon per hardpoint, null = empty
 // cosines of the edges of a view: in sight when a <= cos(angle off the nose) <= b. slack: widen by this angle (radians)
 export const viewEdges = (ch, slack = 0) => { const h = Math.min(Math.PI, (ch.view || 360) * Math.PI / 360 + slack), f = (ch.viewFront || 0) * Math.PI / 360 - slack; return [h >= Math.PI ? -2 : Math.cos(h), f > 0 ? Math.cos(f) : 2]; };
 export const viewText = (ch) => ch.viewFront ? `both sides, blind ${ch.viewFront}\u00B0 ahead and ${360 - ch.view}\u00B0 behind` : ch.view >= 360 ? 'all around' : ch.view + '\u00B0 ahead';
@@ -590,7 +594,7 @@ export function computeStats(chassisId, items, wItems, sItem, mech) {
   const mods = computeMods(used);
   const sys = used.filter(it => it.type === 'system').map(it => ({ id: it.base, power: (it.stats || {}).sysPower || 0, heatMul: 1 + ((it.stats || {}).sysHeat || 0), rarity: it.rarity }));
   let wpn = 0, weapons;
-  if (Array.isArray(wItems)) { weapons = ch.weapons.map((_, i) => { const w = wItems[i]; if (!w) return null; wpn += w.weight || 0; return weaponEntry(w); }); }
+  if (Array.isArray(wItems)) { weapons = slotList(ch).map((_, i) => { const w = wItems[i]; if (!w) return null; wpn += w.weight || 0; return weaponEntry(w); }); }
   else { wpn = ch.weapons.reduce((a, w) => a + (WEAPON_WEIGHT[w] || 2), 0); weapons = ch.weapons.map(id => ({ id, dmgMult: 1, rateMult: 1, heatMult: 1, rangeMult: 1, special: null, rarity: 0 })); }
   if (sItem) wpn += sItem.weight || 0;   // equipped super (ultimate) weighs the mech down too
   const ultimate = sItem === undefined ? undefined : sItem ? superEntry(sItem) : null;   // undefined = chassis default, null = none
@@ -628,7 +632,7 @@ export function toggleItem(profile, chassisId, itemId) {
 export const sysIdsOf = (profile, chassisId) => (profile ? enabledItems(profile, chassisId || profile.lastChassis).filter(x => x.type === 'system').map(x => x.base) : []);
 export function weaponItems(profile, chassisId) {
   const ch = CHASSIS[chassisId], arr = (((profile.loadouts || {})[chassisId]) || {}).weapons || [];
-  return ch.weapons.map((_, i) => (arr[i] && profile.stash.find(x => x.id === arr[i] && x.type === 'weapon')) || null);
+  return slotList(ch).map((_, i) => (arr[i] && profile.stash.find(x => x.id === arr[i] && x.type === 'weapon')) || null);
 }
 export function superItem(profile, chassisId) {
   const id = (((profile.loadouts || {})[chassisId]) || {}).super;
@@ -673,7 +677,8 @@ export function ensureWeapons(p) {
       if (!it) { it = makeWeapon(b, 0, 1, () => 0.5, { id, vary: false, special: false }); p.stash.push(it); }
       lo.weapons[i] = id;
     });
-    lo.weapons.length = ch.weapons.length;
+    for (let i = 0; i < ch.slots; i++) if (lo.weapons[i] === undefined) lo.weapons[i] = null;
+    lo.weapons.length = ch.slots;
     if (lo.super === undefined) {   // new slot (older saves): the chassis' default ultimate becomes a starter super item, equipped; chassis without one start empty
       if (ch.ultimate) { const id = `st_s_${cid}`; let it = p.stash.find(x => x.id === id); if (!it) { it = makeSuper(ch.ultimate, 0, 1, () => 0.5, { id, vary: false }); p.stash.push(it); } lo.super = id; }
       else lo.super = null;
@@ -689,9 +694,9 @@ function _groupFor(bases, grp, i) {
 }
 // put weapon item (or null) on hardpoint idx; it moves from any other hardpoint/chassis. returns {ok, reason}
 export function equipWeapon(profile, chassisId, idx, itemId) {
-  const ch = CHASSIS[chassisId]; if (!ch || idx < 0 || idx >= ch.weapons.length) return { ok: false, reason: 'no such hardpoint' };
+  const ch = CHASSIS[chassisId]; if (!ch || idx < 0 || idx >= ch.slots) return { ok: false, reason: 'no such hardpoint' };
   const lo = ((profile.loadouts || (profile.loadouts = {}))[chassisId] || (profile.loadouts[chassisId] = {}));
-  if (!Array.isArray(lo.weapons)) lo.weapons = ch.weapons.map(() => null);
+  if (!Array.isArray(lo.weapons)) lo.weapons = slotList(ch).map(() => null);
   syncGroups(profile, chassisId);   // baseline groups from the CURRENT equipment before it changes
   if (itemId) {
     const it = profile.stash.find(x => x.id === itemId && x.type === 'weapon'); if (!it) return { ok: false, reason: 'missing' };
@@ -705,7 +710,8 @@ export function equipWeapon(profile, chassisId, idx, itemId) {
 }
 // regroup hardpoint idx (a changed one) from the equipped bases; other hardpoints keep their user-chosen groups
 export function syncGroups(profile, chassisId, idx) {
-  const ch = CHASSIS[chassisId], g = ((profile.groups || (profile.groups = {}))[chassisId] || (profile.groups[chassisId] = defaultGroups(ch.weapons)));
+  const ch = CHASSIS[chassisId], g = ((profile.groups || (profile.groups = {}))[chassisId] || (profile.groups[chassisId] = defaultGroups(slotList(ch)))), n0 = ch.weapons.length;
+  if (ch.slots > n0 && g.length === n0 + 2) g.splice(n0, 0, ...Array(ch.slots - n0).fill(null));   // saved before the extra hardpoints: keep the last two entries last
   const bases = weaponItems(profile, chassisId).map(w => w && w.base), dg = defaultGroups(bases);
   for (let i = 0; i < dg.length; i++) if (g[i] === undefined || g[i] === null) g[i] = dg[i];   // 0 = cleared (disabled hardpoint)
   if (idx !== undefined && bases[idx]) g[idx] = _groupFor(bases, g, idx);
@@ -728,7 +734,7 @@ export function equipSuper(profile, chassisId, itemId) {
     for (const c of Object.keys(profile.loadouts)) if (profile.loadouts[c].super === itemId) profile.loadouts[c].super = null;
   }
   lo.super = itemId || null;
-  const g = syncGroups(profile, chassisId), k = ch.weapons.length + 1; if (!g[k]) g[k] = defaultGroups(ch.weapons)[k] || 1;
+  const g = syncGroups(profile, chassisId), k = ch.slots + 1; if (!g[k]) g[k] = 4;
   return { ok: true };
 }
 // generic: equip a weapon into the first free hardpoint, or a super into the super slot. returns {ok, reason, idx}

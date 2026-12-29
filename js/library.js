@@ -74,10 +74,10 @@ const FOE_GROUPS = [['machine', 'MACHINES'], ['beast', 'MUTANTS'], ['bioid', 'BI
 const isBig = (k) => { const d = ENEMY_KINDS[k]; return !!(d.act || d.big || k === 'boss'); };
 
 const RULES = [
-  ['heat', 'Heat', ['Firing, devices, shields and most abilities make heat.', 'At the limit you overheat: weapons shut off and you slow down until it drops to 35%.', 'Standing still cools faster.']],
+  ['heat', 'Heat', ['Firing, devices, shields and most abilities make heat.', 'At the limit you overheat: weapons shut off and you slow down until it drops to 35%.', 'Bioids never shut down. Past the limit they burn: 20% over costs 20% of the full hull every second.', 'Standing still cools faster.']],
   ['plating', 'Armor', ['Each hit is reduced by two random rolls from 0 to your armor, added together.', 'At least 20% of a hit always gets through.', 'Front, sides and rear are separate.', 'Armor does nothing while a shield is up.', 'Melting attacks wear it off. Repair bays restore it.']],
   ['missiles', 'Missiles', ['Few uses, big payloads. Save them for bosses, heavies and crowds.', 'Put them in their own group: each tap launches one rack.', 'Racks with several uses reload between launches.', 'Repair bays refill them. Bulwarks, Missile Magazines and the Deep Magazine perk add uses.']],
-  ['regrow', 'Bioids and mutants', ['Mutants are monsters. They think and move for themselves.', 'Bioids are grown bodies with no mind. A creature seals itself inside to pilot one.', 'Bioids heal over time: slowly under fire, fully once nothing has hit them for a few seconds.', `Raw damage hurts them most: +${pct(RAW_MULT - 1)}.`]],
+  ['regrow', 'Bioids and mutants', ['Mutants are monsters. They think and move for themselves.', 'Bioids are grown bodies with no mind. A creature seals itself inside to pilot one.', 'Bioids have huge hulls but do not heal on their own.', `Raw damage hurts them most: +${pct(RAW_MULT - 1)}.`]],
   ['shield', 'Shields', ['Shields take damage first and protect your armor from melting.', 'Enemies whose shield breaks are stunned briefly and take 25% more damage.']],
   ['laser', 'Damage types', ['Every weapon is strong against one thing. Nothing is weak.', `ELECTRIC beats SHIELDS: +${pct(SHOCK_MULT - 1)} damage. ${names('shock')}.`, `MELTING beats ARMOR: goes straight through and wears it off. ${names('melt')}.`, `RAW beats BIOIDS: +${pct(RAW_MULT - 1)} damage. ${names('raw')}.`, 'Enemy weapons follow the same rules against you.']],
   ['stabilizers', 'Weight', ['Heavier loads slow you, by up to 30% at your limit.', 'Past the limit, speed and turning drop fast. At 1.5 times the limit you cannot move.', 'Walk over small enemies to crush them. Heavier mechs crush harder.']],
@@ -105,9 +105,9 @@ const PAGES = {
   mechs: () => rosterOf(Object.keys(CHASSIS)).map(({ label: group, ids }) => ({ group, items: ids.map(id => {
     const c = CHASSIS[id], sh = c.innateShield, guns = {}; for (const w of c.weapons) guns[w] = (guns[w] || 0) + 1;
     return { id, name: c.name, sub: `${SIZE_NAME[c.size]} \u00B7 ${c.role}`, color: hex(c.accent), mech: [id, c.weapons], html: () => head(c.name, `${SIZE_NAME[c.size]} \u00B7 ${esc(c.role)} \u00B7 from ${RARITY[MECH_BASE_RARITY[id] || 0].name}`)
-      + bar('hull', 'HULL', c.hp, c.hp / 850) + (sh ? bar('shield', 'SHIELD', sh.max, sh.max / 400) : '') + bar('speed', 'SPEED', f1(c.speed), c.speed / 13.5) + bar('heat', 'HEAT', c.heatCap, c.heatCap / 320) + bar('cooling', 'COOL', c.cool, c.cool / 26)
-      + row('Armor', c.noPlating ? 'none, cannot fit plating' : c.armor + ' all sides') + row('Weight limit', c.maxWeight + 't') + row('Sees', viewText(c)) + row('Hardpoints', c.weapons.length)
-      + (c.regen ? row('Heals', `${f1(c.regen * 100)}% hull/s, ${f1(c.regen * 30)}% under fire`) : '') + (c.faction === 'mutant' ? row('Weak to', weakTo('raw')) : '') + (c.meleeMult ? row('Melee damage', '+' + pct(c.meleeMult - 1)) : '') + (c.missileAdd ? row('Missile racks', `+${c.missileAdd} use`) : '')
+      + bar('hull', 'HULL', c.hp, c.hp / 1600) + (sh ? bar('shield', 'SHIELD', sh.max, sh.max / 400) : '') + bar('speed', 'SPEED', f1(c.speed), c.speed / 13.5) + bar('heat', 'HEAT', c.heatCap, c.heatCap / 320) + bar('cooling', 'COOL', c.cool, c.cool / 26)
+      + row('Armor', c.noPlating ? 'none, cannot fit plating' : c.armor + ' all sides') + row('Weight limit', c.maxWeight + 't') + row('Sees', viewText(c)) + row('Hardpoints', `${c.slots}, ${c.weapons.length} filled at the start`)
+      + (c.faction === 'mutant' ? row('Overheating', 'burns the hull, never shuts down') + row('Weak to', weakTo('raw')) : '') + (c.meleeMult ? row('Melee damage', '+' + pct(c.meleeMult - 1)) : '') + (c.missileAdd ? row('Missile racks', `+${c.missileAdd} use`) : '')
       + row('Starts with', Object.keys(guns).map(w => (guns[w] > 1 ? guns[w] + '\u00D7 ' : '') + esc(WEAPON_NAMES[w])).join(', '))
       + [c.utility, c.ultimate].filter(Boolean).map(abil).join('') };
   }) })),

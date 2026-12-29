@@ -467,6 +467,8 @@ function updateRun(dt) {
       ui.toast('ULTIMATE READY', 'good', 1500);
     } else if (ev.type === 'allyDown') {
       ui.toast('Ally mech down!', 'warn', 1500);
+    } else if (ev.type === 'burning') {
+      ui.toast('BURNING UP!', 'bad', 1500); buzz([40, 40, 40]);
     } else if (ev.type === 'overheat') {
       ui.toast('OVERHEAT!', 'bad', 1500); buzz([40, 40, 40]);
     }

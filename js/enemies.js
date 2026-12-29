@@ -396,7 +396,6 @@ class Enemy {
         if (this.shBrk <= 0) { this.shield = this.maxShield * 0.35; this.shFl = 1; fx(ctx, 'ring', this.pos.x, this.pos.z, { radius: this.radius * 3, life: 0.4, color: this.def.glow }); }
       } else if (this.shield < this.maxShield && this.shHitT > 4.5 && !this.def.structure) this.shield = mn(this.maxShield, this.shield + this.maxShield * 0.14 * dt);
     }
-    if (this.def.regen && this.alive) { this.hurtT = (this.hurtT || 0) + dt; if (this.hp < this.maxHp) { this.hp = mn(this.maxHp, this.hp + this.maxHp * this.def.regen * (this.hurtT > 2 ? 1 : 0.25) * dt); if (this.hurtT > 2 && R(ctx) < dt * 5) fx(ctx, 'heal', this.pos.x, this.pos.z, { count: 1 }); } }   // wounds close once the shooting stops
     const spawning = !this.ent && this.age < 0.7;
     const entActive = !!(this.ent && !this.ent.done) && this._entrance(dt, ctx);
     this.k = 0;
@@ -1733,7 +1732,7 @@ DEFS.bonecaster = {
 function eject(e, ctx) { if (!ctx || !ctx.spawnEnemy) return; const o = ctx.spawnEnemy('bio_pilot', e.pos.x, e.pos.z, { roomId: e.roomId, yaw: e.yaw }); if (o && o.alert && e.tgt) o.alert(e.tgt.pos.x, e.tgt.pos.z, true); }
 // ------------------------------------------------------------------ STALKER (light): circles out of your cone, dashes in, rakes twice, breaks away
 DEFS.bio_stalker = {
-  hp: 140, radius: 1.35, speed: 9.5, scale: 1.05, rise: 2.4, muzzle: 0, muzzleY: 2.6, glow: 0xffa040, death: 'collapse', deathDur: 1.8, stunResist: 0.4, regen: 0.05,
+  hp: 280, radius: 1.35, speed: 9.5, scale: 1.05, rise: 2.4, muzzle: 0, muzzleY: 2.6, glow: 0xffa040, death: 'collapse', deathDur: 1.8, stunResist: 0.4,
   spore: 0xc8503a, spore2: 0xffa040, flesh: 0x7a4a40,
   build(e) { rigBuild(e, 'bio_stalker', 0xff9030); e.sw = 0; e.cd = 1; },
   think(e, dt, ctx) {
@@ -1772,7 +1771,7 @@ DEFS.bio_stalker = {
 };
 // ------------------------------------------------------------------ HULK (heavy): marches in, fires bone spurs at range, brings the maul down up close
 DEFS.bio_hulk = {
-  hp: 480, radius: 2.4, speed: 3.6, scale: 1, rise: 4, muzzle: 2.6, muzzleY: 2.4, glow: 0xffa040, death: 'collapse', deathDur: 2.4, stunResist: 0.2, regen: 0.03,
+  hp: 960, radius: 2.4, speed: 3.6, scale: 1, rise: 4, muzzle: 2.6, muzzleY: 2.4, glow: 0xffa040, death: 'collapse', deathDur: 2.4, stunResist: 0.2,
   spore: 0xc8503a, spore2: 0xffa040, flesh: 0x7a4a40,
   build(e) { rigBuild(e, 'bio_hulk', 0xff9030); e.maulCd = 1.5; e.spurCd = 2; e.sw = 0; },
   think(e, dt, ctx) {

@@ -332,8 +332,14 @@ export function buildSuit(id, ch, isAlly, wl) {
     b.a(tube([[t.x * 0.7, th * 0.75, -td / 2 - 0.1, 0.17], [t.x, th + 0.2, -0.55, 0.15], [t.x, t.y - 0.2, t.z, 0.13]], 7), p.I); b.a(drum(0.19, 0.5), p.S, t.x, t.y - 0.16, t.z, 0, 0, Q); b.a(box(0.46, 0.13, 0.7), p.A, t.x, t.y - 0.28, t.z);
   });
   if (P.cape) { const c = P.cape, g = m.cape = new THREE.Group(); g.position.set(0, th * c.y, td * c.z - 0.06); torso.add(g); part(id + 'cape', g, M, (b) => b.a(cloth(c.w0, c.w1, c.h, c.folds, c.torn), p.N)); }
-  const at = [{ ...P.mount, x: -P.mount.x, s: P.ws }, { ...P.mount, s: P.ws }, { ...t, s: 1.05 }];
-  m.wmodels = (wl || ch.weapons).map((w, i) => { if (!w) return null; const a = at[i % 3], wm = weaponModel(w, base, M); wm.group.position.set(a.x, a.y, a.z); wm.group.scale.setScalar(a.s); torso.add(wm.group); return wm; });
+  // hardpoints: arms, top of the shoulders, then outboard of the shoulders. Slots past the third bolt on their own cradle, only when used
+  const sx = tw / 2 + P.arm * 2.6 + 0.42, sy = th * 0.86, at = [{ ...P.mount, x: -P.mount.x, s: P.ws }, { ...P.mount, s: P.ws }, { ...t, s: 1.05 }, { ...t, x: -t.x, s: 1.05 }, { x: -sx, y: sy, z: 0.1, s: 0.95 }, { x: sx, y: sy, z: 0.1, s: 0.95 }];
+  (wl || ch.weapons).forEach((w, i) => { if (!w || i < 3) return; const a = at[i], s = a.x < 0 ? -1 : 1; part(id + 'cradle' + i, torso, M, (b) => {
+    if (i === 3) { b.a(tube([[a.x * 0.7, th * 0.75, -td / 2 - 0.1, 0.17], [a.x, th + 0.2, -0.55, 0.15], [a.x, a.y - 0.2, a.z, 0.13]], 7), p.I); b.a(drum(0.19, 0.5), p.S, a.x, a.y - 0.16, a.z, 0, 0, Q); b.a(box(0.46, 0.13, 0.7), p.A, a.x, a.y - 0.28, a.z); return; }
+    b.a(tube([[s * tw * 0.42, th * 0.7, -0.35, 0.2], [a.x - s * 0.55, a.y - 0.1, -0.35, 0.17], [a.x - s * 0.1, a.y - 0.3, -0.1, 0.15]], 7), p.I); b.a(drum(0.2, 0.46), p.S, a.x, a.y - 0.24, a.z - 0.1, 0, 0, Q); b.a(box(0.52, 0.14, 0.8), p.A, a.x, a.y - 0.36, a.z);   // outrigger
+    b.a(box(0.1, 0.62, 0.62), p.M, a.x + s * 0.46, a.y - 0.02, a.z - 0.1, 0, 0, s * -0.08);   // blast shield
+  }); });
+  m.wmodels = (wl || ch.weapons).map((w, i) => { if (!w) return null; const a = at[i], wm = weaponModel(w, base, M); wm.group.position.set(a.x, a.y, a.z); wm.group.scale.setScalar(a.s); torso.add(wm.group); return wm; });
   m.mounts = at.map(a => ({ x: a.x, y: a.y, z: a.z + (a.s - 1) * 1.5 }));   // firing point follows the scaled barrel
   m.vents = [-1, 1].map(s => ({ x: s * 0.55, y: th, z: -td / 2 - 0.7 }));
   m.mats = M; m.matList = [M.body, M.accent, M.lit, M.glow]; return m;

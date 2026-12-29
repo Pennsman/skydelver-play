@@ -43,7 +43,7 @@ export class UI {
     this.root = root; this.h = handlers;
     const $ = (id) => root.querySelector('#' + id);
     this.el = {};
-    for (const id of ['hud', 'hpFill', 'shFill', 'hpBar', 'hpTxt', 'heatBar', 'heatFill', 'heatTxt', 'heatLbl', 'dName', 'dScrap', 'dLoot',
+    for (const id of ['hud', 'hpFill', 'shFill', 'hpBar', 'hpTxt', 'heatBar', 'heatFill', 'heatOver', 'heatTxt', 'heatLbl', 'dName', 'dScrap', 'dLoot',
       'bossBar', 'bossFill', 'bossName', 'bossTxt', 'toasts', 'extract', 'extractRing', 'minimap', 'vignette', 'lowhp', 'menu', 'result',
       'btnUtility', 'menuBtn', 'pause', 'dLeft', 'dFuel', 'dPort', 'padLock']) this.el[id] = $(id);
     this.cache = {};
@@ -107,11 +107,14 @@ export class UI {
     set('sh', Math.round(sh * 100), () => { E.shFill.style.transform = `scaleX(${sh})`; });
     { const w = hud.plates, q = (v) => Math.round(v * 10); // armor plates: only shown once something has eaten into them
       set('arm', w && w.show ? [w.front, w.side, w.rear].map(q).join() : '', (v) => { const c = (f) => (f > 0.66 ? '#e8d8b0' : f > 0.05 ? '#ff9a3a' : 'rgba(255,60,30,.35)'); E.plates.classList.toggle('hidden', !v); if (v) E.plates.style.borderColor = `${c(w.front)} ${c(w.side)} ${c(w.rear)}`; }); }
-    const heatF = hud.maxHeat > 0 ? Math.max(0, Math.min(1, hud.heat / hud.maxHeat)) : 0;
-    set('ht', Math.round(heatF * 200), () => { E.heatFill.style.transform = `scaleX(${heatF})`; });
-    set('htt', Math.round(heatF * 100) + (hud.overheated ? 'o' : ''), () => { E.heatTxt.textContent = hud.overheated ? 'VENTING' : Math.round(heatF * 100) + '%'; });
+    // past the limit (Bioids only) the whole bar is squeezed to the left to make room for the part that burns
+    const heatR = hud.maxHeat > 0 ? Math.max(0, hud.heat / hud.maxHeat) : 0, heatF = Math.min(1, heatR), sq = hud.burning ? 1 / heatR : 1;
+    set('ht', Math.round(heatF * sq * 400), () => { E.heatFill.style.transform = `scaleX(${heatF * sq})`; E.heatOver.style.transform = `scaleX(${1 - sq})`; });
+    set('burn', !!hud.burning, (v) => { E.heatBar.classList.toggle('burn', v); });
+    set('htt', hud.burning ? 'b' + Math.round(heatR * 100) : Math.round(heatF * 100) + (hud.overheated ? 'o' : ''), () => { E.heatTxt.textContent = hud.overheated ? 'VENTING' : Math.round((hud.burning ? heatR : heatF) * 100) + '%'; });
     set('hot', heatF > 0.8 && !hud.overheated, (v) => E.heatBar.classList.toggle('hot', v));
-    set('over', !!hud.overheated, (v) => { E.heatBar.classList.toggle('over', v); E.heatLbl.textContent = v ? 'OVERHEAT' : 'HEAT'; });
+    set('over', !!hud.overheated, (v) => E.heatBar.classList.toggle('over', v));
+    set('hlb', hud.overheated ? 'OVERHEAT' : hud.burning ? 'BURNING' : 'HEAT', (v) => { E.heatLbl.textContent = v; });
 
     set('dn', run.dungeonName, (v) => { E.dName.textContent = v || ''; });
     set('sc', hud.scrap ?? run.scrap, (v) => { E.dScrap.innerHTML = icon('scrap') + (v | 0); pop(E.dScrap); });
@@ -402,7 +405,7 @@ export class UI {
     const st = (ic, lab, val, frac) => `<div class="sbar">${icon(ic)}<span>${lab}</span><i><u style="width:${Math.round(Math.min(1, frac) * 100)}%"></u></i><b>${val}</b></div>`;
     const kit = [...c.weapons.map(w => [w, WEAPON_NAMES[w] || w]), ...[c.utility, c.ultimate].filter(Boolean).map(a => [a, ABIL[a] || SUPER_NAMES[a] || a, a === c.ultimate])];
     d.innerHTML = `<h2>${esc(c.name)}</h2><div class="role"><span class="rtag" style="--c:${rar(cur).color}">${rar(cur).name}</span>${SIZE_NAME[c.size]} \u00B7 ${esc(c.role)}</div><p>${esc(c.blurb)}</p>
-      <div class="sbars">${st('hull', 'HULL', Math.round(c.hp * mods.hpMult), c.hp * mods.hpMult / 850)}${st('speed', 'SPEED', (c.speed * mods.speedMult).toFixed(1), c.speed * mods.speedMult / 13.5)}${st('heat', 'HEAT', Math.round(c.heatCap * mods.heatCapMult), c.heatCap * mods.heatCapMult / 320)}${st('cooling', 'COOL', Math.round(c.cool * mods.coolMult), c.cool * mods.coolMult / 26)}</div>
+      <div class="sbars">${st('hull', 'HULL', Math.round(c.hp * mods.hpMult), c.hp * mods.hpMult / 1600)}${st('speed', 'SPEED', (c.speed * mods.speedMult).toFixed(1), c.speed * mods.speedMult / 13.5)}${st('heat', 'HEAT', Math.round(c.heatCap * mods.heatCapMult), c.heatCap * mods.heatCapMult / 320)}${st('cooling', 'COOL', Math.round(c.cool * mods.coolMult), c.cool * mods.coolMult / 26)}</div>
       <div class="kit">${kit.map(([i, n, u]) => `<div class="k${u ? ' u' : ''}">${icon(i)}<span>${esc(n)}</span></div>`).join('')}</div>`;
     sc.append(rail, d);
   }
@@ -611,7 +614,7 @@ export class UI {
 
   // ---- weapons: ONE merged list (weapons + supers). Equip -> first free hardpoint; once equipped: [DISABLE][1][2][3][4]
   _weaponsSection(sc, mkHead, open, grp, wi, sysIds) {
-    const S = this.state, p = S.profile, cid = S.chassis, ch = CHASSIS[cid], nw = ch.weapons.length;
+    const S = this.state, p = S.profile, cid = S.chassis, ch = CHASSIS[cid], nw = ch.slots;
     const su = superItem(p, cid), owned = p.stash.filter(x => x.type === 'weapon');
     const wf = S.wfilter || 'all', un = !!S.wunclaimed;
     mkHead('weapons', 'WEAPONS', `<span class="cnt">${wi.filter(Boolean).length}/${nw}</span> hardpoints \u00B7 super: ${su ? esc(su.name) : 'empty'} \u00B7 ${owned.length} owned`);
@@ -629,7 +632,7 @@ export class UI {
   }
 
   _weaponRow(sc, it, loc, grp, wi, sysIds) {
-    const S = this.state, p = S.profile, cid = S.chassis, ch = CHASSIS[cid], nw = ch.weapons.length, sup = isSuper(it);
+    const S = this.state, p = S.profile, cid = S.chassis, ch = CHASSIS[cid], nw = ch.slots, sup = isSuper(it);
     const here = !!loc && loc.cid === cid, other = loc && !here ? loc : null, why = mountReason(cid, it, sysIds), r = RARITY[it.rarity] || RARITY[0];
     const row = document.createElement('div'); row.className = 'wr' + (here ? ' here' : '') + (why && !here ? ' bad' : '') + (S.sel === it.id ? ' sel' : ''); row.style.borderLeftColor = r.color;
     const top = document.createElement('div'); top.className = 'wtop';

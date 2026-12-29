@@ -1,6 +1,6 @@
 // Skydelver combat: player mech, allies, weapons/heat/autofire, abilities, projectiles, fx, pickups.
 import * as THREE from 'three';
-import { CHASSIS, FIRE_CONE_DEG, computeMods, computeStats, chassisFor, SYSTEMS, defaultGroups, SHIELD_LOCK, SHOCK_MULT, RAW_MULT, DMG_TYPES, dmgType, viewEdges } from './data.js';
+import { CHASSIS, FIRE_CONE_DEG, computeMods, computeStats, chassisFor, SYSTEMS, defaultGroups, SHIELD_LOCK, SHOCK_MULT, RAW_MULT, DMG_TYPES, dmgType, viewEdges, slotList } from './data.js';
 import { SysFx } from './sysfx.js';
 import { createEnemy, rollDrops, SH_V, SH_F } from './enemies.js';
 import { champUpdate, champDown } from './champions.js';
@@ -63,7 +63,7 @@ export const ABILITIES = {
   dash:          { id: 'dash', slot: 'utility', name: 'Boost', icon: '💨', cd: 0, upkeep: 10, speed: 1.6, desc: 'Speed x1.6 with reduced inertia, but you cannot out-turn. Heavy heat upkeep.' },
   repair:        { id: 'repair', slot: 'utility', name: 'Repair Field', icon: '🔧', cd: 0, upkeep: 6, radius: 14, rate: 0.03, desc: 'Grants you and allies a temporary overshield (no hull repair) in radius.' },
   pounce:        { id: 'pounce', slot: 'utility', name: 'Pounce', icon: '', cd: 0, upkeep: 0, maxT: 0.5, lock: 5, range: 17, radius: 5, dmg: 70, desc: 'Leap at the enemy ahead (or the way you are moving) and tear into everything where you land. Nothing can hit you in the air. 5s to recover.' },
-  regrow:        { id: 'regrow', slot: 'utility', name: 'Regrowth', icon: '', cd: 0, upkeep: 6, maxT: 5, lock: 18, mult: 7, desc: 'Flesh knits at 7x speed for 5s, even under fire. 18s to recover.' },
+  regrow:        { id: 'regrow', slot: 'utility', name: 'Regrowth', icon: '', cd: 0, upkeep: 6, maxT: 5, lock: 18, heal: 0.04, desc: 'Regrow 20% of the hull over 5s, even under fire. 18s to recover.' },
   targetLock:    { id: 'targetLock', slot: 'utility', name: 'Target Lock', icon: '', cd: 0, upkeep: 4, maxT: 7, lock: 9, range: 70, dmgMult: 1.4, desc: 'Locks the enemy you are facing for 7s. All your damage to it is 40% higher. 9s to recover.' },
   brace:         { id: 'brace', slot: 'utility', name: 'Siege Stance', icon: '', cd: 0, upkeep: 2, speed: 0.2, rateMult: 1.35, guard: 0.35, desc: 'Dig in: 35% faster fire and 35% less damage taken, but you move at a crawl.' },
   charge:        { id: 'charge', slot: 'utility', name: 'Gore Charge', icon: '', cd: 0, upkeep: 0, maxT: 1.1, lock: 8, speed: 23, radius: 1.6, dmg: 110, desc: 'Run straight ahead for 1.1s, goring and throwing everything in the way. Half damage taken during it. 8s to recover.' },
@@ -190,7 +190,7 @@ class Mech {
     this.maxHp = Math.round(ch.hp * (this.isAlly ? 0.7 : this.mods.hpMult));
     this.hp = this.maxHp;
     this.maxHeat = ch.heatCap * (this.isAlly ? 1 : this.mods.heatCapMult);
-    this.heat = 0; this.overheated = false; this.overheatT = 0;
+    this.heat = 0; this.overheated = false; this.overheatT = 0; this.burns = ch.faction === 'mutant'; this.burning = false; this.burnT = 0; this.burnAcc = 0;
     this.invisible = false; this.cloakT = 0; this.cloakShotAt = 0;
     this.st = computeStats(chassisId, opts.items, undefined, undefined, opts.mech); this.hurtAt = -99; this.leap = null; this.armor = Object.assign({}, this.st.armor); this.shieldMax = this.st.sh.max; this.shieldHp = this.shieldMax; this.shLock = 0; this.passiveShield = ch.utility !== 'shield' && this.shieldMax > 0; this.shieldOn = this.passiveShield; this.revealT = 0; this.boosting = false;
     this.yawVel = 0; this.accelAmt = 0; this.flinch = 0; this.flinchT = 0; this.heatGenMult = 1;
@@ -199,10 +199,10 @@ class Mech {
     this.healT = 0; this.healRate = 0; this.fieldT = 0; this.tmpShield = 0;
     this.inZone = false; this.walk = 0; this.moveAmt = 0; this.stepSfx = 0; this.phased = false; this.eclActive = false; this.vT = 0; this.wx = 0; this.wz = 0; this.wellMesh = null;
     this.losCache = new Map();
-    const lws = ch.weapons.map((id, i) => { const lw = opts.weapons ? opts.weapons[i] : { id }; return lw && WEAPONS[lw.id] ? lw : null; });
+    const lws = slotList(ch).map((id, i) => { const lw = opts.weapons ? opts.weapons[i] : { id }; return lw && WEAPONS[lw.id] ? lw : null; });
     const b = this.model = buildMech(chassisId, ch, this.isAlly, lws.map(l => l && l.id));
     this.mesh = b.root; this.wreck = null; this.bubble = null;
-    const dg = defaultGroups(ch.weapons), og = opts.groups;
+    const dg = defaultGroups(slotList(ch)), og = opts.groups;
     this.weapons = [];
     lws.forEach((lw, i) => {
       if (!lw) return;
@@ -210,9 +210,9 @@ class Mech {
       const def = Object.assign({}, base, { dmg: base.dmg * f(lw.dmgMult) * k * (base.melee ? ch.meleeMult || 1 : 1), rate: base.rate * f(lw.rateMult) * k, heat: base.heat * f(lw.heatMult), range: base.range * f(lw.rangeMult) * (base.melee ? 1 : k) });
       const uses = def.uses ? missileUses(def.uses, ch, this.mods, sp) : 0; if (def.uses) def.reloadT /= f(lw.rateMult);
       if (sp === 'volley') { if (def.ramp || def.melee) def.dmg *= 1.3; else if (def.count > 1) def.count = Math.ceil(def.count * 1.5); else { def.count = 2; def.dmg *= 0.65; } }
-      this.weapons.push({ def, hp: i, sp, shots: 0, brT: 0, cd: 0.12 * i, mount: i % 3, recoil: 0, burst: 0, group: Math.max(1, Math.min(4, (og && og[i]) || dg[i])), ammo: def.ammo || 0, uses, usesMax: uses, rip: 0, reload: 0, lastShot: -9 });
+      this.weapons.push({ def, hp: i, sp, shots: 0, brT: 0, cd: 0.12 * i, mount: i, recoil: 0, burst: 0, group: Math.max(1, Math.min(4, (og && og[i]) || dg[i])), ammo: def.ammo || 0, uses, usesMax: uses, rip: 0, reload: 0, lastShot: -9 });
     });
-    { const nw = ch.weapons.length; this.itemGroup = { ultimate: Math.max(1, Math.min(4, (og && og[nw + 1]) || dg[nw + 1])) }; }
+    { const nw = ch.slots; this.itemGroup = { ultimate: Math.max(1, Math.min(4, (og && og[nw + 1]) || dg[nw + 1])) }; }
     this.poweredDown = false;
     this.maxRange = 10; for (const w of this.weapons) this.maxRange = Math.max(this.maxRange, w.def.range);
     this.aiT = Math.random() * 0.5; this.smokeT = 0; this.steamT = 0; this.dmgT = 0; this.stuckT = 0; this.sideT = 0; this.sideDir = 1; this._lx = 0; this._lz = 0; this._stage = 1;
@@ -1084,7 +1084,7 @@ export class Combat {
     const drv = ch.drive ? ch.drive[p.driveIdx === undefined ? ch.drive.length - 1 : p.driveIdx] : 1; // moving costs cooling in proportion to the drive setting
     const cool = (ch.cool + p.st.coolAdd) * mods.coolMult * (moving ? 1.5 - 0.5 * drv : 1.5) * (p.overheated ? 2.7 : 1);
     p.heat = Math.max(0, p.heat - cool * dt);
-    if (!p.overheated && p.heat >= p.maxHeat) {
+    if (p.burns) this._burn(p, dt); else if (!p.overheated && p.heat >= p.maxHeat) {
       p.heat = p.maxHeat; p.overheated = true; p.overheatT = 0; ev.push({ type: 'overheat' }); sfx('overheat', 1); this.shakeAmt = Math.max(this.shakeAmt, 0.5);
       this.smoke(p.pos.x, 4, p.pos.z, 8, 2, 1.2, 0xd8e4ee, 4, 0.5);
       this._lockAll(p, 3);
@@ -1099,10 +1099,22 @@ export class Combat {
     // low hp
     if (p.hp < p.maxHp * 0.25) { this._lowHpT -= dt; if (this._lowHpT <= 0) { this._lowHpT = 2; sfx('lowhp', 0.8); } }
     // damage smoke / overheat steam
-    if (p.overheated) { p.smokeT -= dt; if (p.smokeT <= 0) { p.smokeT = 0.05; this._ventSmoke(p, true); } }
+    if (p.overheated || p.burning) { p.smokeT -= dt; if (p.smokeT <= 0) { p.smokeT = 0.05; this._ventSmoke(p, true); } }
     this._stageFx(p, dt);
   }
 
+  // Bioids never shut down. Heat past the limit burns the hull instead: 20% over costs 20% of the full hull per second, dealt once a second.
+  _burn(p, dt) {
+    const over = p.heat / p.maxHeat - 1;
+    if (over > 0 && p.alive) {
+      if (!p.burning) { p.burning = true; if (p.burnT <= 0) p.burnT = 1; if (this.time - (p.burnAt || -99) > 3) { p.burnAt = this.time; this.events.push({ type: 'burning' }); sfx('overheat', 0.8); } }
+      p.burnAcc += over * dt * p.maxHp;
+    } else if (over < -0.05) p.burning = false;
+    if ((p.burnT -= dt) > 0 || p.burnAcc <= 0 || !p.alive) return;
+    p.burnT = 1; p.hp -= p.burnAcc; p.hurtAt = this.time; p.flash = 0.1; p.burnAcc = 0; sfx('hurt', 0.5); this.shakeAmt = Math.max(this.shakeAmt, 0.25);
+    for (let i = 0; i < 10; i++) this.addParts.emit(p.pos.x + (this.rng() - 0.5) * 2.4, 1 + this.rng() * 3, p.pos.z + (this.rng() - 0.5) * 2.4, 0, 4, 0, 0.6, 0.7, 0.1, 0xff6a20, 0.9);
+    if (p.hp <= 0) { p.hp = 0; this._onMechDown(p); }
+  }
   _ventSmoke(m, steam) {
     const s = Math.sin(m.yaw), c = Math.cos(m.yaw), sc = m.model.scale, v = m.model.vents[this.rng() < 0.5 ? 0 : 1];
     const wx = m.pos.x + (v.x * c + v.z * s) * sc, wz = m.pos.z + (-v.x * s + v.z * c) * sc, wy = (m.model.H + 0.5 + v.y) * sc;
@@ -1436,7 +1448,7 @@ export class Combat {
     }
     this._cn = n; this._cGen++;
     const base = this._accBase(m);
-    const heatRatio = isPlayer ? m.heat / m.maxHeat : 0;
+    const heatRatio = isPlayer ? Math.min(1, m.heat / m.maxHeat) : 0, stop = isPlayer && !m.burns;
     const slow = heatRatio > 0.8 ? 1 - 0.3 * ((heatRatio - 0.8) / 0.2) : 1;
     const rateM = slow * (od ? this._uBonus(m, 2.5) : 1) * (m.ab.utility.on && m.ab.utility.def.rateMult || 1) * (m.eclActive ? this._uBonus(m, ABILITIES.eclipse.rateMult) : 1) * (isPlayer && m.ferActive ? this._uBonus(m, ABILITIES.rampage.rateMult) : 1);
     const dmgM = (isPlayer ? mods.dmgMult * (1 + (m.st.sp.flameConv || 0) * Math.min(1, m.heat / m.maxHeat) + (m.rampT > 0 ? m.rampN * (m.st.sp.rampage || 0) : 0)) : 0.75) * (de ? 2 : 1) * (m.eclActive ? this._uBonus(m, ABILITIES.eclipse.dmgMult) : 1) * (isPlayer && m.ferActive ? this._uBonus(m, ABILITIES.rampage.dmgMult) : 1);
@@ -1446,8 +1458,8 @@ export class Combat {
       const w = m.weapons[wi], def = w.def, range = def.range * rangeM;
       if (w.usesMax) { this._fireMissiles(m, w, n, range, dmgM, isPlayer); continue; }
       if (isPlayer && (!this.groupOn[w.group - 1] || w.reload > 0 || (def.ammo && w.ammo <= 0 && this._reload(m, w.group, true)))) { w.burst = 0; continue; }
-      if (def.melee) { this._swing(m, w, n, range, dmgM, rateM, isPlayer); if (isPlayer && m.heat >= m.maxHeat) break; continue; }
-      if (def.ramp) { this._fireBeam(m, w, dt, n, range, dmgM, rateM, isPlayer); if (isPlayer && m.heat >= m.maxHeat) break; continue; }
+      if (def.melee) { this._swing(m, w, n, range, dmgM, rateM, isPlayer); if (stop && m.heat >= m.maxHeat) break; continue; }
+      if (def.ramp) { this._fireBeam(m, w, dt, n, range, dmgM, rateM, isPlayer); if (stop && m.heat >= m.maxHeat) break; continue; }
       let tgt = null;
       if (w.burst > 0) {
         // committed: keep the trigger down regardless of conditions
@@ -1502,7 +1514,7 @@ export class Combat {
       if (isPlayer) sfx(def.sfx); else sfxAt(def.sfx, 0.5, mx, mz);
       // marks for target rings (player only)
       if (isPlayer && tgt) { let slot = null; for (const mk of this.tMarks) if (mk.e === tgt) { slot = mk; break; } if (!slot) for (const mk of this.tMarks) if (!mk.e) { slot = mk; break; } if (slot) { slot.e = tgt; slot.t = this.time; } }
-      if (isPlayer && m.heat >= m.maxHeat) break;
+      if (stop && m.heat >= m.maxHeat) break;
     }
     if (isPlayer) {
       // accuracy cue: expected hit chance of the first weapon against a typical target at 60% range
@@ -1628,7 +1640,7 @@ export class Combat {
   }
 
   // ------------------------------------------------------------------ toggle systems
-  _addHeat(m, h) { if (m !== this.player || h <= 0 || m.overheated) return; m.heat = Math.min(m.maxHeat * 1.25, m.heat + h * (m.odActive ? 0.5 : 1) * (m.ferActive ? Math.max(0.4, 1 - (1 - ABILITIES.rampage.heatMult) * m.upow) : 1) * (m.deActive ? 0 : 1)); }
+  _addHeat(m, h) { if (m !== this.player || h <= 0 || m.overheated) return; m.heat = Math.min(m.maxHeat * (m.burns ? 2 : 1.25), m.heat + h * (m.odActive ? 0.5 : 1) * (m.ferActive ? Math.max(0.4, 1 - (1 - ABILITIES.rampage.heatMult) * m.upow) : 1) * (m.deActive ? 0 : 1)); }
   _reveal(m) { const U = m.ab.utility; if (U.on && U.def.id === 'cloak') m.revealT = U.def.reveal; }
   _reactive(m, dmg) { // Reactive Plating: throw hull damage back at nearby enemies
     this.ring(m.pos.x, m.pos.z, 1, 7, 0.35, 0xffa040);
@@ -1720,9 +1732,9 @@ export class Combat {
       m.shieldOn = m.shLock <= 0;
       if (m.shieldOn) { m.shieldHp = Math.min(m.shieldMax, m.shieldHp + m.st.sh.regen * dt * (U.on && uid === 'staticVeil' ? U.def.regenMul : 1)); if (isP) this._addHeat(m, m.st.sh.heat * dt); }
     } else if (m.shieldOn) m.shieldHp = Math.min(m.shieldMax, m.shieldHp + m.shieldMax * U.def.regen * dt);
-    if (m.chassis.regen && m.alive && m.hp < m.maxHp) {   // Bioids knit themselves back together: slowly under fire, properly after 3 s without a hit
-      const rg = U.on && uid === 'regrow' ? U.def.mult : this.time - m.hurtAt > 3 ? 1 : 0.3; m.hp = Math.min(m.maxHp, m.hp + m.maxHp * m.chassis.regen * rg * dt);
-      if (this.rng() < dt * (rg > 1 ? 26 : rg === 1 ? 4 : 0)) this.addParts.emit(m.pos.x + (this.rng() - 0.5) * 2.4, 1 + this.rng() * 3, m.pos.z + (this.rng() - 0.5) * 2.4, 0, 1.6, 0, 0.6, 0.5, 0.1, 0xff9a80, 0.8);
+    if (U.on && uid === 'regrow' && m.alive && m.hp < m.maxHp) {
+      m.hp = Math.min(m.maxHp, m.hp + m.maxHp * U.def.heal * dt);
+      if (this.rng() < dt * 26) this.addParts.emit(m.pos.x + (this.rng() - 0.5) * 2.4, 1 + this.rng() * 3, m.pos.z + (this.rng() - 0.5) * 2.4, 0, 1.6, 0, 0.6, 0.5, 0.1, 0xff9a80, 0.8);
     }
     if (isP) {
       if (U.on && U.def.upkeep > 0) this._addHeat(m, U.def.upkeep * dt);
@@ -1945,7 +1957,7 @@ export class Combat {
 
   // creatures (rig.js): plant their own feet; each landing is a real footfall
   _animateLiving(m, md, dt) {
-    const o = m._pose || (m._pose = { strikes: [] }); o.x = m.pos.x; o.z = m.pos.z; o.aim = m.yaw; o.heat = m.heat / m.maxHeat; o.boost = m.boosting; o.leap = m.leap ? Math.max(0.01, Math.min(1, m.leap.t / m.leap.dur)) : 0;
+    const o = m._pose || (m._pose = { strikes: [] }); o.x = m.pos.x; o.z = m.pos.z; o.aim = m.yaw; o.heat = Math.min(1.3, m.heat / m.maxHeat); o.boost = m.boosting; o.leap = m.leap ? Math.max(0.01, Math.min(1, m.leap.t / m.leap.dur)) : 0;
     o.fire = 0; for (const w of m.weapons) { o.strikes[w.hp] = w.def.melee ? w.recoil : 0; if (w.recoil > o.fire) o.fire = w.recoil; } o.super = m.ab.ultimate.on; o.op = m.invisible ? 0.35 : 1; md.pose(dt, o);
     const r = md.rig; if (r.landed && m.moveAmt > 1) { const n = r.nl; if (n < 5 || (m._ft = ((m._ft || 0) + 1) % 2)) this._footfall(m, r.landSide, Math.min(1, m.moveAmt / (m.chassis.speed * 0.6)) * (n > 2 ? 0.75 : 1), r.landX, r.landZ); }
   }
@@ -1977,7 +1989,7 @@ export class Combat {
     const bc = b.userData.c || (b.userData.c = b.color.clone()); b.color.copy(bc); if (m === this.player && m.overheated) b.color.multiplyScalar(0.16);   // charred hull, so the glow reads red-hot on any paint
     if (m.flash > 0) b.emissive.setHex(0xffe8c8), b.emissiveIntensity = 0.15;
     else if (m === this.player && m.overheated) { b.emissive.setHex(0xff4a08); b.emissiveIntensity = 0.27 + Math.sin(t * 14) * 0.1; }
-    else if (m === this.player && m.heat > m.maxHeat * 0.8) { b.emissive.setHex(0xff6a10); b.emissiveIntensity = 0.12 + (m.heat / m.maxHeat - 0.8) * 1.2; }
+    else if (m === this.player && m.heat > m.maxHeat * 0.8) { b.emissive.setHex(0xff6a10); b.emissiveIntensity = 0.12 + (Math.min(1.3, m.heat / m.maxHeat) - 0.8) * 1.2; }
     else b.emissiveIntensity = 0;
     md.mats.accent.emissiveIntensity = (m.deActive || m.odActive) ? 1.0 : 0.35;
     const want = m.invisible ? 0.28 : 1;
@@ -1994,7 +2006,7 @@ export class Combat {
   // ------------------------------------------------------------------ HUD / minimap
   getHud() {
     const p = this.player, h = this.hud, ab = p.ab;
-    h.hp = p.hp; h.maxHp = p.maxHp; h.heat = p.heat; h.maxHeat = p.maxHeat; h.overheated = p.overheated; h.shield = (p.shieldOn ? p.shieldHp : 0) + (p.tmpShield || 0); h.scrap = this.scrap;
+    h.hp = p.hp; h.maxHp = p.maxHp; h.heat = p.heat; h.maxHeat = p.maxHeat; h.overheated = p.overheated; h.burning = p.burns && p.heat > p.maxHeat; h.shield = (p.shieldOn ? p.shieldHp : 0) + (p.tmpShield || 0); h.scrap = this.scrap;
     { const w = h.plates || (h.plates = {}); w.show = p.armorWorn; w.front = p.armorFrac('front'); w.side = p.armorFrac('side'); w.rear = p.armorFrac('rear'); }
     { const dv = p.chassis.drive; h.drive = dv ? { steps: dv, idx: p.driveIdx === undefined ? dv.length - 1 : p.driveIdx } : null; }
     if (!this._hudUlt) this._hudUlt = h.ultimate;
