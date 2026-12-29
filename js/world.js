@@ -2,7 +2,11 @@
 // Coordinates: ground plane XZ, Y up. See SPEC.md (world.js contract).
 import { patchLevelMat, patchBeam, patchSway } from './levelfx.js';
 import * as THREE from 'three';
-import { makeRng, DUNGEONS, ENEMY_KINDS } from './data.js';
+import { makeRng, DUNGEONS, ENEMY_KINDS, MECH_WT, isGun } from './data.js';
+import { draftUnits, diffAt, effOf, missionPlaced, mechRoster } from './campaign.js';
+import { Sight, patchSeen } from './sight.js';
+import { Schematic } from './schematic.js';
+import { LEVEL_FX } from './levelfx.js';
 import { crown } from './champions.js';
 import { Batch, SwayBatch } from './batch.js';
 import { carve } from './carve.js';
@@ -156,7 +160,6 @@ function assignTypes(defId, def, g, rng) {
 // Campaign map: a main path from the landing room to the take-off pad, with side rooms hanging off it.
 // `comb` = the simple fallback layout (a straight path), which always fits.
 export const missionLength = (m) => Math.max(5, Math.min(40, Math.round(m.length || 8)));
-export const missionPlaced = (m) => Math.max(1, Math.round((m.mechs || 6) * 0.75));
 function genMission(m, rng, comb) {
   const L = missionLength(m), feats = m.features || [], bk = m.boss || (m.actBoss ? 'colossus' : null), onPath = !!bk && (m.actBoss || PATH_BOSS.has(bk)), nb = !bk ? 0 : onPath ? (bk === 'phantom' ? 3 : 1) : 1, pb = onPath ? nb : 0;
   let M = Math.round(L * 0.68);
@@ -543,27 +546,7 @@ function buildDungeon(scene, defId, seed, tryNo, strict) {
   }
   const used0 = [];
   // ----- campaign fights: exact head counts, composition from the difficulty (0..100) and the world's faction weights -----
-  const CAPS = { gatling: 3, battery: 2, flamer: 2, lancer: 2, mortar: 2, aegis: 1, siegetank: 3, carrier: 2, furnace: 3, prism: 3, seer: 2, sentinel: 3, bio_spiner: 3, bio_burrower: 2, turret: 3, heavy: 2, sniper: 2, artillery: 2, spitter: 3, charger: 4, ravager: 5, gorger: 3, bonecaster: 2, brute: 2, bio_stalker: 4, bio_hulk: 2, asc_tempest: 3, asc_veil: 2, asc_nova: 2 };
-  const roomDiff = (r) => Math.max(0, Math.min(100, mission.difficulty + (r.prog - 0.45) * 14));
-  // difficulty -> depth of the free-play dungeons (0 = first rooms, 50 = middle of the bunker, 100 = far end of the station)
-  const effOf = (d) => (d < 50 ? d / 50 * 3.2 : 3.2 + (d - 50) / 50 * 5.8), maxCostOf = (d) => (d < 12 ? 3 : d < 34 ? 4 : d < 58 ? 5 : d < 72 ? 6 : 7), meanCostOf = (d) => 1.5 + d * 0.021;
-  const FW = mission && mission.force ? mission.force.w : null;
-  function pickUnits(n, d, small) { // n kinds whose total threat follows the difficulty
-    const eff = effOf(d), mc = small ? Math.min(4, maxCostOf(d)) : maxCostOf(d), pool = Object.keys(ENEMY_KINDS).filter((k) => { const K = ENEMY_KINDS[k]; return K.cost <= mc && K.minDepth <= eff && !K.big && !K.boss; });
-    const FAC = (k) => ENEMY_KINDS[k].faction || 'machine', W = mission.fac || { machine: 0.55, beast: 0.2, bioid: 0.1, ascendant: 0.15 };
-    const pickFac = (not) => { let t = 0; for (const f in W) if (f !== not && pool.some((k) => FAC(k) === f)) t += W[f]; let q = fightRng() * t; for (const f in W) if (f !== not && pool.some((k) => FAC(k) === f) && (q -= W[f]) <= 0) return f; return 'machine'; };
-    const dom = pickFac(null), sec = fightRng() < 0.2 + d * 0.004 ? pickFac(dom) : null, counts = {}, out = [];
-    let budget = n * meanCostOf(d) * (dom === 'machine' ? 1 : 1.2) * (small ? 0.8 : 1) * (FW && !(mission.force.n > 1) ? 1.35 : 1);
-    for (let i = 0; i < n; i++) {
-      const left = n - i, room = budget - (left - 1), avg = Math.max(1, budget / left), want = sec && fightRng() < 0.28 ? sec : dom;
-      let opts = pool.filter((k) => ENEMY_KINDS[k].cost <= Math.max(1, room) && (counts[k] || 0) < (CAPS[k] || 99) + (FW && FW.includes(k) && k !== 'seer' && k !== 'aegis' ? 1 : 0)); if (!opts.length) opts = ['drone'];
-      const sub = opts.filter((k) => FAC(k) === want); if (sub.length) opts = sub;
-      let tw = 0; const ws = opts.map((k) => { const x = (ENEMY_KINDS[k].cost - avg) / (FW ? 2.6 : 1.7), fav = FW && FW.includes(k), w = (0.12 + Math.exp(-x * x)) * (counts[k] ? (fav ? 1 : 0.75) : 1.25) * (ENEMY_KINDS[k].fixed ? (fav ? 0.8 : 0.45) : 1) * (FW ? (fav ? 5 : 0.4) : 1); tw += w; return w; });
-      let q = fightRng() * tw, kind = opts[0]; for (let j = 0; j < opts.length; j++) if ((q -= ws[j]) <= 0) { kind = opts[j]; break; }
-      counts[kind] = (counts[kind] || 0) + 1; budget -= ENEMY_KINDS[kind].cost; out.push(kind);
-    }
-    return out;
-  }
+  const roomDiff = (r) => diffAt(mission, r.prog), pickUnits = (n, d, small) => draftUnits(fightRng, mission, n, d, small);
   const r1 = (v) => Math.round(v * 10) / 10; let sites = 0;
   function missionWaves(r, n) {
     const d = roomDiff(r), per = 3.6 + d * 0.018, nw = Math.max(Math.ceil(n / 13), Math.min(d < 18 ? 2 : d < 60 ? 3 : 4, Math.max(1, Math.round(n / per)))), waves = [];
@@ -581,6 +564,26 @@ function buildDungeon(scene, defId, seed, tryNo, strict) {
     for (const kind of kinds) { const q = placeUnit(r, kind, 1, used); out.push({ kind, x: r1(q.x), z: r1(q.z) }); }
     return [out];
   }
+  // foes that walk: the nearest thing in cost to stand in for a gun or a mech that is not wanted
+  const WALKERS = { machine: [['drone', 0], ['scout', 1], ['charger', 1], ['furnace', 2], ['siegetank', 2]], ascendant: [['acolyte', 0], ['seer', 2]], bioid: [['bio_crawler', 0], ['bio_bloater', 1], ['bio_wasp', 1], ['bio_burrower', 2]], beast: [['ravager', 0]] };
+  function walker(kind, eff) { const c = ENEMY_KINDS[kind].cost, L = WALKERS[ENEMY_KINDS[kind].faction || 'machine'].filter((x) => x[1] <= eff && x[0] !== 'seer'); let b = L[0][0], bd = 1e9; for (const [k] of L) { const q = Math.abs(ENEMY_KINDS[k].cost - c) + fightRng() * 0.8; if (q < bd) { bd = q; b = k; } } return b; }
+  // guns belong to the room, not to a wave: every one it will ever have comes in a single set. up = standing there already, rise = when you enter, trap = a while into the fight
+  function settleGuns(r, eff) {
+    const W = r.fight.waves, line = !!(mission && mission.force && mission.force.w.includes('turret')); let room = Math.max(2, Math.min(5, 1 + Math.round(r.w * r.d / 1500))) + (line ? 1 : 0);
+    W.forEach((wave, i) => { for (let j = wave.length - 1; j >= 0; j--) { const u = wave[j]; if (!isGun(u.kind)) continue; if (room <= 0) { u.kind = walker(u.kind, eff); continue; } room--; if (!i) continue;
+      const s = W[0].find((q) => !ENEMY_KINDS[q.kind].fixed && !q.opts); if (s) { const k = s.kind, x = s.x, z = s.z; s.kind = u.kind; s.x = u.x; s.z = u.z; u.kind = k; u.x = x; u.z = z; } else { wave.splice(j, 1); W[0].push(u); } } });
+    r.fight.waves = W.filter((w) => w.length); const q = fightRng(); r.fight.guns = q < 0.36 ? 'up' : q < 0.7 ? 'rise' : 'trap';
+  }
+  // make the mechs on the map match what the star map promised
+  function matchRoster(want) {
+    const all = []; for (const r of rooms) if (r.fight) r.fight.waves.forEach((W, i) => { for (const u of W) if (!u.opts && !ENEMY_KINDS[u.kind].site && u.kind !== r.bossKind) all.push({ u, r, late: r.prog + i * 0.05 + fightRng() * 0.45 }); });
+    const eff = effOf(mission.difficulty), of = (c) => all.filter((q) => (MECH_WT[q.u.kind] || 0) === c), pool = (c) => { const L = Object.keys(MECH_WT).filter((k) => MECH_WT[k] === c && k !== 'titan' && ENEMY_KINDS[k].faction === fac); const F = L.filter((k) => ENEMY_KINDS[k].minDepth <= eff + 1); return F.length ? F : L.length ? L : Object.keys(MECH_WT).filter((k) => MECH_WT[k] === c && k !== 'titan' && ENEMY_KINDS[k].minDepth <= eff + 2); };
+    for (const c of [3, 2, 1]) { const L = of(c).sort((a, b) => a.late - b.late); for (let n = L.length - want[c - 1]; n > 0; n--) { const q = L.shift(); q.u.kind = walker(q.u.kind, eff); } }
+    for (const c of [3, 2, 1]) for (let n = want[c - 1] - of(c).length; n > 0; n--) {
+      const free = of(0), L = free.filter((q) => !isGun(q.u.kind)), Q = L.length ? L : free; if (!Q.length) break;
+      Q.sort((a, b) => (c === 3 ? b.late - a.late : 0) || ENEMY_KINDS[b.u.kind].cost - ENEMY_KINDS[a.u.kind].cost || b.late - a.late); const K = pool(c); if (!K.length) break; Q[0].u.kind = fightRng.pick(K);
+    }
+  }
   if (mission) {
     const bs = rooms.filter((r) => r.type === 'boss'), cs = rooms.filter((r) => r.type === 'combat'), P = missionPlaced(mission);
     let left = P - bs.length;
@@ -591,10 +594,11 @@ function buildDungeon(scene, defId, seed, tryNo, strict) {
     const w = cs.map((r) => (0.7 + 0.6 * r.prog) * Math.sqrt(r.w * r.d) * (0.88 + fightRng() * 0.24)), tot = w.reduce((a, b) => a + b, 0), n = w.map((v) => Math.max(1, Math.floor(v / tot * left)));
     let rest = left - n.reduce((a, b) => a + b, 0); for (let i = cs.length - 1; rest && cs.length; i = (i + cs.length - 1) % cs.length) { if (rest > 0) { n[i]++; rest--; } else if (n[i] > 1) { n[i]--; rest++; } else if (n.every((v) => v <= 1)) break; }
     cs.forEach((r, i) => { r.fight = { waves: missionWaves(r, n[i]), wave: 0 }; });
+    for (const r of cs) settleGuns(r, effOf(roomDiff(r))); matchRoster(mission.roster || mechRoster(mission));
     // champions: one in the last wave of a few rooms, never the first
     if (mission.difficulty >= 9) { const D = mission.difficulty, want = D < 30 ? 1 : D < 62 ? 2 : 3, late = cs.slice(1).sort((a, b) => b.prog - a.prog); let left = want; for (let i = 0; i < late.length && left; i++) if (late.length - i <= left || fightRng() < 0.5) { const W = late[i].fight.waves; if (crown(W[W.length - 1], fightRng)) left--; } }
   } else for (const r of rooms) {
-    if (r.type === 'combat') r.fight = { waves: genWaves(r), wave: 0 };
+    if (r.type === 'combat') { r.fight = { waves: genWaves(r), wave: 0 }; settleGuns(r, r.depth + spec.effOff); }
     else if (r.type === 'boss') r.fight = { waves: genBossWave(r), wave: 0 };
   }
   let placed = 0; for (const r of rooms) if (r.fight) for (const w of r.fight.waves) placed += w.length;
@@ -806,7 +810,7 @@ function buildDungeon(scene, defId, seed, tryNo, strict) {
 
   // ----- scene atmosphere -----
   const prevFog = scene.fog, prevBg = scene.background;
-  scene.background = new THREE.Color(theme.fog);
+  scene.background = new THREE.Color(0);   // unknown ground is plain darkness
   scene.fog = new THREE.Fog(theme.fog, look ? look.fog[0] : 70, look ? look.fog[1] : 210);
   const lights = [];
   const dark = mission && mission.cond && mission.cond.id === 'blackout' ? 0.3 : 1;
@@ -875,11 +879,16 @@ function buildDungeon(scene, defId, seed, tryNo, strict) {
   function destroySolid(s) {
     s.dead = true; s.hp = 0;
     if (!s.soft) { bucketOf(s, (b) => { const i = b.indexOf(s); if (i >= 0) b.splice(i, 1); }); navDirty(s); }
-    pending.push({ x: (s.x0 + s.x1) / 2, z: (s.z0 + s.z1) / 2, cls: s.cls, kind: s.kind, size: s.size, y: s.y, soft: !!s.soft, blast: s.blast });
+    if (s.cls === OPQ && !s.soft) sight.gone(s); pending.push({ x: (s.x0 + s.x1) / 2, z: (s.z0 + s.z1) / 2, cls: s.cls, kind: s.kind, size: s.size, y: s.y, soft: !!s.soft, blast: s.blast });
     wipe(s);
   }
 
+  const sight = new Sight(bounds, sdf, solids.filter((s) => s.cls === OPQ), nearS), plan = new Schematic(rooms, links, baseSeed, { uSeen: sight.u.uSeen, uSeenO: sight.u.uSeenO, uTime: LEVEL_FX.uTime, uPlayer: LEVEL_FX.uPlayer });
+  for (const o of root.children) if (!o.material.transparent) o.renderOrder = -2;   // level, then the plan, then everything that moves
+  for (const g of [root, dyn]) g.traverse((o) => { if (o.material) patchSeen(o.material, sight.u, o === stars || o === moon || o === rocks); }); for (const m of mats) if (!m.isTexture) patchSeen(m, sight.u, false);
+  root.add(plan.mesh);
   const dungeon = {
+    sight, plan, seen: (x, z) => sight.seen(x, z), revealAll() { sight.revealAll(); plan.hide(); for (const r of rooms) r.explored = true; for (const f of floors) f.explored = true; },
     def, rooms, floors, spawn, exitPads, lootNodes, repairNodes, fuelNodes, mechPort, placed, env: mission ? skin : null,
     fightsTotal: def.fights, fightsCleared: 0, bounds, doors, corridors,
     walkable(x, z, m) { return clearAt(x, z) > (m || 0) && pointFree(x, z, m || 0); },   // on open ground, clear of walls, pits and props by m
@@ -888,8 +897,8 @@ function buildDungeon(scene, defId, seed, tryNo, strict) {
     wallPoint(r, rnd = Math.random) { const W = r.wallPts; for (let i = 0; i < 12 && W && W.length; i++) { const p = W[Math.floor(rnd() * W.length)]; if (!p.inner && clearAt(p.x + p.nx * 9, p.z + p.nz * 9) > 3) return { x: p.x + p.nx * 5, z: p.z + p.nz * 5, yaw: Math.atan2(p.nx, p.nz) }; } return null; },
     getRoomAt: roomAt, solids, CLS: { OPQ, GLS, GRT, LOW },
 
-    update(dt, playerPos) {
-      time += dt; events.length = 0;
+    update(dt, playerPos, view = playerPos) {
+      time += dt; events.length = 0; sight.update(dt, playerPos.x, playerPos.z, view.x, view.z);
       const px = playerPos.x, pz = playerPos.z;
       // room tracking
       const r = roomAt(px, pz);
@@ -900,7 +909,7 @@ function buildDungeon(scene, defId, seed, tryNo, strict) {
       }
       for (let i = 0; i < fightRooms.length; i++) {
         const fr = fightRooms[i]; // each room triggers off its OWN rect, once
-        if (!fr.started && !fr.cleared && inRoomMargin(fr, px, pz, 4)) { fr.started = true; if (!def.mission) fr.fight.wave = 0; events.push({ type: 'fightStart', room: fr }); }
+        if (!fr.started && !fr.cleared && inRoomMargin(fr, px, pz, 4)) { fr.started = true; events.push({ type: 'fightStart', room: fr }); }
       }
       // exploration
       for (let i = 0; i < floors.length; i++) {
@@ -908,7 +917,7 @@ function buildDungeon(scene, defId, seed, tryNo, strict) {
         const dx = Math.max(f.minX - px, 0, px - f.maxX), dz = Math.max(f.minZ - pz, 0, pz - f.maxZ);
         if (dx * dx + dz * dz <= 196) { f.explored = true; if (f.roomId >= 0) rooms[f.roomId].explored = true; }
       }
-      dungeon.trample(px, pz, 1.9);
+      dungeon.trample(px, pz, 1.9); plan.update(dt, curRoom);
       // lights
       pl0.position.set(px, 9, pz);
       { const a = dustG.attributes.position.array; for (let i = 0; i < DN; i++) { const k = i * 3; a[k] += dt * (wind + (i % 5) * 0.5); a[k + 1] += Math.sin(time * 0.8 + i) * dt * 0.4 - sink * dt; if (a[k + 1] < 0.2) a[k + 1] += 12; if (a[k] > px + 65) a[k] -= 130; else if (a[k] < px - 65) a[k] += 130; if (a[k + 2] > pz + 50) a[k + 2] -= 100; else if (a[k + 2] < pz - 50) a[k + 2] += 100; } dustG.attributes.position.needsUpdate = true; }
@@ -1133,7 +1142,7 @@ function buildDungeon(scene, defId, seed, tryNo, strict) {
     },
 
     dispose() {
-      scene.remove(root); scene.remove(dyn);
+      scene.remove(root); scene.remove(dyn); sight.dispose(); plan.dispose();
       root.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
       for (const g of geoms) g.dispose();
       for (const m of mats) m.dispose(); swayMat.dispose(); poolMat.dispose();

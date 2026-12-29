@@ -1,6 +1,6 @@
 // Campaign screens: star map, store, garage, abort card and campaign results. `ui` is the UI instance (ui.js); state in ui.state, handlers in ui.h.
 import { CHASSIS, RARITY, computeStats, chassisFor, mechOf, mechRarity, MECH_UPS, MECH_UP_MAX, mechUpCost, GEAR_UP_MAX, gearUpCost, upgradeGear, statLines, enabledItems, enabledOn, weaponItems, superItem, weaponLoc, makeRng } from './data.js';
-import { FAC_NAME, forceOf, mechsOf, condOf, ENVS, ACT_BOSSES, FUEL_NEED, curAct, nodeById, reachable, canJump, services, dockKey, buyPrice } from './campaign.js';
+import { FAC_NAME, forceOf, missionFor, condOf, ENVS, ACT_BOSSES, FUEL_NEED, curAct, nodeById, reachable, canJump, services, dockKey, buyPrice } from './campaign.js';
 import { icon, hasIcon } from './icons.js';
 import { sfx } from './audio.js';
 import { drawPlace } from './places.js';
@@ -58,9 +58,9 @@ export function renderMap(ui, M) {
   for (const n of A.nodes) {
     const [x, y] = pos.get(n.id), st = n.id === cur ? 'cur' : n.done ? 'done' : reach.has(n.id) ? 'reach' : open.has(n.id) ? 'open' : 'shut', lv = dLevel(n.difficulty);
     const b = el(`node ${st}${n.actBoss ? ' act' : ''}${S.node === n.id ? ' sel' : ''}`); b.dataset.id = n.id; b.style.cssText = `left:${x}px;top:${y}px;--d:${DCOL[lv - 1]};--i:${n.col}${n.faction ? ';border-left:3px solid ' + FAC_NAME[n.faction][1] : ''}`;
-    const fe = n.actBoss ? icon(nodeIcon(n)) : n.features.map(f => `<i class="f-${f}">${icon(f)}</i>`).join('') || '<u></u>';
-    b.innerHTML = `<div class="fe">${fe}</div><div class="nn"><span>${icon('len')}${n.length}</span><span>${icon('mechs')}${mechsOf(n)}</span></div><div class="dl">${[1, 2, 3, 4, 5].map(i => `<s class="${i <= lv ? 'on' : ''}"></s>`).join('')}</div>${st === 'cur' ? `<div class="mk">${icon('ship')}</div>` : st === 'done' ? `<div class="mk">${icon('check')}</div>` : ''}`;
-    b.setAttribute('role', 'button'); b.setAttribute('aria-label', `${n.name}, length ${n.length}, ${mechsOf(n)} mechs`);
+    const ros = missionFor(camp, n.id).roster, fe = n.actBoss ? icon(nodeIcon(n)) : n.features.map(f => `<i class="f-${f}">${icon(f)}</i>`).join('') || '<u></u>';
+    b.innerHTML = `<div class="fe">${fe}</div><div class="nn"><span>${icon('len')}${n.length}</span></div>${mechRow(ros)}<div class="dl">${[1, 2, 3, 4, 5].map(i => `<s class="${i <= lv ? 'on' : ''}"></s>`).join('')}</div>${st === 'cur' ? `<div class="mk">${icon('ship')}</div>` : st === 'done' ? `<div class="mk">${icon('check')}</div>` : ''}`;
+    b.setAttribute('role', 'button'); b.setAttribute('aria-label', `${n.name}, length ${n.length}, mechs: ${ros[0]} light, ${ros[1]} medium, ${ros[2]} heavy`);
     ui._on(b, () => { S.node = S.node === n.id ? null : n.id; S.mapX = vp.scrollLeft; ui._renderMenu(); });
     inner.appendChild(b);
   }
@@ -108,12 +108,14 @@ function mechPick(ui) {
   if (own.length > 1) ui._on(b, () => { S.chassis = own[(own.indexOf(S.chassis) + 1) % own.length]; ui._renderMenu(); });
   return b;
 }
+// light, medium and heavy mechs at a site; the icon grows with the weight
+const mechRow = (r, big) => `<div class="mw${big ? ' big' : ''}">${['LIGHT', 'MEDIUM', 'HEAVY'].map((l, i) => `<span class="w${i}${r[i] ? '' : ' no'}">${icon('mechs')}<b>${r[i]}</b>${big ? `<small>${l}</small>` : ''}</span>`).join('')}</div>`;
 function nodePanel(ui, camp, n, can, ahead) {
   const S = ui.state, P = el('npanel'), body = el('npb'), lv = dLevel(n.difficulty);
   const fact = (ic, v, l) => `<div>${icon(ic)}<b>${v}</b><small>${l}</small></div>`;
   const cond = condOf(n, camp.acts[camp.act].env);
   const bl = n.actBoss ? [[n.boss, camp.act === 2 ? 'Final boss' : 'Act boss', { colossus: 'A smaller one hides inside', hivelord: 'Never stops launching fliers', phantom: 'Illusions. Flees twice' }[n.boss]], ...(camp.act < 2 ? [['fuel', 'Fuel', '3 cells']] : [])] : n.features.map(f => [f, ...FEAT[f]]);
-  body.innerHTML = `<h3>${esc(n.name)}</h3>${n.faction ? `<div class="role" style="color:${FAC_NAME[n.faction][1]}">${FAC_NAME[n.faction][0]}${forceOf(n) ? ' \u00b7 ' + forceOf(n).name : ''}</div>` : ''}<div class="nfacts">${fact('len', n.length, 'LENGTH')}${fact('mechs', mechsOf(n), 'MECHS')}</div><div class="ndiff" style="--c:${DCOL[lv - 1]}"><small>DIFFICULTY</small>${skulls(n.difficulty)}<b>${n.difficulty}</b></div>${cond ? `<div class="nfeat cond">${icon(cond.ic)}<div><b>${cond.name}</b><small>${cond.desc}</small></div></div>` : ''}${bl.map(([i, t, d]) => `<div class="nfeat f-${i}">${icon(i)}<div><b>${t}</b><small>${d}</small></div></div>`).join('')}`;
+  body.innerHTML = `<h3>${esc(n.name)}</h3><div class="nhead">${n.faction ? `<div class="role" style="color:${FAC_NAME[n.faction][1]}">${FAC_NAME[n.faction][0]}${forceOf(n) ? ' \u00b7 ' + forceOf(n).name : ''}</div>` : ''}<div class="nfacts">${fact('len', n.length, 'LENGTH')}</div></div>${mechRow(missionFor(camp, n.id).roster, true)}<div class="ndiff" style="--c:${DCOL[lv - 1]}"><small>DIFFICULTY</small>${skulls(n.difficulty)}<b>${n.difficulty}</b></div>${cond ? `<div class="nfeat cond">${icon(cond.ic)}<div><b>${cond.name}</b><small>${cond.desc}</small></div></div>` : ''}${bl.map(([i, t, d]) => `<div class="nfeat f-${i}">${icon(i)}<div><b>${t}</b><small>${d}</small></div></div>`).join('')}`;
   if (can && cond && bl.length > 1) { body.classList.add('tight'); const two = el('two'); two.append(...body.querySelectorAll('.nfeat:not(.cond)')); body.appendChild(two); }
   const ft = el('npf');
   if (can) { ft.appendChild(mechPick(ui)); const d = el('deploy', 'DEPLOY'); ui._on(d, () => { S.profile.lastChassis = S.chassis; ui.h.onDeployNode && ui.h.onDeployNode(n.id, S.chassis); }); ft.appendChild(d); }

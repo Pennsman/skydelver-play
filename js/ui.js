@@ -230,12 +230,12 @@ export class UI {
     c.save();
     if (!big) { c.beginPath(); c.arc(W / 2, H / 2, W / 2 - 2, 0, 7); c.clip(); }
     // the explored part of the map, painted once per change onto its own canvas
-    let sig = ''; for (const f of dungeon.floors) { const q = f.explored ? (f.roomId >= 0 && mm.roomById.get(f.roomId).cleared ? 2 : 1) : 0; sig += q; }
-    if (mm.sig !== sig || mm.map0 !== dungeon) {
-      mm.sig = sig; mm.map0 = dungeon; const b = dungeon.bounds, w = b.maxX - b.minX, h = b.maxZ - b.minZ, k = mm.k = Math.min(3, 1500 / Math.max(w, h)), m = mm.map || (mm.map = document.createElement('canvas')); m.width = Math.ceil(w * k); m.height = Math.ceil(h * k);
+    let sig = ''; for (const r of dungeon.rooms) sig += r.cleared ? 1 : 0; const fresh = mm.sig !== sig || mm.map0 !== dungeon;
+    if (fresh) {
+      mm.sig = sig; mm.map0 = dungeon; const b = dungeon.bounds, w = b.maxX - b.minX, h = b.maxZ - b.minZ, k = mm.k = Math.min(3, 1100 / Math.max(w, h)), m = mm.map || (mm.map = document.createElement('canvas')); m.width = Math.ceil(w * k); m.height = Math.ceil(h * k);
       const g = m.getContext('2d'); g.setTransform(k, 0, 0, k, -b.minX * k, -b.minZ * k); const path = (L) => { const p = new Path2D(); for (const l of L) { l.forEach((q, i) => (i ? p.lineTo(q[0], q[1]) : p.moveTo(q[0], q[1]))); p.closePath(); } return p; }, open = path(dungeon.loops), pits = path(dungeon.pits);
       for (const f of dungeon.floors) {
-        if (!f.explored) continue; const room = f.roomId >= 0 ? mm.roomById.get(f.roomId) : null; let col = 'rgba(120,98,72,.75)';
+        const room = f.roomId >= 0 ? mm.roomById.get(f.roomId) : null; let col = 'rgba(120,98,72,.75)';
         if (room) switch (room.type) {
           case 'combat': col = room.cleared ? 'rgba(60,170,90,.65)' : 'rgba(210,60,60,.7)'; break;
           case 'boss': col = room.cleared ? 'rgba(60,170,90,.65)' : 'rgba(230,50,130,.75)'; break;
@@ -247,16 +247,23 @@ export class UI {
         g.save(); g.beginPath(); g.rect(f.minX - (room ? 0 : 1), f.minZ - (room ? 0 : 1), f.maxX - f.minX + (room ? 0 : 2), f.maxZ - f.minZ + (room ? 0 : 2)); g.clip(); g.fillStyle = col; g.fill(open, 'evenodd'); g.fillStyle = 'rgba(16,9,5,.8)'; g.fill(pits); g.strokeStyle = 'rgba(240,195,125,.7)'; g.lineWidth = 1.1; g.stroke(open); g.restore();
       }
     }
-    { const b = dungeon.bounds; c.drawImage(mm.map, X(b.minX), Z(b.minZ), (b.maxX - b.minX) * sc, (b.maxZ - b.minZ) * sc); }
-    const explored = (rid) => { const r = mm.roomById.get(rid); return r && r.explored; };
+    // ...cut down to the ground that has really been seen
+    const sg = dungeon.sight, b0 = dungeon.bounds;
+    if (fresh || mm.rev !== sg.rev && now - (mm.cutT || 0) > 350) {
+      mm.rev = sg.rev; mm.cutT = now; const o = mm.cut || (mm.cut = document.createElement('canvas')), k = mm.k; sg.paint(mm.mask || (mm.mask = document.createElement('canvas'))); o.width = mm.map.width; o.height = mm.map.height; const g = o.getContext('2d');
+      g.drawImage(mm.map, 0, 0); g.globalCompositeOperation = 'destination-in'; g.drawImage(mm.mask, (sg.ox - b0.minX) * k, (sg.oz - b0.minZ) * k, sg.W * 1.5 * k, sg.H * 1.5 * k);
+    }
+    // the old plan underneath: a guess at the rest
+    for (const p of dungeon.plan.plan.parts) { if (p.f <= 0) continue; c.globalAlpha = p.f; c.beginPath(); p.pts.forEach((q, i) => (i ? c.lineTo(X(q[0]), Z(q[1])) : c.moveTo(X(q[0]), Z(q[1])))); if (p.closed) { c.closePath(); c.fillStyle = p.gold ? 'rgba(240,180,80,.16)' : 'rgba(80,190,240,.13)'; c.fill(); } c.strokeStyle = p.gold ? 'rgba(250,190,90,.8)' : 'rgba(96,200,245,.65)'; c.lineWidth = Math.max(1, dpr); c.stroke(); } c.globalAlpha = 1;
+    c.drawImage(mm.cut, X(b0.minX), Z(b0.minZ), (b0.maxX - b0.minX) * sc, (b0.maxZ - b0.minZ) * sc);
     const dot = (x, z, r, col) => { c.fillStyle = col; c.beginPath(); c.arc(X(x), Z(z), r, 0, 7); c.fill(); };
     const u = Math.max(2, W / 80) * (big ? 1.6 : 1);
     const mark = (x, z, id, col) => { const q = u * (big ? 1.8 : 8) / 24, px = X(x), py = Z(z); c.fillStyle = 'rgba(14,8,4,.85)'; c.beginPath(); c.arc(px, py, q * 14, 0, 7); c.fill(); c.save(); c.translate(px - q * 12, py - q * 12); c.scale(q, q); c.strokeStyle = col; c.lineWidth = 2; c.stroke(glyph(id)); c.restore(); };
-    for (const p of dungeon.exitPads || []) { if (!big && Math.hypot(p.x - ox, p.z - oz) > 60) continue; const pc = p.locked ? '#ff5a3c' : '#f0c878'; c.strokeStyle = pc; c.lineWidth = 2; c.beginPath(); c.arc(X(p.x), Z(p.z), u * 1.6, 0, 7); if (p.locked) { const q = u * 1.1; c.moveTo(X(p.x) - q, Z(p.z) - q); c.lineTo(X(p.x) + q, Z(p.z) + q); c.moveTo(X(p.x) + q, Z(p.z) - q); c.lineTo(X(p.x) - q, Z(p.z) + q); } c.stroke(); if (!p.locked) dot(p.x, p.z, u * 0.6, pc); }
-    for (const n of dungeon.lootNodes || []) if (!n.taken && explored(n.roomId)) { if (n.kind === 'depot') mark(n.x, n.z, 'depot', '#4aa8ff'); else dot(n.x, n.z, u, n.kind === 'vault' ? '#ffffff' : '#ffc030'); }
-    for (const n of dungeon.fuelNodes || []) if (!n.taken && explored(n.roomId)) mark(n.x, n.z, 'fuel', '#ffb02e');
-    if (dungeon.mechPort && !dungeon.mechPort.taken && explored(dungeon.mechPort.roomId)) mark(dungeon.mechPort.x, dungeon.mechPort.z, 'mechport', '#5fe0c0');
-    for (const n of dungeon.repairNodes || []) if (!n.used && explored(n.roomId)) { c.fillStyle = '#5fe07a'; c.fillRect(X(n.x) - u, Z(n.z) - u * 0.35, u * 2, u * 0.7); c.fillRect(X(n.x) - u * 0.35, Z(n.z) - u, u * 0.7, u * 2); }
+    for (const e of dungeon.exitPads || []) { const g = dungeon.seen(e.x, e.z) ? null : dungeon.plan.plan.at(e.roomId), p = g ? { x: g.cx, z: g.cz, locked: e.locked } : e; if (!big && Math.hypot(p.x - ox, p.z - oz) > 60) continue; const pc = p.locked ? '#ff5a3c' : '#f0c878'; c.strokeStyle = pc; c.lineWidth = 2; c.beginPath(); c.arc(X(p.x), Z(p.z), u * 1.6, 0, 7); if (p.locked) { const q = u * 1.1; c.moveTo(X(p.x) - q, Z(p.z) - q); c.lineTo(X(p.x) + q, Z(p.z) + q); c.moveTo(X(p.x) + q, Z(p.z) - q); c.lineTo(X(p.x) - q, Z(p.z) + q); } c.stroke(); if (!p.locked) dot(p.x, p.z, u * 0.6, pc); }
+    for (const n of dungeon.lootNodes || []) if (!n.taken && dungeon.seen(n.x, n.z)) { if (n.kind === 'depot') mark(n.x, n.z, 'depot', '#4aa8ff'); else dot(n.x, n.z, u, n.kind === 'vault' ? '#ffffff' : '#ffc030'); }
+    for (const n of dungeon.fuelNodes || []) if (!n.taken && dungeon.seen(n.x, n.z)) mark(n.x, n.z, 'fuel', '#ffb02e');
+    if (dungeon.mechPort && !dungeon.mechPort.taken && dungeon.seen(dungeon.mechPort.x, dungeon.mechPort.z)) mark(dungeon.mechPort.x, dungeon.mechPort.z, 'mechport', '#5fe0c0');
+    for (const n of dungeon.repairNodes || []) if (!n.used && dungeon.seen(n.x, n.z)) { c.fillStyle = '#5fe07a'; c.fillRect(X(n.x) - u, Z(n.z) - u * 0.35, u * 2, u * 0.7); c.fillRect(X(n.x) - u * 0.35, Z(n.z) - u, u * 0.7, u * 2); }
     if (ents) {
       for (const p of ents.pickups || []) dot(p.x, p.z, u * 0.5, '#a0ffd0');
       for (const a of ents.allies || []) dot(a.x, a.z, u * 1.1, '#6ab8ff');

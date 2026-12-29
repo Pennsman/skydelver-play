@@ -10,6 +10,10 @@ export function makeRng(seed = 1) {
   return f;
 }
 
+// the enemies that count as mechs, by weight: 1 light, 2 medium, 3 heavy. Everything else is a drone, vehicle, gun, critter or building. Bosses are listed on their own
+export const MECH_WT = { trooper: 1, spitter: 2, sniper: 2, heavy: 3, asc_tempest: 1, asc_veil: 1, asc_nova: 2, sentinel: 3, bio_stalker: 1, bio_hulk: 3, gorger: 2, bonecaster: 2, brute: 3, titan: 3 };
+export const isGun = (k) => { const K = ENEMY_KINDS[k]; return !!(K && K.fixed && !K.site); };
+
 export const FIRE_CONE_DEG = 75; // total cone, centred on facing (±37.5°)
 
 // Enemy kinds; cost = threat budget used by the dungeon fight generator.

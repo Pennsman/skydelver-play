@@ -1,6 +1,6 @@
 // Campaign: the roguelite star map. Three acts; each act is one place (planet, station, asteroid belt, twin moons...) crossed node by node.
 // Pure logic + data (no three.js, no DOM). State lives in profile.camp and is saved with the roguelite profile.
-import { makeRng, CHASSIS, MECH_BASE_RARITY, RARITY } from './data.js';
+import { makeRng, CHASSIS, MECH_BASE_RARITY, RARITY, ENEMY_KINDS, MECH_WT } from './data.js';
 
 export const FUEL_NEED = 3;          // fuel cells to jump to the next act
 export const EJECT_CHANCE = 0.10;    // chance to escape a destroyed mech (only with another mech waiting)
@@ -113,6 +113,37 @@ export const FORCES = {
 export function forceOf(n) { if (!n.faction || n.actBoss) return null; const L = FORCES[n.faction].filter(f => f.md <= n.difficulty); return L[((n.seed >>> 4) % (L.length * 4 + 1)) >> 2] || null; }
 export const mechsOf = (n) => { const f = forceOf(n); return Math.round(n.mechs * (f ? f.n || 0.88 : 1)); };
 
+// ---- who is at a site: n kinds whose total threat follows the difficulty
+const CAPS = { gatling: 3, battery: 2, flamer: 2, lancer: 2, mortar: 2, aegis: 1, siegetank: 3, carrier: 2, furnace: 3, prism: 3, seer: 2, sentinel: 3, bio_spiner: 3, bio_burrower: 2, turret: 3, heavy: 2, sniper: 2, artillery: 2, spitter: 3, charger: 4, ravager: 5, gorger: 3, bonecaster: 2, brute: 2, bio_stalker: 4, bio_hulk: 2, asc_tempest: 3, asc_veil: 2, asc_nova: 2 };
+export const diffAt = (m, prog) => Math.max(0, Math.min(100, m.difficulty + (prog - 0.45) * 14));
+// difficulty -> depth of the free-play dungeons (0 = first rooms, 50 = middle of the bunker, 100 = far end of the station)
+export const effOf = (d) => (d < 50 ? d / 50 * 3.2 : 3.2 + (d - 50) / 50 * 5.8), maxCostOf = (d) => (d < 12 ? 3 : d < 34 ? 4 : d < 58 ? 5 : d < 72 ? 6 : 7), meanCostOf = (d) => 1.5 + d * 0.021;
+export function draftUnits(fightRng, mission, n, d, small) { const FW = mission.force ? mission.force.w : null;   // n kinds whose total threat follows the difficulty
+  const eff = effOf(d), mc = small ? Math.min(4, maxCostOf(d)) : maxCostOf(d), pool = Object.keys(ENEMY_KINDS).filter((k) => { const K = ENEMY_KINDS[k]; return K.cost <= mc && K.minDepth <= eff && !K.big && !K.boss; });
+  const FAC = (k) => ENEMY_KINDS[k].faction || 'machine', W = mission.fac || { machine: 0.55, beast: 0.2, bioid: 0.1, ascendant: 0.15 };
+  const pickFac = (not) => { let t = 0; for (const f in W) if (f !== not && pool.some((k) => FAC(k) === f)) t += W[f]; let q = fightRng() * t; for (const f in W) if (f !== not && pool.some((k) => FAC(k) === f) && (q -= W[f]) <= 0) return f; return 'machine'; };
+  const dom = pickFac(null), sec = fightRng() < 0.2 + d * 0.004 ? pickFac(dom) : null, counts = {}, out = [];
+  let budget = n * meanCostOf(d) * (dom === 'machine' ? 1 : 1.2) * (small ? 0.8 : 1) * (FW && !(mission.force.n > 1) ? 1.35 : 1);
+  for (let i = 0; i < n; i++) {
+    const left = n - i, room = budget - (left - 1), avg = Math.max(1, budget / left), want = sec && fightRng() < 0.28 ? sec : dom;
+    let opts = pool.filter((k) => ENEMY_KINDS[k].cost <= Math.max(1, room) && (counts[k] || 0) < (CAPS[k] || 99) + (FW && FW.includes(k) && k !== 'seer' && k !== 'aegis' ? 1 : 0)); if (!opts.length) opts = ['drone'];
+    const sub = opts.filter((k) => FAC(k) === want); if (sub.length) opts = sub;
+    let tw = 0; const ws = opts.map((k) => { const x = (ENEMY_KINDS[k].cost - avg) / (FW ? 2.6 : 1.7), fav = FW && FW.includes(k), w = (0.12 + Math.exp(-x * x)) * (counts[k] ? (fav ? 1 : 0.75) : 1.25) * (ENEMY_KINDS[k].fixed ? (fav ? 0.8 : 0.45) : 1) * (FW ? (fav ? 5 : 0.4) : 1); tw += w; return w; });
+    let q = fightRng() * tw, kind = opts[0]; for (let j = 0; j < opts.length; j++) if ((q -= ws[j]) <= 0) { kind = opts[j]; break; }
+    counts[kind] = (counts[kind] || 0) + 1; budget -= ENEMY_KINDS[kind].cost; out.push(kind);
+  }
+  return out;
+}
+// a quarter of a site's force roams and hunts; the rest stands in its rooms
+export const missionPlaced = (m) => Math.max(1, Math.round((m.mechs || 6) * 0.75));
+// how many light, medium and heavy mechs are on a map. Fixed by the site's seed; world.js builds the level to match, and roaming parties never bring more
+export function mechRoster(m) {
+  const r = makeRng(((m.seed || 1) ^ 0x3c6ef35) >>> 0), P = missionPlaced(m), n = Math.max(1, Math.round(P / 5)), out = [0, 0, 0];
+  for (let i = 0, left = P; i < n; i++) { const c = Math.ceil(left / (n - i)); left -= c; for (const k of draftUnits(r, m, c, diffAt(m, n > 1 ? i / (n - 1) : 0.5))) if (MECH_WT[k]) out[MECH_WT[k] - 1]++; }
+  for (let over = out[0] + out[1] + out[2] - Math.floor(P * 0.7); over > 0; over--) out[out.indexOf(Math.max(...out))]--;   // leave room for guns, critters and buildings
+  return out;
+}
+
 // conditions: something extra going on at about a third of the sites. Also worked out from the seed
 export const CONDITIONS = {
   meteors:  { id: 'meteors', name: 'Meteor shower', desc: 'Rocks fall near you. They hit foes too', ic: 'meteor' },
@@ -155,7 +186,8 @@ export const lootTierOf = (n) => 1 + Math.round(n.difficulty / 16);
 // what world.js / main.js need to build the map of a node
 export function missionFor(c, id) {
   const n = nodeById(c, id), A = curAct(c), env = ENVS[A.env]; if (!n) return null;
-  return { mission: true, id: n.id, name: n.name, kind: env.kind, env: env.id, faction: n.faction || 'machine', fac: facMix(n.faction || 'machine', env.fac), act: c.act, length: n.length, mechs: mechsOf(n), force: forceOf(n), cond: condOf(n, A.env), difficulty: n.difficulty, features: n.features.slice(), boss: n.boss || null, actBoss: !!n.actBoss, seed: n.seed, lootTierBase: lootTierOf(n) };
+  const m = { mission: true, id: n.id, name: n.name, kind: env.kind, env: env.id, faction: n.faction || 'machine', fac: facMix(n.faction || 'machine', env.fac), act: c.act, length: n.length, mechs: mechsOf(n), force: forceOf(n), cond: condOf(n, A.env), difficulty: n.difficulty, features: n.features.slice(), boss: n.boss || null, actBoss: !!n.actBoss, seed: n.seed, lootTierBase: lootTierOf(n) };
+  m.roster = mechRoster(m); return m;
 }
 
 // mostly one faction per site, with the odd stray from whoever else lives on this world
