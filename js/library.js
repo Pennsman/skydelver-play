@@ -1,7 +1,7 @@
 // The library: a browsable reference for mechs, enemies, weapons, gear, worlds and rules.
 // Every number is read from the game's own data, so balance changes show up here by themselves. Only the enemy notes and rules are written by hand.
 import { CHASSIS, SIZE_NAME, rosterOf, ENEMY_KINDS, WEAPON_NAMES, WEAPON_CLASS, WEAPON_WEIGHT, SUPER_MODELS, SUPER_NAMES, MODELS, COMP_TYPES, SPECIALS, WEAPON_SPECIALS, SYSTEMS, SYS_WEIGHT, RARITY, MECH_BASE_RARITY,
-  SHOCK_MULT, GEAR_UP_MAX, MECH_UP_MAX, makeComponent, statLines } from './data.js';
+  SHOCK_MULT, RAW_MULT, DMG_TYPES, dmgType, GEAR_UP_MAX, MECH_UP_MAX, makeComponent, statLines } from './data.js';
 import { WEAPONS, ABILITIES } from './combat.js';
 import { ENVS, FEATURES, FUEL_NEED } from './campaign.js';
 import { icon } from './icons.js';
@@ -29,7 +29,7 @@ const FOES = {
   bonecaster: ['Sends lines of bone spikes along the floor.', 'The lines lock just before they erupt. Step between them.'],
   brute: ['Shoulder-charges at range. Pounds the ground up close.', 'Bait the charge into a wall and it stays dazed twice as long.'],
   bio_stalker: ['Light. Circles to your flank, dashes in and rakes with its claws. Heals when left alone.', 'Dodge the line, then burst it down as it backs off.'],
-  bio_hulk: ['Heavy. Brings its maul down up close and fires bone spurs at range. Heals when left alone.', 'Save a missile for it. Fire, acid, lasers and lightning do half damage.'],
+  bio_hulk: ['Heavy. Brings its maul down up close and fires bone spurs at range. Heals when left alone.', 'Save a missile for it. Bullets, blades and missiles hit it hardest.'],
   bio_pilot: ['The creature that was driving the body. Bites.', 'Weak. Shoot it before it reaches you.'],
   asc_tempest: ['Keeps away, throwing chain lightning and marked strikes. Hits shields harder.', 'Break its shield fast and keep moving.'],
   asc_veil: ['Vanishes, reappears and fires a burst. Leaves decoys that explode.', 'A purple ring shows where it will appear. Aim there.'],
@@ -47,18 +47,22 @@ const isBig = (k) => { const d = ENEMY_KINDS[k]; return !!(d.act || d.big || k =
 
 const RULES = [
   ['heat', 'Heat', ['Firing, devices, shields and most abilities make heat.', 'At the limit you overheat: weapons shut off and you slow down until it drops to 35%.', 'Standing still cools faster.']],
-  ['plating', 'Armor', ['Each hit is reduced by two random rolls from 0 to your armor, added together.', 'Front, sides and rear are separate.', 'Armor does nothing while a shield is up.', 'Melting attacks wear it down. Repair bays restore it.']],
+  ['plating', 'Armor', ['Each hit is reduced by two random rolls from 0 to your armor, added together.', 'At least 20% of a hit always gets through.', 'Front, sides and rear are separate.', 'Armor does nothing while a shield is up.', 'Melting attacks wear it off. Repair bays restore it.']],
   ['missiles', 'Missiles', ['Few uses, big payloads. Save them for bosses, heavies and crowds.', 'Put them in their own group: each tap launches one rack.', 'Racks with several uses reload between launches.', 'Repair bays refill them. Bulwarks, Missile Magazines and the Deep Magazine perk add uses.']],
-  ['regrow', 'Bioids and mutants', ['Mutants are monsters. They think and move for themselves.', 'Bioids are grown bodies with no mind. A creature seals itself inside to pilot one.', 'Bioids heal over time: slowly under fire, fully once nothing has hit them for a few seconds.', 'They resist fire, acid, lasers and lightning, and hit hard up close.']],
+  ['regrow', 'Bioids and mutants', ['Mutants are monsters. They think and move for themselves.', 'Bioids are grown bodies with no mind. A creature seals itself inside to pilot one.', 'Bioids heal over time: slowly under fire, fully once nothing has hit them for a few seconds.', `Raw damage hurts them most: +${pct(RAW_MULT - 1)}.`]],
   ['shield', 'Shields', ['Shields take damage first and protect your armor from melting.', 'Enemies whose shield breaks are stunned briefly and take 25% more damage.']],
-  ['laser', 'Melt and shock', [`Melting weapons strip armor: ${names(w => w.melt)}.`, `Electric weapons do +${pct(SHOCK_MULT - 1)} damage to shields: ${names(w => w.shock)}.`]],
+  ['laser', 'Damage types', ['Every weapon is strong against one thing. Nothing is weak.', `ELECTRIC beats SHIELDS: +${pct(SHOCK_MULT - 1)} damage. ${names('shock')}.`, `MELTING beats ARMOR: goes straight through and wears it off. ${names('melt')}.`, `RAW beats BIOIDS: +${pct(RAW_MULT - 1)} damage. ${names('raw')}.`, 'Enemy weapons follow the same rules against you.']],
   ['stabilizers', 'Weight', ['Heavier loads slow you, by up to 30% at your limit.', 'Past the limit, speed and turning drop fast. At 1.5 times the limit you cannot move.']],
   ['repair', 'Repair bays', ['Stop on one to restore hull and armor and clear heat.', 'Your weapons are off while it works, unless you run a Systems Bypass.', 'Each bay holds a limited charge.']],
   ['supernova', 'Supers', ['Supers charge slowly over time, and faster as you fight.', 'Most drain while active. Supernova spends everything at once.']],
   ['fuel', 'Campaign', [`Collect ${FUEL_NEED} fuel cells to jump to the next world.`, 'Each world has a boss. Beat the last one to win.', 'You can bring home more mechs from mech ports.']],
   ['garage', 'Upgrades', [`Garages upgrade gear ${GEAR_UP_MAX} times and each part of a mech ${MECH_UP_MAX} times.`, 'Rarer gear starts stronger. Legendary parts and weapons carry a perk.']],
 ];
-function names(test) { return Object.keys(WEAPONS).filter(k => test(WEAPONS[k])).map(k => WEAPON_NAMES[k]).join(', '); }
+const strong = (el) => { const t = DMG_TYPES[dmgType(el)]; return row('Strong against', `<span style="color:${t.css}">${t.vs} (${t.bonus})</span>`); };
+const weakTo = (k) => `<span style="color:${DMG_TYPES[k].css}">${DMG_TYPES[k].name}</span>`;
+const foeWeak = (e, d) => { const w = [e.maxShield && 'shock', e.plateMax && 'melt', d.faction === 'bioid' && 'raw'].filter(Boolean); return w.length ? row('Weak to', w.map(weakTo).join(', ')) : ''; };
+const HARMS = new Set(['orbitalStrike', 'tempest', 'supernova', 'rampage']);   // supers that deal damage themselves
+function names(type) { return Object.keys(WEAPONS).filter(k => dmgType(WEAPONS[k]) === type).map(k => WEAPON_NAMES[k]).join(', '); }
 
 const row = (k, v) => `<div class="lr"><span>${k}</span><b>${v}</b></div>`;
 const bar = (ic, lab, val, frac) => `<div class="sbar">${icon(ic)}<span>${lab}</span><i><u style="width:${Math.round(Math.max(0, Math.min(1, frac)) * 100)}%"></u></i><b>${val}</b></div>`;
@@ -71,18 +75,18 @@ const PAGES = {
   mechs: () => rosterOf(Object.keys(CHASSIS)).map(({ label: group, ids }) => ({ group, items: ids.map(id => {
     const c = CHASSIS[id], sh = c.innateShield, guns = {}; for (const w of c.weapons) guns[w] = (guns[w] || 0) + 1;
     return { id, name: c.name, sub: `${SIZE_NAME[c.size]} \u00B7 ${c.role}`, color: hex(c.accent), mech: [id, c.weapons], html: () => head(c.name, `${SIZE_NAME[c.size]} \u00B7 ${esc(c.role)} \u00B7 from ${RARITY[MECH_BASE_RARITY[id] || 0].name}`)
-      + bar('hull', 'HULL', c.hp, c.hp / 850) + (sh ? bar('shield', 'SHIELD', sh.max, sh.max / 400) : '') + bar('speed', 'SPEED', f1(c.speed), c.speed / 13.5) + bar('heat', 'HEAT', c.heatCap, c.heatCap / 160) + bar('cooling', 'COOL', c.cool, c.cool / 26)
+      + bar('hull', 'HULL', c.hp, c.hp / 850) + (sh ? bar('shield', 'SHIELD', sh.max, sh.max / 400) : '') + bar('speed', 'SPEED', f1(c.speed), c.speed / 13.5) + bar('heat', 'HEAT', c.heatCap, c.heatCap / 320) + bar('cooling', 'COOL', c.cool, c.cool / 26)
       + row('Armor', c.noPlating ? 'none, cannot fit plating' : c.armor + ' all sides') + row('Weight limit', c.maxWeight + 't') + row('Hardpoints', c.weapons.length)
-      + (c.regen ? row('Heals', `${f1(c.regen * 100)}% hull/s, ${f1(c.regen * 30)}% under fire`) : '') + (c.elemRes ? row('Fire, acid, laser, shock', `\u2212${pct(c.elemRes)} damage`) : '') + (c.meleeMult ? row('Melee damage', '+' + pct(c.meleeMult - 1)) : '') + (c.missileAdd ? row('Missile racks', `+${c.missileAdd} use`) : '')
+      + (c.regen ? row('Heals', `${f1(c.regen * 100)}% hull/s, ${f1(c.regen * 30)}% under fire`) : '') + (c.faction === 'mutant' ? row('Weak to', weakTo('raw')) : '') + (c.meleeMult ? row('Melee damage', '+' + pct(c.meleeMult - 1)) : '') + (c.missileAdd ? row('Missile racks', `+${c.missileAdd} use`) : '')
       + row('Starts with', Object.keys(guns).map(w => (guns[w] > 1 ? guns[w] + '\u00D7 ' : '') + esc(WEAPON_NAMES[w])).join(', '))
-      + [c.utility, c.offense, c.ultimate].filter(Boolean).map(abil).join('') };
+      + [c.utility, c.ultimate].filter(Boolean).map(abil).join('') };
   }) })),
 
   enemies: () => FOE_GROUPS.map(([g, group]) => ({ group, items: Object.keys(FOES).filter(k => (g === 'boss' ? isBig(k) : !isBig(k) && ENEMY_KINDS[k].faction === g)).map(k => {
     const d = ENEMY_KINDS[k], fac = FAC[d.faction], name = d.label.replace('Ascendant ', '');
     return { id: k, name, sub: g === 'boss' ? fac[0] : '', color: fac[1], foe: k, html: (e) => head(name, g === 'boss' ? 'Boss \u00B7 ' + fac[0] : fac[0])
       + `<p>${esc(FOES[k][0])}</p><p class="tip"><b>TIP</b> ${esc(FOES[k][1])}</p>`
-      + (e ? (isBig(k) ? row('Hull', 'depends on the site') : row('Hull', e.maxHp + '+')) + (e.maxShield ? row('Shield', e.maxShield + '+') : '') + (e.plateMax ? row('Armor', `blocks ${pct(e.def.armor)} until melted`) : '') + row('Speed', e.def.static ? 'fixed in place' : f1(e.def.speed)) : '') };
+      + (e ? (isBig(k) ? row('Hull', 'depends on the site') : row('Hull', e.maxHp + '+')) + (e.maxShield ? row('Shield', e.maxShield + '+') : '') + (e.plateMax ? row('Armor', `blocks ${pct(e.def.armor)} until melted`) : '') + foeWeak(e, d) + row('Speed', e.def.static ? 'fixed in place' : f1(e.def.speed)) : '') };
   }) })),
 
   weapons: () => ['machine', 'ascendant', 'mutant'].map(cls => ({ group: CLS[cls][0].toUpperCase(), items: Object.keys(WEAPONS).filter(w => WEAPON_CLASS[w] === cls).map(id => {
@@ -91,11 +95,11 @@ const PAGES = {
     return { id, name: WEAPON_NAMES[id], sub: '', color: CLS[cls][1], mech: [{ machine: 'jackal', ascendant: 'tempest', mutant: 'behemoth' }[cls], [id, id, id]], html: () => head(WEAPON_NAMES[id], esc(CLS[cls][0]))
       + (U ? bar('pulse', 'DAMAGE', Math.round(w.dmg * n), w.dmg * n / 1500) + bar('targeting', 'RANGE', w.range + 'm', w.range / 104) + bar('missiles', 'USES', U, U / 6) : bar('pulse', 'DMG/S', B ? `${f1(dps)}\u2013${f1(dps * B.dmg)}` : f1(dps), dps * (B ? B.dmg : 1) / 80) + bar('targeting', M ? 'REACH' : 'RANGE', w.range + 'm', w.range / 104) + bar('heat', 'HEAT/S', f1(hps), hps / 40))
       + (B ? '' : row(U ? 'Warheads' : M ? 'Per hit' : 'Per shot', `${f1(w.dmg)}${n > 1 ? ' \u00D7 ' + n : ''}`) + (U ? (U > 1 ? row('Reload', w.reloadT + 's') : '') + row('Heat', w.heat + ' per launch') : row(M ? 'Swings' : 'Fire rate', f1(w.rate) + '/s'))) + (w.ammo ? row('Ammo', `${w.ammo}, reloads in ${w.reloadT}s`) : '')
-      + (w.melt ? row('Melts armor', pct(w.melt) + (B ? ` to ${pct(w.melt * B.melt)}` : '') + ' of damage') : '') + (w.shock ? row('Against shields', `+${pct(SHOCK_MULT - 1)} damage`) : '')
+      + strong(w)
       + row('Weight', WEAPON_WEIGHT[id] + 't') + notes.map(t => `<p class="nt">${esc(t)}</p>`).join('') + `<p class="nt dim">${esc(CLS[cls][2])}</p>` };
   }) })).concat({ group: 'SUPERS', items: SUPER_MODELS.map(m => ({ id: 's_' + m.id, name: SUPER_NAMES[m.id], sub: '', color: CLS[m.wclass][1], ic: m.id, html: () => {
     const a = ABILITIES[m.id];
-    return head(SUPER_NAMES[m.id], 'Super \u00B7 ' + esc(CLS[m.wclass][0])) + `<p>${esc(a.desc)}</p>` + (a.drain ? row('Full charge lasts', Math.round(1 / a.drain) + 's') : '') + (a.shock ? row('Against shields', `+${pct(SHOCK_MULT - 1)} damage`) : '') + (a.melt ? row('Melts armor', pct(a.melt) + ' of damage') : '') + row('Weight', m.weight + 't') + `<p class="nt dim">${esc(CLS[m.wclass][2])}</p>`;
+    return head(SUPER_NAMES[m.id], 'Super \u00B7 ' + esc(CLS[m.wclass][0])) + `<p>${esc(a.desc)}</p>` + (a.drain ? row('Full charge lasts', Math.round(1 / a.drain) + 's') : '') + (HARMS.has(m.id) ? strong(a) : '') + row('Weight', m.weight + 't') + `<p class="nt dim">${esc(CLS[m.wclass][2])}</p>`;
   } })) }),
 
   gear: () => [{ group: 'PARTS', items: ['plating', 'cooling', 'shield', 'reactor', 'servo', 'weaponmod'].map(t => ({ id: t, name: COMP_TYPES[t].name, sub: '', color: '#e0a24a', ic: t === 'shield' ? 'shieldgen' : t, html: () => {

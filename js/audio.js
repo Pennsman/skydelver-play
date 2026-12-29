@@ -46,7 +46,7 @@ if (typeof window !== 'undefined') {
 }
 
 // ---- playing
-const GAP = { flame: 70, missile: 40, beam: 90, beamhot: 90, hit: 48, hitflesh: 48, hitshield: 60, eshot: 45, eplasma: 60, crumble: 70, boomS: 45, boomM: 60, boomL: 120, pickup: 55, step: 90, stomp: 90, stompL: 90, hurt: 80 }, DUCK = { boomL: 0.45, death: 0.3, ultimate: 0.4, boomM: 0.72, rail: 0.75, ppc: 0.78, launch: 0.7, hcannon: 0.8, storm: 0.78 };
+const GAP = { flame: 70, missile: 40, beam: 90, beamhot: 90, hit: 48, hitflesh: 48, hitshield: 60, hitstrong: 110, eshot: 45, eplasma: 60, crumble: 70, boomS: 45, boomM: 60, boomL: 120, pickup: 55, step: 90, stomp: 90, stompL: 90, hurt: 80 }, DUCK = { boomL: 0.45, death: 0.3, ultimate: 0.4, boomM: 0.72, rail: 0.75, ppc: 0.78, launch: 0.7, hcannon: 0.8, storm: 0.78 };
 const FLAT = new Set(['beam', 'beamhot', 'ui', 'loot', 'heal', 'ready', 'lowhp', 'extract', 'overheat', 'ultimate', 'reload', 'shield']);   // these keep their exact pitch
 function duck(to) { const t = ctx.currentTime, g = duckBus.gain; if (g.value < to) return; g.cancelScheduledValues(t); g.setTargetAtTime(to, t, 0.015); g.setTargetAtTime(1, t + 0.16, 0.32); }
 function fire(name, vol, pan) {

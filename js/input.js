@@ -1,7 +1,7 @@
 // Skydelver input: virtual sticks (fixed bases), mouse aim, WASD, ability buttons. Multitouch via pointer ids.
 // Move vector is in world axes (screen up = -z). Aim vector is (0,0) when there is no aim input on touch.
-const BTN_KEYS = { KeyQ: 'utility', Space: 'utility', KeyE: 'offense', KeyR: 'ultimate', ShiftLeft: 'utility', Digit1: 'g1', Digit2: 'g2', Digit3: 'g3', Digit4: 'g4', KeyF: 'rlAll', KeyZ: 'd1', KeyX: 'd2', KeyC: 'd3' };
-const BTN_NAMES = ['utility', 'offense', 'ultimate', 'g1', 'g2', 'g3', 'g4', 'rl1', 'rl2', 'rl3', 'rl4', 'rlAll', 'd1', 'd2', 'd3'];
+const BTN_KEYS = { KeyQ: 'utility', Space: 'utility', KeyR: 'ultimate', ShiftLeft: 'utility', Digit1: 'g1', Digit2: 'g2', Digit3: 'g3', Digit4: 'g4', KeyF: 'rlAll', KeyZ: 'd1', KeyX: 'd2', KeyC: 'd3' };
+const BTN_NAMES = ['utility', 'ultimate', 'g1', 'g2', 'g3', 'g4', 'rl1', 'rl2', 'rl3', 'rl4', 'rlAll', 'd1', 'd2', 'd3'];
 
 export class Input {
   constructor(root) {

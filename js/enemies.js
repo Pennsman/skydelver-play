@@ -6,7 +6,7 @@ import { mergeParts } from './meshopt.js';
 import * as THREE from 'three';
 import { installBosses, prewarmBosses } from './bosses.js';
 import { FOE, FOE_KINDS, ghostOf } from './foes.js';
-import { ENEMY_KINDS, RARITY, COMP_ORDER, COMP_DROP, MODELS, SUPER_MODELS, makeComponent, makeSuper, SHOCK_MULT } from './data.js';
+import { ENEMY_KINDS, RARITY, COMP_ORDER, COMP_DROP, MODELS, SUPER_MODELS, makeComponent, makeSuper, SHOCK_MULT, RAW_MULT, dmgType } from './data.js';
 
 const PI = Math.PI, TAU = PI * 2;
 const sin = Math.sin, cos = Math.cos, atan2 = Math.atan2, sqrt = Math.sqrt, abs = Math.abs;
@@ -219,19 +219,20 @@ class Enemy {
     if (this.invuln > 0) { this.flash = 0.35; return 0; }
     const el = src && src.proj ? src.proj.el : null;
     if (src !== null) this.hurtT = 0;
-    if (this.def.elemRes && el && (el.melt || el.shock || el.fire)) amount *= 1 - this.def.elemRes;   // bioids barely feel fire, acid and lightning
+    const type = src ? dmgType(el) : ''; this.strong = '';   // each type beats one thing: shock > shields, melt > armor, raw > Bioids
     if (this.maxShield > 0) {
       this.shHitT = 0;
       if (this.shield > 0) {
-        const k = el && el.shock ? SHOCK_MULT : 1, ab = mn(this.shield, amount * k); this.shield -= ab; amount -= ab / k; this.shFl = 1;
+        const k = type === 'shock' ? SHOCK_MULT : 1; if (k > 1) this.strong = type; const ab = mn(this.shield, amount * k); this.shield -= ab; amount -= ab / k; this.shFl = 1;
         if (this.shield <= 0) { this.shield = 0; this._shBreak(); }
         if (amount <= 1e-6) { if (src !== null && !this.boss) this._hurtAlert(src); return ab; }
       } else if (this.shBrk > 0) amount *= 1.25; // shield down: hull is exposed
     }
-    if (this.plate > 0) {   // plates: less damage while they last, worn off only by melting weapons
-      const raw = amount; amount *= 1 - this.def.armor * this.plate / this.plateMax;
-      if (el && el.melt) {
-        this.plate -= raw * el.melt; const c = this._ctx;
+    if (type === 'raw' && ENEMY_KINDS[this.kind] && ENEMY_KINDS[this.kind].faction === 'bioid') { amount *= RAW_MULT; this.strong = type; }
+    if (this.plate > 0) {   // plates: less damage while they last. Melting weapons go straight through and wear them off
+      if (type !== 'melt') amount *= 1 - this.def.armor * this.plate / this.plateMax;
+      else {
+        this.strong = type; this.plate -= amount * el.melt; const c = this._ctx;
         if (this.plate <= 0) { this.plate = 0; if (c) { fx(c, 'debris', this.pos.x, this.pos.z, { count: 8, scale: this.fxS, color: 0x8a7a68, y: this.hgt * 0.5 }); fx(c, 'spark', this.pos.x, this.pos.z, { y: this.hgt * 0.5, color: 0xff8a30, scale: 2 }); } }
         else if (c && Math.random() < 0.3) fx(c, 'spark', this.pos.x, this.pos.z, { y: this.hgt * 0.5, color: 0xff8a30, scale: 0.6 });
       }
@@ -356,7 +357,7 @@ class Enemy {
     if (this.slowT > 0) { this.slowT -= dt; ts = this.def.slowK || 0.6; }
     if (this.burnT > 0) {
       this.burnT -= dt; this.burnHot = (this.burnHot || 0) - dt; this._burnAcc += dt;
-      if (this._burnAcc >= 0.5) { this._burnAcc -= 0.5; this.takeDamage((4 + (this.burnHot > 0 ? this.maxHp * 0.01 : 0)) * (1 - (this.def.elemRes || 0)), null); if (!this.alive) { this._deathUpdate(0, ctx); return; } }
+      if (this._burnAcc >= 0.5) { this._burnAcc -= 0.5; this.takeDamage((4 + (this.burnHot > 0 ? this.maxHp * 0.01 : 0)), null); if (!this.alive) { this._deathUpdate(0, ctx); return; } }
     }
     if (this.maxShield > 0 && this.alive) {
       this.shHitT += dt;
@@ -891,7 +892,7 @@ DEFS.trooper = {
 
 // ------------------------------------------------------------------ TURRET
 DEFS.turret = {
-  armor: 0.25,
+  armor: 0.35,
   hp: 90, radius: 1.2, speed: 1, scale: 1, rise: 2.5, static: true, fixedBody: true, muzzle: 2.4, muzzleY: 2.4, glow: 0xff3030,
   death: 'blow', deathDur: 0.7,
   build(e) {
@@ -931,7 +932,7 @@ DEFS.turret = {
 
 // ------------------------------------------------------------------ CHARGER (Ram Hound)
 DEFS.charger = {
-  armor: 0.25,
+  armor: 0.35,
   hp: 110, radius: 1.3, speed: 7, scale: 1, rise: 2, muzzle: 0, muzzleY: 1.5, glow: 0xff5020, death: 'collapse', deathDur: 1.0, stunResist: 0.5,
   build(e) {
     FOE.charger(e);
@@ -1103,7 +1104,7 @@ function updateShells(e, dt, ctx) {
 
 // ------------------------------------------------------------------ ARTILLERY (Mortar Crawler)
 DEFS.artillery = {
-  armor: 0.3,
+  armor: 0.4,
   hp: 140, radius: 1.6, speed: 3, scale: 1, rise: 2, muzzle: 0, muzzleY: 3, glow: 0xffcc30, death: 'collapse', deathDur: 1.2,
   build(e) {
     FOE.artillery(e);
@@ -1156,7 +1157,7 @@ DEFS.artillery = {
 
 // ------------------------------------------------------------------ HEAVY (Siege Heavy)
 DEFS.heavy = {
-  armor: 0.4,
+  armor: 0.5,
   hp: 500, radius: 2.0, speed: 3.4, scale: 1, rise: 4, muzzle: 2.8, muzzleY: 3.4, glow: 0xff6a20, death: 'blow', deathDur: 1.4, stunResist: 0.3,
   build(e) {
     FOE.heavy(e); e.volleys = 0; e.slamCd = 4;
@@ -1255,7 +1256,7 @@ function bossNova(e, ctx, n, speed, offset) {
 }
 
 DEFS.boss = {
-  armor: 0.4,
+  armor: 0.45,
   hp: 4000, radius: 3.2, speed: 4, scale: 1, rise: 6, boss: true, muzzle: 3.4, muzzleY: 4, glow: 0xff3030, death: 'blow', deathDur: 3.2, stunResist: 0, static: false,
   build(e) {
     FOE.boss(e);   // mats() gives the enemy its own def copy: the glow colour changes by phase
@@ -1729,7 +1730,7 @@ DEFS.bonecaster = {
 function eject(e, ctx) { if (!ctx || !ctx.spawnEnemy) return; const o = ctx.spawnEnemy('bio_pilot', e.pos.x, e.pos.z, { roomId: e.roomId, yaw: e.yaw }); if (o && o.alert && e.tgt) o.alert(e.tgt.pos.x, e.tgt.pos.z, true); }
 // ------------------------------------------------------------------ STALKER (light): circles out of your cone, dashes in, rakes twice, breaks away
 DEFS.bio_stalker = {
-  hp: 130, radius: 1.35, speed: 9.5, scale: 1.05, rise: 2.4, muzzle: 0, muzzleY: 2.6, glow: 0xffa040, death: 'collapse', deathDur: 1.3, stunResist: 0.4, regen: 0.05, elemRes: 0.35,
+  hp: 140, radius: 1.35, speed: 9.5, scale: 1.05, rise: 2.4, muzzle: 0, muzzleY: 2.6, glow: 0xffa040, death: 'collapse', deathDur: 1.3, stunResist: 0.4, regen: 0.05,
   spore: 0xc8503a, spore2: 0xffa040, flesh: 0x7a4a40,
   build(e) { FOE.bio_stalker(e); e.sw = 0; e.cd = 1; },
   think(e, dt, ctx) {
@@ -1774,7 +1775,7 @@ DEFS.bio_stalker = {
 };
 // ------------------------------------------------------------------ HULK (heavy): marches in, fires bone spurs at range, brings the maul down up close
 DEFS.bio_hulk = {
-  hp: 460, radius: 2.4, speed: 3.6, scale: 1, rise: 4, muzzle: 2.6, muzzleY: 2.4, glow: 0xffa040, death: 'collapse', deathDur: 1.8, stunResist: 0.2, regen: 0.03, elemRes: 0.5,
+  hp: 480, radius: 2.4, speed: 3.6, scale: 1, rise: 4, muzzle: 2.6, muzzleY: 2.4, glow: 0xffa040, death: 'collapse', deathDur: 1.8, stunResist: 0.2, regen: 0.03,
   spore: 0xc8503a, spore2: 0xffa040, flesh: 0x7a4a40,
   build(e) { FOE.bio_hulk(e); e.maulCd = 1.5; e.spurCd = 2; e.sw = 0; },
   think(e, dt, ctx) {
