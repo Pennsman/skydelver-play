@@ -37,7 +37,7 @@ export class Hangar {
   showFoe(kind, offset) {
     this.offTo = offset; const key = 'foe|' + kind; if (key === this.key) return this.foe;
     this._clear(); this.key = key; this.cid = null; const e = this.foe = displayFoe(kind); this.holder.add(e.mesh); this.holder.rotation.y = 0; this.holder.position.y = 0;
-    poseFoe(e, 0.016); e.mesh.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(e.body), w = Math.max(b.max.x - b.min.x, b.max.z - b.min.z), k = Math.min(1, 6.4 / b.max.y, 7.5 / w);
+    poseFoe(e, 0.016); e.mesh.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(e.rig ? e.rig.root : e.body), w = Math.max(b.max.x - b.min.x, b.max.z - b.min.z), k = Math.min(1, 6.4 / b.max.y, 7.5 / w);
     this.holder.scale.setScalar(k); this.r = e.radius * k; this.height = Math.max(3.6, b.max.y * k, w * k * 0.85); this.inT = 0; this.yaw = -1.1; this.spin = 1.8; return e;
   }
   // offset: where the mech sits, in screen widths from centre (-0.2 = left of centre)
@@ -63,10 +63,12 @@ export class Hangar {
     if (m) {
       this.inT = Math.min(1, this.inT + dt * 2.6); const k = 1 - Math.pow(1 - this.inT, 3);
       this.holder.rotation.y = this.yaw; this.holder.position.y = (1 - k) * -0.9;
+      if (m.pose) { m.pose(dt, { aim: Math.sin(t * 0.5) * 0.12, lamp: 1 + (1 - k) * 1.5 }); m.mats.body.emissive.setHex(0xffb060); m.mats.body.emissiveIntensity = (1 - k) * 0.5; } else {
       m.torso.position.y = m.H + 0.45 + Math.sin(t * 1.5) * 0.03; m.torso.rotation.y = 0.14 + Math.sin(t * 0.5) * 0.07;
       const br = Math.sin(t * 1.5) * 0.02; m.legsG.rotation.y = -0.2; m.legsG.position.y = br; poseLegs(m, 0, 0, br); m.torso.rotation.x = m.lean; if (m.cape) { m.cape.rotation.x = 0.15 + Math.sin(t * 1.3) * 0.035; m.cape.rotation.z = Math.sin(t * 0.9) * 0.03; }
       m.mats.accent.emissiveIntensity = 0.35 + (1 - k) * 2.5; m.mats.body.emissive.setHex(0xffb060); m.mats.body.emissiveIntensity = (1 - k) * 0.7;
       if (m.orbit) m.orbit(t, { moveAmt: 0, overheated: false, _op: 1 });
+      }
       this.shadow.begin(); this.shadow.add(0, 0, this.r * 1.5); this.shadow.end();
     }
     if (this.foe) {

@@ -87,6 +87,16 @@
     <div id="pause" class="overlay hidden"></div>
   </div>
 </div>
-<script type="module" src="js/main.js"></script>
+<script>
+  // a file lost on a bad connection must not leave a black screen: try again twice, then say so
+  function bootFail() {
+    if (window.__game || window._bf) return; window._bf = 1; let n = 0; try { n = +sessionStorage.getItem('sd.boot') || 0; sessionStorage.setItem('sd.boot', n + 1); } catch (e) { n = 9; }
+    if (n < 2) return setTimeout(() => location.reload(), 700 * (n + 1));
+    try { sessionStorage.removeItem('sd.boot'); } catch (e) {}
+    const d = document.createElement('div'); d.textContent = 'Connection lost. Tap to retry.'; d.style.cssText = 'position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;background:#0b0705;color:#ffcf80;font:600 20px sans-serif'; d.onclick = () => location.reload(); document.body.appendChild(d);
+  }
+  addEventListener('load', () => { if (window.__game) try { sessionStorage.removeItem('sd.boot'); } catch (e) {} });
+</script>
+<script type="module" src="js/main.js" onerror="bootFail()"></script>
 </body>
 </html>

@@ -52,7 +52,7 @@ export class SysFx {
         for (const e of c.enemies) {
           if (!e.alive) continue;
           const dx = e.pos.x - px, dz = e.pos.z - pz; if (dx * dx + dz * dz > this.radarRange * this.radarRange) continue;
-          const sp = Math.hypot(e._vx || 0, e._vz || 0); if (sp < 2 || e.kind === 'turret' || (e.ent && !e.ent.done)) continue;   // radar only paints movers
+          const sp = Math.hypot(e._vx || 0, e._vz || 0); if (sp < 2 || e.def.static || (e.ent && !e.ent.done)) continue;   // radar only paints movers
           e._known = true;
           const p = this.pings.find(q => q.t >= q.life); if (!p) break;
           p.t = 0; p.life = 0.9; p.m.position.set(e.pos.x, 0.25, e.pos.z); p.r = Math.max(1.2, e.radius * 1.3); p.m.visible = true;

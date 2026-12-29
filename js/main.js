@@ -150,7 +150,7 @@ const handlers = {
   onRogueNew: () => Object.keys(CHASSIS).filter(c => !MECH_BASE_RARITY[c]).sort(() => Math.random() - 0.5).slice(0, 3),
   onRoguePick: (cid) => { rogue = { dead: false }; profile = makeRogueProfile(cid); save(); return profile; },
   onRogueContinue: () => { try { const p = JSON.parse(localStorage.getItem(ROGUE_KEY) || 'null'); if (p && p.rogue) {
-    if (!p.camp || p.camp.v !== 1) p.camp = newCampaign();   // runs saved before the star map keep their mechs and gear
+    if (!p.camp || !(p.camp.v >= 1)) p.camp = newCampaign();   // runs saved before the star map keep their mechs and gear
     if (!p.mechs) p.mechs = {}; for (const c of p.owned) if (!p.mechs[c]) p.mechs[c] = { rarity: MECH_BASE_RARITY[c] || 0, up: {} };
     fixPlates(p.stash); for (const k in p.camp.stock || {}) fixPlates(p.camp.stock[k]);
     delete p.openDungeons; rogue = { dead: false }; profile = p; save(); return p; } } catch (e) {} return null; },
@@ -243,6 +243,7 @@ function startRun(chassisId, dungeonId, mission) {
   ui.hideMenu(); ui.showHud(true); input.reset(); input.setEnabled(true);
   ui.setMinimapExpanded(false);
   ui.toast(def.name, 'info', 2200);
+  if (mission && mission.cond) setTimeout(() => run && ui.toast(mission.cond.name, 'warn', 2600), 2300);
   for (const it of profile.stash) if (it.isNew) delete it.isNew;   // red NEW dots clear on launch
   { const st = wst; if (st.over) setTimeout(() => run && ui.toast('OVERWEIGHT ' + Math.round((st.load - 1) * 100) + '%: speed and turn \u2212' + Math.round(st.pen * 100) + '%', 'warn', 4000), 1200); }
 }
@@ -286,8 +287,8 @@ function spawnAmbush(r, P, extra) {
   const cap = ms ? 5 + Math.round(ms.difficulty * 0.1) : 10 + Math.min(8, Math.floor(t / 90));
   if (alive >= cap) return false;
   let budget = (ms ? 3 + ms.difficulty * 0.13 + Math.min(6, t / 90) + (extra || 0) : 3 + t / 40 + (extra || 0)) * (r.ambushN < 3 ? 2 / 3 : 1);   // first hunting waves are 2/3 size
-  const kinds = Object.keys(ENEMY_KINDS).filter(k => k !== 'boss' && k !== 'titan' && k !== 'turret' && ENEMY_KINDS[k].minDepth <= depth + (ms ? 0 : 1) && !(ms && r.rng() > 0.25 + 1.5 * (ms.fac[ENEMY_KINDS[k].faction] || 0)));
-  if (!kinds.length) kinds.push('trooper');
+  const kinds = Object.keys(ENEMY_KINDS).filter(k => k !== 'boss' && k !== 'titan' && k !== 'seer' && !ENEMY_KINDS[k].fixed && ENEMY_KINDS[k].minDepth <= depth + (ms ? 0 : 1) && (ENEMY_KINDS[k].faction === dungeon.faction || r.rng() < 0.05));
+  if (!kinds.length) kinds.push(dungeon.faction === 'beast' ? 'ravager' : 'trooper');
   const picks = [];
   while (budget > 0 && picks.length < Math.min(cap - alive, r.pool)) {
     const k = r.rng.pick(kinds); const c = ENEMY_KINDS[k].cost;
@@ -314,22 +315,23 @@ function spawnAmbush(r, P, extra) {
 // room-fight waves: ~90% of units arrive from off-screen points (hunting); turrets/boss and the odd 10% keep their placed spot
 function offscreenWave(list, P, r, isBoss) {
   if (!list || isBoss) return list;
-  const need = list.filter(s => s.kind !== 'turret' && r.rng() < 0.9);
+  const need = list.filter(s => !ENEMY_KINDS[s.kind].fixed && r.rng() < 0.9);
   if (!need.length) return list;
   const pts = r.dungeon.ambushPoints ? r.dungeon.ambushPoints(P.pos.x, P.pos.z, 68, 150, Math.min(4, 1 + Math.floor(need.length / 3)), r.rng).filter(p => Math.hypot(p.x - P.pos.x, p.z - P.pos.z) >= 64) : [];
   if (!pts.length) return list;
   let i = 0;
-  return list.map(s => { if (!need.includes(s) || s.opts) return s; const p = pts[i++ % pts.length]; return { kind: s.kind, x: p.x + (r.rng() - 0.5) * 6, z: p.z + (r.rng() - 0.5) * 6 }; });
+  return list.map(s => { if (!need.includes(s)) return s; const p = pts[i++ % pts.length]; return { kind: s.kind, opts: s.opts, x: p.x + (r.rng() - 0.5) * 6, z: p.z + (r.rng() - 0.5) * 6 }; });
 }
 
 // garrison: wave 1 of a fight room is already standing on its far side (behind cover) when you get there; it streams in while you are still ~100m away
-const SMALL = new Set(['drone', 'trooper', 'charger']);
+const SMALL = new Set(['drone', 'trooper', 'charger', 'scout', 'acolyte', 'bio_crawler', 'bio_bloater', 'ravager']);
 function stageRoom(room, r) {
   if (room._staged || !room.fight) return; room._staged = true;
   const list = r.dungeon.nextWave(room); if (!list) return;
   const tier = tierFor(r, room);
-  room._turrets = list.filter(s => s.kind === 'turret');
-  r.combat.spawnEnemies(list.filter(s => s.kind !== 'turret'), room.id, tier);
+  const held = (s) => ENEMY_KINDS[s.kind].fixed && !ENEMY_KINDS[s.kind].site;   // guns rise when the fight starts; buildings were there all along
+  room._turrets = list.filter(held);
+  r.combat.spawnEnemies(list.filter(s => !held(s)), room.id, tier);
 }
 // small units that blow out of the room's wall to reveal a closet / hall
 function wallBursts(room, P, r, small) {
@@ -337,12 +339,8 @@ function wallBursts(room, P, r, small) {
   for (const s of small) {
     let best = null;
     for (let t = 0; t < 10; t++) {
-      const side = Math.floor(r.rng() * 4), D = 9.5; let x, z, yaw;
-      if (side === 0) { x = room.minX + 8 + r.rng() * (room.w - 16); z = room.minZ + D; yaw = 0; }
-      else if (side === 1) { x = room.minX + 8 + r.rng() * (room.w - 16); z = room.maxZ - D; yaw = Math.PI; }
-      else if (side === 2) { z = room.minZ + 8 + r.rng() * (room.d - 16); x = room.minX + D; yaw = Math.PI / 2; }
-      else { z = room.minZ + 8 + r.rng() * (room.d - 16); x = room.maxX - D; yaw = -Math.PI / 2; }
-      if (r.dungeon.walkable && !r.dungeon.walkable(x, z, 3)) continue;
+      const w = r.dungeon.wallPoint(room, r.rng); if (!w) continue; const { x, z, yaw } = w;
+      if (!r.dungeon.walkable(x, z, 2.4)) continue;
       const d = Math.hypot(x - P.pos.x, z - P.pos.z);
       if (d > 16 && (!best || Math.abs(d - 34) < Math.abs(best.d - 34))) best = { x, z, yaw, d };
     }
@@ -356,7 +354,7 @@ function reinforce(room, P, r) {
   const combat = r.combat, tier = tierFor(r, room);
   let rest = list, bursts = [];
   if (room.fight.wave >= 2 && r.rng() < 0.45) {
-    const small = list.filter(s => SMALL.has(s.kind)).slice(0, 3);
+    const small = list.filter(s => SMALL.has(s.kind) && !s.opts).slice(0, 3);
     if (small.length >= 2) { bursts = wallBursts(room, P, r, small); rest = list.filter(s => !small.includes(s)); }
   }
   const placed = offscreenWave(rest, P, r, false);
@@ -430,7 +428,7 @@ function feedScore(now) {
   if (now - scoreT < 120) return; scoreT = now; const r = run, fight = state === 'run' && r && !r.over;
   if (!fight) { musicState({ mode: 'menu', heat: 0, boss: false, low: false, paused: false }); return; }
   const c = r.combat, P = c.player; setListener(r.camPos.x, r.camPos.z); let x = 0, boss = false;
-  for (const e of c.enemies) { if (!e.alive || !e.alerted || (e.ent && !e.ent.done)) continue; const d = Math.hypot(e.pos.x - P.pos.x, e.pos.z - P.pos.z); if (d > 65) continue; if (e.boss || e.kind === 'titan') boss = true; x += (0.6 + e.radius) * (e.kind === 'turret' && d > 40 ? 0.2 : d < 38 ? 1 : 0.45); }
+  for (const e of c.enemies) { if (!e.alive || !e.alerted || (e.ent && !e.ent.done)) continue; const d = Math.hypot(e.pos.x - P.pos.x, e.pos.z - P.pos.z); if (d > 65) continue; if (e.boss || e.kind === 'titan') boss = true; x += (0.6 + e.radius) * (e.def.static && d > 40 ? 0.2 : d < 38 ? 1 : 0.45); }
   musicState({ mode: 'run', heat: 1 - Math.exp(-x / 9), boss, low: P.hp < P.maxHp * 0.25 && P.alive, paused, env: (r.mission && r.mission.env) || (r.def.id === 'station' ? 'station' : 'dune') });
 }
 function updateRun(dt) {
@@ -447,6 +445,7 @@ function updateRun(dt) {
   for (const ev of events) {
     if (ev.type === 'enemyKilled' || ev.type === 'enemyEscaped') bossDown(r, ev.enemy);
     if (ev.type === 'enemyKilled') {
+      if (ev.enemy && ev.enemy.champ) { const it = rollLoot(r.def.lootTierBase + 1, r.rng, { minRarity: r.mission && r.mission.difficulty >= 45 ? 2 : 1 }); r.loot.push(it); ui.toast('CHAMPION SLAIN', 'good', 1600); ui.lootToast(it); sfx('loot', 0.8); }
       r.kills++; if (!(ev.enemy && ev.enemy.summoned)) r.down++; if (ev.enemy && (ev.enemy.boss || ev.enemy.radius > 2.2)) buzz([20, 30, 45]); else buzz(9);
       { // rare salvage: small enemies are the likeliest to carry a part
         const cost = (ENEMY_KINDS[ev.enemy && ev.enemy.kind] || {}).cost || 3;
@@ -490,6 +489,14 @@ function updateRun(dt) {
     }
   }
   for (const rm of dungeon.rooms) if (rm.type === 'combat' && !rm._staged && Math.hypot(P.pos.x - rm.cx, P.pos.z - rm.cz) < 105) stageRoom(rm, r);
+  // a fight that has gone quiet: whoever is left comes looking for you, and after a while turns up close by. Nothing can hide and hold a level up
+  combat.quiet += dt;
+  if (combat.quiet > 25 && r.fights.size && !r.bay) {
+    r.quietN = (r.quietN | 0) + 1; combat.quiet = 13; const left = combat.enemies.filter(e => e.alive && dungeon.rooms[e.roomId] && r.fights.has(dungeon.rooms[e.roomId]) && !e.boss);
+    for (const e of left) { if (e.alert) e.alert(P.pos.x, P.pos.z);
+      if (r.quietN < 2 || (e.def && (e.def.static || e.def.structure)) || dungeon.los(P.pos.x, P.pos.z, e.pos.x, e.pos.z)) continue;
+      const p = dungeon.ambushPoints(P.pos.x, P.pos.z, 20, 34, 1, r.rng)[0]; if (p) { e.pos.x = p.x; e.pos.z = p.z; e.home = { x: p.x, z: p.z }; e._px = undefined; } }
+  } else if (combat.quiet < 1) r.quietN = 0;
   for (const room of r.fights) {
     const alive = combat.aliveInRoom(room.id);
     room._wt = (room._wt || 0) + dt;
@@ -573,9 +580,10 @@ function updateRun(dt) {
   // hud
   let boss = null;
   for (const e of combat.enemies) {
-    if (!e.alive || !(e.boss || (e.kind === 'titan' && dungeon.rooms[e.roomId] && dungeon.rooms[e.roomId].bossKind === 'titan'))) continue;
+    if (!e.alive || !(e.boss || (dungeon.rooms[e.roomId] && dungeon.rooms[e.roomId].bossKind === e.kind))) continue;
     if (!boss || e.maxHp > boss.max) boss = { hp: e.hp, max: e.maxHp, name: e.barName || bossName(e.kind) };
   }
+  if (!boss) { let bd = 40; for (const e of combat.enemies) if (e.champ && e.alive && e.alerted) { const d = Math.hypot(e.pos.x - P.pos.x, e.pos.z - P.pos.z); if (d < bd) { bd = d; boss = { hp: e.hp, max: e.maxHp, name: e.barName }; } } }
   const hud = combat.getHud();
   ui.updateHud(hud, { dungeonName: r.def.name, 
     scrap: r.scrap, lootCount: r.loot.length, extractFrac: Math.min(1, r.extract / 2.2), boss,

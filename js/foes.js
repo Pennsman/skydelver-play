@@ -397,3 +397,4 @@ export const FOE = {
 // see-through copy of a finished body (Veilwalker decoys)
 export function ghostOf(e, mat, into) { e.body.updateMatrixWorld(true); const inv = new THREE.Matrix4().copy(e.body.matrixWorld).invert(); e.body.traverse((o) => { if (!o.isMesh || o.material !== e.M.body) return; const m = new THREE.Mesh(o.geometry, mat); new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld).decompose(m.position, m.quaternion, m.scale); into.add(m); }); }
 export const FOE_KINDS = ['drone', 'trooper', 'ravager', 'turret', 'charger', 'spitter', 'sniper', 'gorger', 'asc_tempest', 'asc_veil', 'bonecaster', 'artillery', 'heavy', 'asc_nova', 'brute', 'bio_stalker', 'bio_hulk', 'bio_pilot', 'titan', 'boss'];
+export { mats, add, grp, lr, barrelZ };   // shared with legion.js

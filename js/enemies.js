@@ -5,8 +5,12 @@ import { patchMechMat } from './levelfx.js';
 import { mergeParts } from './meshopt.js';
 import * as THREE from 'three';
 import { installBosses, prewarmBosses } from './bosses.js';
-import { FOE, FOE_KINDS, ghostOf } from './foes.js';
+import { FOE, FOE_KINDS } from './foes.js';
+import { installLegion, LEGION_KINDS, LEGION_BOSSES } from './legion.js';
+import { Rig, fleshMat } from './rig.js';
+import { asBody, addForm, ascPal, formOf, PALS, frameMat, energyMat } from './ascend.js';
 import { ENEMY_KINDS, RARITY, COMP_ORDER, COMP_DROP, MODELS, SUPER_MODELS, makeComponent, makeSuper, SHOCK_MULT, RAW_MULT, dmgType } from './data.js';
+import { TRAITS, champDef, champBuild } from './champions.js';
 
 const PI = Math.PI, TAU = PI * 2;
 const sin = Math.sin, cos = Math.cos, atan2 = Math.atan2, sqrt = Math.sqrt, abs = Math.abs;
@@ -17,6 +21,7 @@ const EMPTY = [];
 function wrapAng(a) { a %= TAU; if (a > PI) a -= TAU; else if (a < -PI) a += TAU; return a; }
 function turnToward(cur, tgt, step) { let d = wrapAng(tgt - cur); if (d > step) d = step; else if (d < -step) d = -step; return cur + d; }
 function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+const max3 = (a, b, c) => mx(a, mx(b, c));
 function R(ctx) { return ctx.rng ? ctx.rng() : Math.random(); }
 
 // ---------------------------------------------------------------- geometry cache
@@ -50,6 +55,26 @@ function mats(e, body, dark, glow) {
   patchMechMat(M.body); patchMechMat(M.dark);
   e.M = M; e.glowIdle = new THREE.Color(glow); e.mats = [M.body, M.dark, M.glow];
   return M;
+}
+
+// ---------------------------------------------------------------- sculpted creatures (rig.js)
+// a living body: one skinned mesh that walks by itself. Hangs off e.mesh (which follows e.pos), e.body stays empty
+export function rigBuild(e, name, glow, scale = 1) {
+  const mat = fleshMat(glow), M = { body: mat, dark: mat, glow: { color: mat.userData.u.uGlow.value } }; mat.userData.shared = false;
+  e.M = M; e.glowIdle = new THREE.Color(glow); e.mats = [mat]; e.rig = new Rig(name, { mat, scale: scale * e.def.scale, local: true }); e.mesh.add(e.rig.root); e.rs = { x: 0, z: 0, aim: 0, strike: [0, 0] }; return M;
+}
+// an open Ascendant frame: same rig, plus the energy running through it
+export function ascRig(e, form, scale = 1) {
+  const P = PALS[form], mat = frameMat(), en = energyMat(P.a, P.b), M = { body: mat, dark: mat, glow: { color: en.uniforms.uA.value } }; e.M = M; e.en = en; e.glowIdle = new THREE.Color(P.a); e.mats = [mat, en];
+  e.rig = new Rig(asBody(form), { mat, fx: en, scale: scale * e.def.scale, local: true }); e.mesh.add(e.rig.root); e.rs = { x: 0, z: 0, aim: 0, strike: [0, 0] }; return M;
+}
+// pose it: o overrides rig state (strike, wind, crouch, open, pitch, lunge, rear, y, tuck, swell, look ...)
+export function rigPose(e, dt, o) {
+  const r = e.rig, s = e.rs; s.crouch = s.open = s.pitch = s.lunge = s.rear = s.wind = s.swell = s.dead = s.curl = s.bend = s.y = s.power = 0; s.tuck = false; s.strike[0] = s.strike[1] = 0; if (o) Object.assign(s, o);
+  s.x = e.pos.x; s.z = e.pos.z; s.aim = e.yaw; const y = s.y; s.y = y + e.body.position.y; if (y <= 0.3) s.tuck = s.tuck || false; r.scale = e._rs || (e._rs = r.scale); const k = e.body.scale.x / e.def.scale; r.root.scale.setScalar(r.scale * (k || 1)); r.root.visible = e._eVis;
+  if (s.y < 0 || e.def.hover) { const q = s.y; s.y = 0; r.update(dt, s); r.root.position.y = q; } else r.update(dt, s);
+  if (e.fade < 1 || e._rf) { e._rf = e.fade < 1; e.M.body.transparent = e._rf; e.M.body.opacity = e.fade; }
+  if (e.en) { const u = e.en.uniforms; u.uT.value = r.t; u.uPow.value = s.power; u.uOp.value = e.fade * (e.alive ? 1 : mx(0, 1 - s.dead * 1.1)) * (e.shBrk > 0 ? 0.45 + 0.4 * sin(e.t * 23) : 1); }
 }
 
 // ---------------------------------------------------------------- shared projectile option presets
@@ -131,9 +156,9 @@ let UID = 1;
 
 class Enemy {
   constructor(kind, x, z, opts) {
-    const def = DEFS[kind];
+    opts = opts || {}; let def = DEFS[kind];
     if (!def) throw new Error('Unknown enemy kind: ' + kind);
-    opts = opts || {};
+    if (opts.champ) def = champDef(def, opts.champ);
     const tier = mx(1, (opts.tier | 0) || 1);
     this.id = UID++; this.opts = opts; this.summoned = !!opts.summoned; this.escaped = false;
     this.team = 'enemy'; this.kind = kind; this.def = def;
@@ -166,13 +191,17 @@ class Enemy {
     this._eyaw = opts.eyaw; this.ent = opts.entr ? { type: opts.entr, t: 0, done: false } : null; this._eY = 0; this._eVis = true; this._eSk = 1; this._door = null; this._doorT = 0; this._crate = null;
     this.trav = 0; this.dvx = 0; this.dvz = 1; this.tick = 0; this.recov = 0;
     // damage stages (1 healthy .. 5 fire; 6 = dead)
-    this.stage = 1; this.spdMul = 1; this.hgt = HGT[kind] || def.radius * 2.4;
+    this.stage = 1; this.spdMul = 1; this.hgt = (HGT[kind] || def.radius * 2.4) * (def.champK || 1);
     this.fxS = clamp(def.radius / 1.3, 0.8, 2.6); this.fxSz = 1 + (this.fxS - 1) * 0.6; this.fxRate = 1 + (this.fxS - 1) * 0.5;
     this._fxA = Math.random() * 0.4; this._fxB = Math.random() * 0.2; this._fxC = Math.random() * 0.3; this._gOn = false; this._tint = false; this._jx = 0; this._jz = 0; this._jT = 0;
     // faction extras: energy shield (ascendants), rage buff (beasts), fade (veil)
     this.maxShield = 0; this.shield = 0; this.shHitT = 0; this.shBrk = 0; this.shFl = 0; this.shM = null; this.fade = 1; this.rage = 0; this.raged = false; this.leapU = 0;
     def.build(this); mergeParts(this.body, this);   // rigid plates -> few draws; everything stored on the enemy stays separate
     if (def.shield) { this.maxShield = Math.round(def.shield * HP_MUL * (1 + 0.1 * (tier - 1))); this.shield = this.maxShield; }
+    if (opts.champ) {
+      champBuild(this, opts);
+      if (opts.champ === 'warded') { if (!this.shM) makeShield(this, this.hgt * 0.62, TRAITS.warded.col, this.hgt * 0.5); this.maxShield += Math.round(this.maxHp * 0.45); this.shield = this.maxShield; }
+    }
     this.body.scale.setScalar(def.scale * 0.4);
     // registry for separation
     const now = Date.now();
@@ -237,8 +266,9 @@ class Enemy {
         else if (c && Math.random() < 0.3) fx(c, 'spark', this.pos.x, this.pos.z, { y: this.hgt * 0.5, color: 0xff8a30, scale: 0.6 });
       }
     }
+    if (this.guardT > 0 && src !== null) amount *= 0.5;   // an Aegis Projector stands nearby
     if (this.def.dmgIn) amount = this.def.dmgIn(this, amount, src);   // weak points, open bays, illusions
-    this.hp -= amount; this.flash = 1;
+    this.hp -= amount; this.flash = mx(this.flash, this.boss || this.hgt > 6 ? 0.3 : 1);
     if (this.minHp !== undefined && this.hp <= this.minHp && this.def.onMin(this)) return amount;   // act bosses: break open / flee instead of dying
     if (this.hp <= 0) { this.hp = 0; this._die(); }
     else if (src !== null && !this.boss) this._hurtAlert(src);
@@ -298,7 +328,7 @@ class Enemy {
         fx(c, 'ring', this.pos.x, this.pos.z, { radius: this.radius * (2 + big * 1.5), life: 0.6, color: this.def.spore2 });
       } else {
       fx(c, 'explosion', this.pos.x, this.pos.z, { radius: this.radius * 2.2, color: this.def.glow, y: this.hgt * 0.4 });
-      fx(c, 'debris', this.pos.x, this.pos.z, { count: [6, 13, 30][big - 1], scale: [0.7, 1.2, 2][big - 1], color: this.def.glow, y: this.hgt * 0.5 });
+      fx(c, 'debris', this.pos.x, this.pos.z, { count: [6, 13, 30][big - 1], scale: [0.7, 1.2, 2][big - 1], color: this.def.glow, y: this.hgt * 0.5, kind: (ENEMY_KINDS[this.kind] || {}).faction === 'ascendant' ? 'shard' : undefined });
       fx(c, 'ring', this.pos.x, this.pos.z, { radius: this.radius * (2 + big * 1.5), life: 0.5, color: this.def.glow });
       }
       if (c.shake) c.shake(0.1 + big * 0.12);
@@ -323,7 +353,7 @@ class Enemy {
     if (on) {
       const lo = f < 0.3 ? 0.55 + 0.45 * sin(this.t * 34) : 1;
       s.g.rotation.y += dt * 0.7; s.g.rotation.x = sin(this.t * 0.9) * 0.1;
-      s.mf.opacity = (0.06 + 0.09 * f + 0.45 * this.shFl) * lo; s.mw.opacity = (0.16 + 0.22 * f + 0.6 * this.shFl) * lo;
+      s.mf.opacity = (0.004 + 0.008 * f + 0.34 * this.shFl) * lo; s.mw.opacity = (0.05 + 0.055 * f + 0.6 * this.shFl) * lo;
       s.mw.color.copy(s.col).lerp(WHITE, this.shFl); s.mf.color.copy(s.mw.color);
     } else if (this.shBrk > 0 && this.alive) {
       this.k = mx(this.k, 0.45 + 0.4 * sin(this.t * 18));
@@ -331,7 +361,7 @@ class Enemy {
     }
   }
   _rmDoor() { if (this._door) { if (this._door.parent) this._door.parent.remove(this._door); this._door = null; } }
-  dispose() { this._rmDoor(); for (const m of this.mats) m.dispose(); for (const s of this._rings) if (s) { s.mo.dispose(); s.mf.dispose(); } for (const s of this._lines) if (s) s.m.dispose(); }
+  dispose() { this._rmDoor(); if (this.rig) this.rig.dispose(); if (this.extra) for (const q of this.extra) q.dispose(); for (const m of this.mats) m.dispose(); for (const s of this._rings) if (s) { s.mo.dispose(); s.mf.dispose(); } for (const s of this._lines) if (s) s.m.dispose(); }
 
   // ---- main update
   update(dt, ctx) {
@@ -352,7 +382,7 @@ class Enemy {
     // timers
     if (this.flash > 0) this.flash = mx(0, this.flash - dt * 5);
     if (this.recoil > 0) this.recoil = mx(0, this.recoil - dt * 7);
-    if (this.invuln > 0) this.invuln -= dt;
+    if (this.invuln > 0) this.invuln -= dt; if (this.guardT > 0) this.guardT -= dt;
     let ts = 1;
     if (this.slowT > 0) { this.slowT -= dt; ts = this.def.slowK || 0.6; }
     if (this.burnT > 0) {
@@ -364,7 +394,7 @@ class Enemy {
       if (this.shBrk > 0) {
         this.shBrk -= dt;
         if (this.shBrk <= 0) { this.shield = this.maxShield * 0.35; this.shFl = 1; fx(ctx, 'ring', this.pos.x, this.pos.z, { radius: this.radius * 3, life: 0.4, color: this.def.glow }); }
-      } else if (this.shield < this.maxShield && this.shHitT > 3.5) this.shield = mn(this.maxShield, this.shield + this.maxShield * 0.25 * dt);
+      } else if (this.shield < this.maxShield && this.shHitT > 4.5 && !this.def.structure) this.shield = mn(this.maxShield, this.shield + this.maxShield * 0.14 * dt);
     }
     if (this.def.regen && this.alive) { this.hurtT = (this.hurtT || 0) + dt; if (this.hp < this.maxHp) { this.hp = mn(this.maxHp, this.hp + this.maxHp * this.def.regen * (this.hurtT > 2 ? 1 : 0.25) * dt); if (this.hurtT > 2 && R(ctx) < dt * 5) fx(ctx, 'heal', this.pos.x, this.pos.z, { count: 1 }); } }   // wounds close once the shooting stops
     const spawning = !this.ent && this.age < 0.7;
@@ -660,7 +690,7 @@ class Enemy {
   }
   _idle(dt, ctx) {
     if (this.shells) updateShells(this, dt, ctx);
-    if (this.def.static) { this.yaw += dt * 0.25 * this.dir; return; }
+    if (this.def.static) { if (this.def.idle) this.def.think(this, dt, ctx); this.yaw += dt * 0.25 * this.dir; return; }
     this._idleT -= dt;
     const h = this.home;
     if (this.bumped) this._wt = null;
@@ -761,6 +791,13 @@ class Enemy {
     this.mesh.position.set(this.pos.x, 0, this.pos.z);
     if (this.flash > 0) { this.flash = mx(0, this.flash - dt * 4); const f = this.flash * 0.2; M.body.emissive.setRGB(f, f, f); M.dark.emissive.setRGB(f, f, f); }
     const u = clamp(t / dur, 0, 1);
+    if (this.rig) {   // a body, not a machine: it folds up, lies there, and sinks into the ground
+      b.scale.setScalar(def.scale); b.position.y = this.by * (1 - mn(1, t * 2.2) ** 2) - clamp((t - dur) / 1.1, 0, 1) * this.hgt * 0.7; this._eVis = true;
+      rigPose(this, dt, { dead: mn(1, t * 1.7), open: 0.7 }); const g = this.M.glow.color; g.multiplyScalar(1 - mn(1, dt * 2));
+      if (!this._boom && t > 0.45) { this._boom = true; fx(ctx, 'smoke', this.pos.x, this.pos.z, { y: 0.4, scale: 1.4 * this.fxS, radius: this.radius, color: 0x8a7a68 }); if (this.radius > 2 && ctx.shake) ctx.shake(0.3); if (def.spore) sporeBurst(ctx, this, 5, this.radius); }
+      if (t >= dur + 1.1) { this.removeMe = true; this.mesh.visible = false; this.dispose(); }
+      return;
+    }
     if (def.death === 'fall') {
       this.fy -= dt * 14 * (t + 0.2); b.position.y = mx(0, this.by + this.fy);
       b.rotation.z += dt * 9; b.rotation.x += dt * 5;
@@ -1401,7 +1438,7 @@ const BONE_COL = 0xd8cfb4;
 function sporeBurst(ctx, e, n, spread) {
   const d = e.def, h = e.hgt;
   for (let i = 0; i < n; i++) fx(ctx, 'smoke', e.pos.x + (R(ctx) - 0.5) * spread, e.pos.z + (R(ctx) - 0.5) * spread, { y: h * (0.1 + 0.8 * R(ctx)), scale: 2, radius: 2, color: (i & 1) ? d.spore : d.spore2 });
-  fx(ctx, 'debris', e.pos.x, e.pos.z, { count: n * 2, scale: 0.8 + e.radius * 0.3, color: d.flesh, y: h * 0.5 });
+  fx(ctx, 'debris', e.pos.x, e.pos.z, { count: n * 2, scale: 0.8 + e.radius * 0.3, color: d.flesh, y: h * 0.5, kind: 'flesh' });
 }
 // damage everything touching a ground line (segment start, heading yaw, length, width)
 function lineHit(e, ctx, sx, sz, yaw, len, w, dmg, cb, el) {
@@ -1454,11 +1491,11 @@ function updBolts(e, dt) {
 }
 // translucent energy shield: wire lattice + fill, parented to the body
 const gShield = new THREE.SphereGeometry(1, 28, 18);
-const SH_V = 'varying vec3 vN, vV, vO; void main(){ vO = position; vN = normalize(normalMatrix * normal); vec4 p = modelViewMatrix * vec4(position, 1.0); vV = normalize(-p.xyz); gl_Position = projectionMatrix * p; }';
+export const SH_V = 'varying vec3 vN, vV, vO; void main(){ vO = position; vN = normalize(normalMatrix * normal); vec4 p = modelViewMatrix * vec4(position, 1.0); vV = normalize(-p.xyz); gl_Position = projectionMatrix * p; }';
 // bright rim, faint body, hexagon cells that glow in slow waves
-const SH_F = `varying vec3 vN, vV, vO; uniform vec3 uC; uniform float uF, uW, uT;
+export const SH_F = `varying vec3 vN, vV, vO; uniform vec3 uC; uniform float uF, uW, uT;
 float hexEdge(vec2 p){ p.x *= 1.1547; p.y += mod(floor(p.x), 2.0) * 0.5; p = abs(mod(p, 1.0) - 0.5); return abs(max(p.x * 1.5 + p.y, p.y * 2.0) - 1.0); }
-void main(){ float rim = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 2.2); vec2 u = vec2(atan(vO.x, vO.z) * 2.5465, vO.y * 3.6);
+void main(){ float rim = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 3.4); vec2 u = vec2(atan(vO.x, vO.z) * 2.5465, vO.y * 3.6);
   float e = 1.0 - smoothstep(0.03, 0.16, hexEdge(u)); float wave = 0.35 + 0.65 * smoothstep(0.55, 1.0, sin(vO.y * 4.0 - uT * 2.2 + sin(u.x) * 0.6));
   float pole = 1.0 - smoothstep(0.7, 0.95, abs(vO.y));
   gl_FragColor = vec4(uC, uF * 0.8 + uW * (rim * 1.7 + e * wave * pole * 0.7)); }`;
@@ -1471,17 +1508,10 @@ function makeShield(e, r, col, y) {
   e.mats.push(mf); e.shM = { g, mf, mw, col: new THREE.Color(col) };
 }
 
-function ascBuild(e, o) { const M = FOE.asc(e, o); makeShield(e, o.shR, o.glow, 2.3 * (o.lh || 1) * 0.5 + 1.2); return M; }
-function ascAnim(e, dt, cast) {
-  const p = e.parts, s = sin(e.ph) * 0.65 * e.mv;
-  p.legL.rotation.x = s; p.legR.rotation.x = -s;
-  p.torso.position.y = p.torso.userData.y0 === undefined ? (p.torso.userData.y0 = p.torso.position.y) : p.torso.userData.y0;
-  p.torso.position.y += abs(sin(e.ph)) * 0.08 * e.mv + sin(e.t * 2 + e.seed) * 0.06;
-  p.orb.rotation.y += dt * (1.4 + cast * 4); p.halo.rotation.z += dt * (1 + cast * 5);
-  const c = 1 + 0.12 * sin(e.t * 5 + e.seed) + 0.4 * cast; p.core.scale.setScalar(c);
-  const up = -1.5 * cast; p.armL.rotation.x = up + sin(e.ph) * 0.3 * e.mv; p.armR.rotation.x = up - sin(e.ph) * 0.3 * e.mv;
-  p.armL.rotation.z = 0.15 + cast * 0.5; p.armR.rotation.z = -0.15 - cast * 0.5;
-}
+// enemy orders wear bone-white and verdigris instead of the player's colours
+addForm('e_tempest', ascPal(0x54606c, 0x9c8450, 0xd8d2c4, 0x2c4478, 0x38a8ff, 0xe4f8ff), formOf('tempest')); addForm('e_veil', ascPal(0x4a4252, 0x8c84a0, 0xcfc6d0, 0x3a2468, 0x9a48ff, 0xf2dcff), formOf('veil')); addForm('e_nova', ascPal(0x5c3448, 0xb08a4c, 0xdccfc4, 0x5e2250, 0xff3cb0, 0xffe4f4), formOf('nova'));
+function ascBuild(e, o) { const M = ascRig(e, 'e_' + o.id); makeShield(e, o.shR, o.glow, 2.9 * (o.lh || 1)); return M; }
+function ascAnim(e, dt, cast) { rigPose(e, dt, { power: cast, wind: cast * 0.9, rear: cast * 0.35, strike: [e.recoil * 0.4, e.recoil * 0.4] }); }
 
 // =============================================================== BEASTS
 // ------------------------------------------------------------------ RAVAGER (fast four-legged pouncer)
@@ -1489,7 +1519,7 @@ DEFS.ravager = {
   hp: 85, radius: 1.5, speed: 8, scale: 1, rise: 2, muzzle: 0, muzzleY: 1.6, glow: 0xc050ff, death: 'collapse', deathDur: 1.2, stunResist: 0.6,
   spore: 0x8fd24a, spore2: 0x9a4ad0, flesh: 0x6a4a6e,
   build(e) {
-    FOE.ravager(e); e.biteCd = 0; e.lx = 0; e.lz = 0;
+    rigBuild(e, 'ravager', 0xc050ff); e.biteCd = 0; e.lx = 0; e.lz = 0;
   },
   think(e, dt, ctx) {
     if (e.biteCd > 0) e.biteCd -= dt;
@@ -1535,19 +1565,7 @@ DEFS.ravager = {
         break;
     }
   },
-  anim(e, dt) {
-    const p = e.parts, g = e.mv, ph = e.ph * 1.15, s = sin(ph) * 0.85 * g, cr = e.state === 1 ? e.k : 0, lp = e.state === 2 ? e.leapU : 0;
-    p.legs[0].rotation.x = s; p.legs[3].rotation.x = s; p.legs[1].rotation.x = -s; p.legs[2].rotation.x = -s;
-    if (lp > 0) { p.legs[0].rotation.x = p.legs[1].rotation.x = -1.0; p.legs[2].rotation.x = p.legs[3].rotation.x = 0.9; }
-    p.torso.position.y = 1.75 - 0.55 * cr + abs(sin(ph)) * 0.18 * g + (lp > 0 ? 0.2 : 0);
-    p.torso.rotation.x = 0.15 * cr - 0.25 * lp + sin(ph) * 0.06 * g;
-    p.torso.scale.y = 1 + 0.035 * sin(e.t * 2.2 + e.seed);
-    p.head.rotation.x = 0.3 * cr + (e.state === 3 ? 0.35 : 0);
-    p.jaw.rotation.x = 0.15 + 0.35 * cr + (lp > 0 ? 0.5 : 0) + 0.1 * sin(e.t * 2.4) * (1 - g);
-    p.tail.rotation.y = sin(ph + 1) * 0.4 * (0.3 + g); p.tail.rotation.x = -0.3 * cr;
-    p.armBig.rotation.x = -0.3 * cr + sin(ph) * 0.4 * g - lp * 1.2;
-    if (lp > 0) e.body.position.y += sin(lp * PI) * 3.2;
-  },
+  anim(e, dt) { const lp = e.state === 2 ? e.leapU : 0, cr = e.state === 1 ? e.k : 0; rigPose(e, dt, { crouch: cr, open: max3(cr * 0.7, lp > 0 ? 1 : 0, e.state === 3 ? 0.45 : 0), y: sin(lp * PI) * 3.2, tuck: lp > 0, pitch: lp > 0 ? -0.45 + lp * 0.9 : cr * 0.12 }); },
 };
 
 // ------------------------------------------------------------------ GORGER (acid lobber, leaves pools)
@@ -1579,7 +1597,7 @@ DEFS.gorger = {
   hp: 140, radius: 2.0, speed: 2.8, scale: 1, rise: 3, muzzle: 2.2, muzzleY: 2.2, glow: 0x8dff40, death: 'collapse', deathDur: 1.3,
   spore: 0x8dff40, spore2: 0x9a4ad0, flesh: 0x587a40,
   build(e) {
-    FOE.gorger(e);
+    rigBuild(e, 'gorger', 0x9dff40);
     e.novaCd = 3;
     e.shells = []; e.shellFn = updateGlobs;
     for (let i = 0; i < 3; i++) { const m = new THREE.Mesh(gSph(0.55, 0), GLOB_MAT); m.visible = false; e.tel.add(m); e.shells.push({ on: false, mesh: m, t: 0, dur: 1.4, sx: 0, sz: 0, tx: 0, tz: 0, ring: i }); }
@@ -1633,16 +1651,7 @@ DEFS.gorger = {
         break;
     }
   },
-  anim(e, dt) {
-    const p = e.parts, s = sin(e.ph * 0.8) * 0.45 * e.mv, sw = e.state === 1 ? e.k : (e.state === 3 ? e.k : 0);
-    p.legs[0].rotation.x = s; p.legs[3].rotation.x = s; p.legs[1].rotation.x = -s; p.legs[2].rotation.x = -s;
-    p.sac.scale.setScalar(1 + 0.06 * sin(e.t * 3 + e.seed) + 0.45 * sw);
-    p.sacs[0].scale.setScalar(1 + 0.12 * sin(e.t * 4.1)); p.sacs[1].scale.setScalar(1 + 0.12 * sin(e.t * 3.3 + 1)); p.sacs[2].scale.setScalar(1 + 0.12 * sin(e.t * 5 + 2));
-    p.torso.position.y = 2.5 + abs(sin(e.ph * 0.8)) * 0.1 * e.mv + sin(e.t * 1.5 + e.seed) * 0.05 - 0.2 * sw;
-    p.torso.scale.y = 1 + 0.03 * sin(e.t * 1.6 + e.seed); p.torso.rotation.x = -0.12 * sw;
-    p.head.rotation.x = 0.2 * sw + (e.recoil > 0 ? -0.3 * e.recoil : 0);
-    p.jaw.rotation.x = 0.1 + 0.5 * sw + e.recoil * 0.5;
-  },
+  anim(e, dt) { const sw = e.state === 1 || e.state === 3 ? e.k : 0; rigPose(e, dt, { swell: sw * 1.3, crouch: sw * 0.35, rear: sw * 0.5, open: max3(sw, e.recoil, 0) }); },
 };
 
 // ------------------------------------------------------------------ BONECASTER (Bone Horror: ground spike lines)
@@ -1650,7 +1659,7 @@ DEFS.bonecaster = {
   hp: 130, radius: 1.8, speed: 3.6, scale: 1, rise: 4, muzzle: 2, muzzleY: 4, glow: 0xc050ff, death: 'collapse', deathDur: 1.3,
   spore: 0xb090ff, spore2: 0x8fd24a, flesh: 0x8a8478,
   build(e) {
-    FOE.bonecaster(e);
+    rigBuild(e, 'bonecaster', 0xc050ff);
     e.spikes = [];
     const sm = new THREE.MeshLambertMaterial({ color: BONE_COL, flatShading: true }); e.mats.push(sm);
     for (let i = 0; i < 30; i++) { const m = new THREE.Mesh(gCone(0.5, 2.6, 5), sm); m.visible = false; e.tel.add(m); e.spikes.push({ m, on: false, t: 0, wx: 0, wz: 0, d: 0 }); }
@@ -1707,13 +1716,7 @@ DEFS.bonecaster = {
     }
   },
   anim(e, dt) {
-    const p = e.parts, s = sin(e.ph * 0.7) * 0.55 * e.mv, ap = e.state === 1 ? (e.armPose || 0) : 0;
-    p.legL.rotation.x = s; p.legR.rotation.x = -s;
-    p.torso.position.y = 4.1 + abs(sin(e.ph * 0.7)) * 0.12 * e.mv + sin(e.t * 1.6 + e.seed) * 0.05;
-    p.torso.scale.y = 1 + 0.02 * sin(e.t * 1.7 + e.seed); p.torso.rotation.x = 0.1 + 0.15 * ap + (e.state === 2 ? 0.3 : 0);
-    p.armR.rotation.x = -1.6 * ap + (e.state === 2 ? 0.8 : 0); p.armL.rotation.x = -0.8 * ap + sin(e.t * 2) * 0.05;
-    p.head.rotation.x = -0.15 * ap + (e.state === 2 ? 0.3 : 0);
-    p.core.scale.setScalar(1 + 0.15 * sin(e.t * 4) + 0.5 * ap);
+    const ap = e.state === 1 ? (e.armPose || 0) : 0, h = e.state === 2 ? clamp((0.9 - e.st) / 0.5, 0, 1) : 0; rigPose(e, dt, { wind: ap * 1.6, rear: ap * 0.6, strike: [h, h], lunge: sin(h * PI) * 0.8, open: ap });
     for (let i = 0; i < e.spikes.length; i++) {
       const sp = e.spikes[i]; if (!sp.on) continue;
       sp.t += dt; if (sp.t < 0) { sp.m.visible = false; continue; }
@@ -1730,9 +1733,9 @@ DEFS.bonecaster = {
 function eject(e, ctx) { if (!ctx || !ctx.spawnEnemy) return; const o = ctx.spawnEnemy('bio_pilot', e.pos.x, e.pos.z, { roomId: e.roomId, yaw: e.yaw }); if (o && o.alert && e.tgt) o.alert(e.tgt.pos.x, e.tgt.pos.z, true); }
 // ------------------------------------------------------------------ STALKER (light): circles out of your cone, dashes in, rakes twice, breaks away
 DEFS.bio_stalker = {
-  hp: 140, radius: 1.35, speed: 9.5, scale: 1.05, rise: 2.4, muzzle: 0, muzzleY: 2.6, glow: 0xffa040, death: 'collapse', deathDur: 1.3, stunResist: 0.4, regen: 0.05,
+  hp: 140, radius: 1.35, speed: 9.5, scale: 1.05, rise: 2.4, muzzle: 0, muzzleY: 2.6, glow: 0xffa040, death: 'collapse', deathDur: 1.8, stunResist: 0.4, regen: 0.05,
   spore: 0xc8503a, spore2: 0xffa040, flesh: 0x7a4a40,
-  build(e) { FOE.bio_stalker(e); e.sw = 0; e.cd = 1; },
+  build(e) { rigBuild(e, 'bio_stalker', 0xff9030); e.sw = 0; e.cd = 1; },
   think(e, dt, ctx) {
     e.sw = mx(0, e.sw - dt * 3.2);
     if (!e.tgt) { e.yaw += dt * 0.6; return; }
@@ -1765,19 +1768,13 @@ DEFS.bio_stalker = {
     }
   },
   onDie(e, ctx) { if (R(ctx) < 0.35) eject(e, ctx); },
-  anim(e, dt) {
-    const p = e.parts, ph = e.ph * 1.1, g = e.mv, s = sin(ph), dash = e.state === 2 ? 1 : 0, cr = e.state === 1 ? e.k : 0;
-    p.legL.rotation.x = dash ? 0.9 : s * 0.8 * g - cr * 0.3; p.legR.rotation.x = dash ? -0.7 : -s * 0.8 * g - cr * 0.3;
-    p.torso.position.y = 2.25 - cr * 0.45 + abs(s) * 0.14 * g; p.torso.rotation.x = 0.2 + cr * 0.25 + dash * 0.55; p.torso.rotation.z = s * 0.06 * g; p.torso.scale.y = 1 + 0.025 * sin(e.t * 2.4 + e.seed);
-    p.head.rotation.x = -0.15 - dash * 0.4 + 0.06 * sin(e.t * 3 + e.seed); p.head.rotation.y = 0.12 * sin(e.t * 1.3 + e.seed);
-    const w = sin(e.sw * PI); p.armL.rotation.x = -0.25 - cr * 0.7 - dash * 0.5 - w * 0.9 + s * 0.3 * g; p.armR.rotation.x = -0.25 - cr * 0.7 - dash * 0.5 - w * 0.5 - s * 0.3 * g; p.armL.rotation.y = -w * 0.9; p.armR.rotation.y = w * 0.9;
-  },
+  anim(e, dt) { const cr = e.state === 1 ? e.k : 0, d = e.state === 2 ? 1 : 0, w = e.sw > 0 ? 1 - e.sw : 0; rigPose(e, dt, { crouch: cr * 0.9, lunge: d * 0.9, pitch: d * 0.2, wind: cr, strike: [w, w * 0.8], open: max3(cr * 0.5, d, w > 0 ? 1 : 0) }); },
 };
 // ------------------------------------------------------------------ HULK (heavy): marches in, fires bone spurs at range, brings the maul down up close
 DEFS.bio_hulk = {
-  hp: 480, radius: 2.4, speed: 3.6, scale: 1, rise: 4, muzzle: 2.6, muzzleY: 2.4, glow: 0xffa040, death: 'collapse', deathDur: 1.8, stunResist: 0.2, regen: 0.03,
+  hp: 480, radius: 2.4, speed: 3.6, scale: 1, rise: 4, muzzle: 2.6, muzzleY: 2.4, glow: 0xffa040, death: 'collapse', deathDur: 2.4, stunResist: 0.2, regen: 0.03,
   spore: 0xc8503a, spore2: 0xffa040, flesh: 0x7a4a40,
-  build(e) { FOE.bio_hulk(e); e.maulCd = 1.5; e.spurCd = 2; e.sw = 0; },
+  build(e) { rigBuild(e, 'bio_hulk', 0xff9030); e.maulCd = 1.5; e.spurCd = 2; e.sw = 0; },
   think(e, dt, ctx) {
     if (e.maulCd > 0) e.maulCd -= dt; if (e.spurCd > 0) e.spurCd -= dt; e.sw = mx(0, e.sw - dt * 2.2);
     if (!e.tgt) { e.yaw += dt * 0.3; return; }
@@ -1801,28 +1798,24 @@ DEFS.bio_hulk = {
     }
   },
   onDie(e, ctx) { eject(e, ctx); },
-  anim(e, dt) {
-    const p = e.parts, ph = e.ph * 0.7, s = sin(ph) * 0.5 * e.mv, up = e.state === 1 ? e.k : 0, w = e.sw, aim = e.state === 2 ? 1 : 0;
-    p.legL.rotation.x = s; p.legR.rotation.x = -s; p.torso.position.y = 2.6 + abs(sin(ph)) * 0.12 * e.mv; p.torso.rotation.z = sin(ph) * 0.06 * e.mv; p.torso.rotation.x = 0.1 - up * 0.3 + w * 0.5; p.torso.scale.y = 1 + 0.03 * sin(e.t * 1.6 + e.seed);
-    p.armR.rotation.x = -2.6 * up * (e.state === 1 ? 1 : 0) + w * 0.5 + s * 0.6; p.armL.rotation.x = -0.15 - aim * 0.45 - s * 0.6 + (e.recoil || 0) * 0.35; p.head.rotation.x = 0.12 * sin(e.t * 1.1 + e.seed) + up * 0.2;
-  },
+  anim(e, dt) { const up = e.state === 1 ? e.k : 0, w = e.sw > 0 ? 1 - e.sw : 0; rigPose(e, dt, { wind: up * 2, rear: up * 0.8, strike: [e.state === 2 ? 0.12 + e.recoil * 0.1 : 0, w], lunge: sin(w * PI), open: up, crouch: e.state === 2 ? 0.25 : 0 }); },
 };
 // ------------------------------------------------------------------ PILOT: thrown clear of a dying body. Weak, fast, bites
 DEFS.bio_pilot = {
   hp: 26, radius: 0.8, speed: 9, scale: 1.1, rise: 1, muzzle: 0, muzzleY: 0.8, glow: 0xffc070, death: 'collapse', deathDur: 0.7, spore: 0xc8503a, spore2: 0xffc070, flesh: 0xb89a8c,
-  build(e) { FOE.bio_pilot(e); e.biteCd = 0.6; },
+  build(e) { rigBuild(e, 'bio_pilot', 0xffc070); e.biteCd = 0.6; },
   think(e, dt, ctx) {
     if (e.biteCd > 0) e.biteCd -= dt; if (!e.tgt) { e.yaw += dt; return; }
     const z = sin(e.t * 5 + e.seed) * 0.6; e.move(e.tnx - e.tnz * z, e.tnz + e.tnx * z, e.def.speed, dt); e.face(10, dt);
     if (e.td < e.radius + e.tgt.radius + 0.7 && !(e.biteCd > 0)) { e.biteCd = 0.9; e.tgt.takeDamage(6 * e.dmgMul, e); fx(ctx, 'spark', e.pos.x + e.tnx, e.pos.z + e.tnz, { color: 0xffc070, y: 1 }); }
   },
-  anim(e, dt) { const p = e.parts, ph = e.ph * 2.4; for (let i = 0; i < p.legs.length; i++) { p.legs[i].rotation.y = sin(ph + i * 2.1) * 0.5 * e.mv; p.legs[i].rotation.z = mx(0, cos(ph + i * 2.1)) * 0.25 * e.mv * (i < 3 ? -1 : 1); } p.torso.position.y = 0.62 + abs(sin(ph)) * 0.05 * e.mv; p.torso.rotation.y = sin(ph * 0.5) * 0.12; },
+  anim(e, dt) { rigPose(e, dt, { open: e.biteCd > 0.6 ? 1 : 0.2 }); },
 };
 DEFS.brute = {
-  hp: 360, radius: 2.4, speed: 3.4, scale: 1, rise: 4, muzzle: 0, muzzleY: 3, glow: 0xff8040, death: 'collapse', deathDur: 1.6, stunResist: 0.3,
+  hp: 360, radius: 2.4, speed: 3.4, scale: 1, rise: 4, muzzle: 0, muzzleY: 3, glow: 0xff8040, death: 'collapse', deathDur: 2.4, stunResist: 0.3,
   spore: 0x9acd50, spore2: 0x9a4ad0, flesh: 0x7a5048,
   build(e) {
-    FOE.brute(e); e.poundCd = 3; e.chCd = 5; e.sw = 0;
+    rigBuild(e, 'brute', 0x9adf50); e.poundCd = 3; e.chCd = 5; e.sw = 0;
   },
   think(e, dt, ctx) {
     if (e.poundCd > 0) e.poundCd -= dt; if (e.chCd > 0) e.chCd -= dt;
@@ -1880,25 +1873,15 @@ DEFS.brute = {
       case 4: e.st -= dt; e.k = 0; if (e.st <= 0) { e.state = 0; } break;
     }
   },
-  anim(e, dt) {
-    const p = e.parts, s = sin(e.ph * 0.7) * 0.5 * e.mv, ph = e.ph * 0.7, wu = e.state === 3 ? e.k : 0, ch = e.state === 1 ? e.k : (e.state === 2 ? 1 : 0);
-    p.legL.rotation.x = s; p.legR.rotation.x = -s;
-    p.torso.position.y = 3.4 + abs(sin(ph)) * 0.14 * e.mv - 0.5 * ch - (e.state === 3 ? 0.2 * e.k : 0) + (e.state === 4 ? -0.15 : 0);
-    p.torso.rotation.z = sin(ph) * 0.07 * e.mv; p.torso.rotation.x = 0.55 * ch + (e.state === 4 ? 0.2 : 0) - 0.2 * wu;
-    p.torso.scale.y = 1 + 0.03 * sin(e.t * 1.5 + e.seed);
-    const slam = e.state === 5 ? 0.9 : 0;
-    p.armL.rotation.x = -2.7 * wu + slam - sin(ph) * 0.35 * e.mv; p.armR.rotation.x = -2.5 * wu + slam + sin(ph) * 0.35 * e.mv;
-    p.arm3.rotation.x = sin(e.t * 3) * 0.3; p.head.rotation.x = 0.25 * ch + 0.2 * wu;
-    for (let i = 0; i < p.boils.length; i++) p.boils[i].scale.setScalar(1 + 0.15 * sin(e.t * 3 + i * 1.7) + 0.4 * wu);
-  },
+  anim(e, dt) { const wu = e.state === 3 ? e.k : 0, ch = e.state === 1 ? e.k : e.state === 2 ? 1 : 0, h = e.state === 5 ? clamp(e.st / 0.5, 0, 1) : 0; rigPose(e, dt, { wind: wu * 2.4, rear: wu, strike: [h, h], lunge: ch * 1.1 + sin(h * PI) * 1.2, crouch: ch * 0.35 + (e.state === 5 ? 0.6 : e.state === 4 ? 0.3 : 0), open: max3(wu, ch * 0.6, 0) }); },
 };
 
 // ------------------------------------------------------------------ TITAN (mini-boss mutant: stomp, swat, roar that rages beasts + calls ravagers)
 DEFS.titan = {
-  hp: 800, radius: 3.4, speed: 3.0, scale: 1, rise: 6, muzzle: 0, muzzleY: 4, glow: 0xff4060, death: 'collapse', deathDur: 2.2, stunResist: 0.1,
+  hp: 800, radius: 3.4, speed: 3.0, scale: 1, rise: 6, muzzle: 0, muzzleY: 4, glow: 0xff4060, death: 'collapse', deathDur: 3, stunResist: 0.1,
   spore: 0xb060ff, spore2: 0x8fd24a, flesh: 0x6a3030,
   build(e) {
-    FOE.titan(e); e.stompCd = 4; e.roarCd = 7; e.swatCd = 2; e.spawned = 0;
+    rigBuild(e, 'titan', 0xff4060); e.stompCd = 4; e.roarCd = 7; e.swatCd = 2; e.spawned = 0;
   },
   think(e, dt, ctx) {
     if (e.stompCd > 0) e.stompCd -= dt; if (e.roarCd > 0) e.roarCd -= dt; if (e.swatCd > 0) e.swatCd -= dt;
@@ -1961,18 +1944,8 @@ DEFS.titan = {
     }
   },
   anim(e, dt) {
-    const p = e.parts, ph = e.ph * 0.6, s = sin(ph) * 0.4 * e.mv, wu = e.state === 1 ? e.k : 0, rr = e.state === 3 ? e.k : 0, sw = e.state === 4 ? e.k : 0;
-    p.legL.rotation.x = s; p.legR.rotation.x = -s;
-    p.torso.position.y = 5.3 + abs(sin(ph)) * 0.16 * e.mv - 0.5 * wu + sin(e.t * 1.4 + e.seed) * 0.06;
-    p.torso.rotation.z = sin(ph) * 0.06 * e.mv; p.torso.rotation.x = -0.25 * rr + 0.1 * wu + 0.25 * sw;
-    p.torso.scale.y = 1 + 0.025 * sin(e.t * 1.3 + e.seed) + 0.05 * rr;
-    const slam = e.state === 5 ? 0.8 : 0;
-    p.armL.rotation.x = -2.8 * wu + slam - 1.4 * sw - sin(ph) * 0.3 * e.mv - 0.5 * rr; p.armR.rotation.x = -2.6 * wu + slam + sin(ph) * 0.3 * e.mv - 0.5 * rr;
-    p.armL.rotation.z = -0.2 - 0.9 * rr; p.armR.rotation.z = 0.2 + 0.9 * rr;
-    p.armUL.rotation.x = sin(e.t * 2.4) * 0.2 - 0.6 * rr; p.armUR.rotation.x = sin(e.t * 2.1 + 1) * 0.2 - 0.6 * rr;
-    p.head.rotation.x = -0.4 * rr + 0.15 * wu; p.jaw.rotation.x = 0.1 + 0.8 * rr + 0.06 * sin(e.t * 2);
-    for (let i = 0; i < p.sacs.length; i++) p.sacs[i].scale.setScalar(1 + 0.13 * sin(e.t * 2.6 + i * 1.3) + 0.3 * rr);
-  },
+    const wu = e.state === 1 ? e.k : 0, rr = e.state === 3 ? e.k : 0, sw = e.state === 4 ? e.k : 0, slam = e.state === 5 ? clamp(e.st / 0.5, 0, 1) : 0; if (e.state === 4) e._sw = 1; const h = e.state === 6 && e._sw ? clamp((0.7 - e.st) / 0.45, 0, 1) : 0; if (e.state === 0) e._sw = 0;
+    rigPose(e, dt, { wind: wu * 2 + sw * 1.2 + rr * 0.8, rear: wu * 0.6 + rr * 1.1, open: max3(rr * 1.3, sw * 0.5, slam), strike: [max3(slam, h, 0), slam], lunge: sin(slam * PI) + sin(h * PI) * 0.8, crouch: slam > 0 ? 0.5 : wu * 0.2 }); },
 };
 
 // =============================================================== ASCENDANTS (open-frame mages, energy shield, glass cannons)
@@ -2087,16 +2060,12 @@ function veilVanish(e, ctx, after) {
 DEFS.asc_veil = {
   hp: 40, shield: 55, radius: 1.2, speed: 6.2, scale: 1, rise: 2, muzzle: 1.6, muzzleY: 3, glow: 0xb070ff, death: 'collapse', deathDur: 1.0,
   build(e) {
-    const M = ascBuild(e, { id: 'veil', glow: 0xb070ff, lh: 1.05, orbN: 3, shR: 2.5 }), p = e.parts;
-    M.body.transparent = M.dark.transparent = M.glow.transparent = true;
-    const rb = new THREE.MeshBasicMaterial({ color: 0x8a50e0, transparent: true, opacity: 0.4, side: THREE.DoubleSide, depthWrite: false }); e.mats.push(rb);
-    p.rib = [];
-    for (let i = 0; i < 3; i++) { const r = pivot(p.torso, (i - 1) * 0.5, 0.7, -0.3); part(r, gBox(0.22, 2.4 + (i & 1) * 0.5, 0.04), rb, 0, -1.2, 0); p.rib.push(r); }
+    ascBuild(e, { id: 'veil', glow: 0xb070ff, lh: 1.05, shR: 2.5 });
     const gm = new THREE.MeshBasicMaterial({ color: 0xb070ff, transparent: true, opacity: 0.4, depthWrite: false, blending: THREE.AdditiveBlending }); e.mats.push(gm);
     e.decoys = [];
     for (let i = 0; i < 2; i++) {
       const g = new THREE.Group(); g.visible = false;
-      ghostOf(e, gm, g);
+      const q = new Rig(asBody('e_veil'), { mat: gm, scale: e.def.scale, local: true }); for (let j = 0; j < 4; j++) q.update(0.02, { x: 0, z: 0, aim: 0 }); g.add(q.root); (e.extra || (e.extra = [])).push(q);
       e.tel.add(g); e.decoys.push({ g, on: false, t: 0, wx: 0, wz: 0, yaw: 0, ring: 3 + i });
     }
     e.shells = []; e.shellFn = updateDecoys; e.dest = { x: 0, z: 0 }; e.blinkCd = 2; e.after = 0;
@@ -2149,10 +2118,7 @@ DEFS.asc_veil = {
     }
   },
   anim(e, dt) {
-    const p = e.parts, M = e.M, f = e.fade;
     ascAnim(e, dt, e.state === 1 ? e.k * 0.6 : (e.state === 2 || e.state === 3 ? 0.8 : 0));
-    for (let i = 0; i < p.rib.length; i++) p.rib[i].rotation.x = 0.15 + abs(e.mv) * 0.5 + sin(e.t * 2 + i) * 0.1;
-    if (f < 1 || e._fadeOn) { M.body.opacity = M.dark.opacity = M.glow.opacity = f; e._fadeOn = f < 1; }
   },
 };
 
@@ -2194,7 +2160,7 @@ function updateMeteors(e, dt, ctx) {
 DEFS.asc_nova = {
   hp: 70, shield: 100, radius: 1.4, speed: 3.8, scale: 1.1, rise: 3, muzzle: 1.6, muzzleY: 3.4, glow: 0xff70d0, death: 'collapse', deathDur: 1.2,
   build(e) {
-    const M = ascBuild(e, { id: 'nova', glow: 0xff70d0, lh: 1.15, orbN: 6, shR: 2.7 }), p = e.parts;
+    ascBuild(e, { id: 'nova', glow: 0xff70d0, lh: 1.15, orbN: 6, shR: 2.7 });
     e.shells = []; e.shellFn = updateMeteors;
     const mm = new THREE.MeshBasicMaterial({ color: 0xffa050 }), mh = new THREE.MeshBasicMaterial({ color: 0xff40a0, transparent: true, opacity: 0.4, depthWrite: false, blending: THREE.AdditiveBlending }); e.mats.push(mm, mh);
     for (let i = 0; i < 3; i++) { const g = new THREE.Group(); part(g, gSph(1.2, 1), mm); part(g, gSph(1.75, 1), mh); g.visible = false; e.tel.add(g); e.shells.push({ on: false, mesh: g, t: 0, dur: 2, tx: 0, tz: 0, ring: i }); }
@@ -2245,22 +2211,23 @@ DEFS.asc_nova = {
     }
   },
   anim(e, dt) {
-    const p = e.parts, c = e.state === 1 ? e.k : (e.state === 3 ? e.k : 0);
-    ascAnim(e, dt, c);
-    p.sun.scale.setScalar(1 + 0.15 * sin(e.t * 4) + 0.8 * c); p.sunR1.rotation.x += dt * 1.5; p.sunR1.rotation.y += dt * 0.8; p.sunR2.rotation.y += dt * 1.1; p.sunR2.rotation.z += dt * 1.7;
+    ascAnim(e, dt, e.state === 1 || e.state === 3 ? e.k : 0);
   },
 };
 
 // ------------------------------------------------------------------ ACT BOSSES (bosses.js)
 installBosses(DEFS, HGT, { mats, part, pivot, fire, fx, terrain, aoeHit, contact, once, lineHit, targetsOf, wrapAng, turnToward, clamp, R });
+const gBeam = cached('beam', () => new THREE.BoxGeometry(1, 1, 1).translate(0, 0, 0.5));
+installLegion(DEFS, HGT, { fire, fx, terrain, aoeHit, contact, lineHit, clipLen, targetsOf, wrapAng, turnToward, R, LIVE, gSph, gBeam, rigBuild, rigPose, ascRig, makeShield, makeBolts, zap, updBolts, sporeBurst, veilSpot, EL_ACID, EL_LAVA, EL_SHOCK }, formOf('oracle'));
+const ALL_KINDS = FOE_KINDS.concat(LEGION_KINDS);
 // bake a boss's geometry ahead of time (call while the map loads) so its entrance does not hitch
-export function prewarmEnemy(kind) { if (FOE_KINDS.includes(kind)) bakeKind(kind); else prewarmBosses(kind); }
+export function prewarmEnemy(kind) { if (ALL_KINDS.includes(kind) || LEGION_BOSSES.includes(kind)) bakeKind(kind); else prewarmBosses(kind); }
 // regular enemies: bake one kind per idle moment while the menu is up; startRun finishes whatever is left
 const baked = new Set();
 function bakeKind(k) { if (baked.has(k)) return; baked.add(k); const e = new Enemy(k, 0, 0, {}); LIVE.splice(LIVE.indexOf(e), 1); e.dispose(); }
 export function prewarmFoes(all) {
-  if (all) { for (const k of FOE_KINDS) bakeKind(k); return; }
-  const k = FOE_KINDS.find((q) => !baked.has(q)); if (!k) return;
+  if (all) { for (const k of ALL_KINDS) bakeKind(k); return; }
+  const k = ALL_KINDS.find((q) => !baked.has(q)); if (!k) return;
   bakeKind(k); setTimeout(prewarmFoes, 90);
 }
 

@@ -5,6 +5,8 @@ import { loft, tube, lathe, ring, plate, shell, ball, Baker } from './meshkit.js
 import { patchArmorMat } from './levelfx.js';
 import { getTex } from './tex.js';
 
+import { buildAscended, buildAscendedWreck } from './ascend.js';
+import { buildCreature, buildCreatureWreck, buildCreaturePort } from './bioids.js';
 const TAU = Math.PI * 2, Q = Math.PI / 2, { sin, cos, abs, min, max } = Math;
 // main paint, second paint, heraldic metal (used sparingly), cloth, glow, eye
 const PAL = {
@@ -84,7 +86,6 @@ function legs(id, o, M, legsG, H) {
   const p = X[id], W = o.w, L1 = o.L1, L2 = o.L2, A = o.A, out = [];
   for (const s of [-1, 1]) {
     const hip = new THREE.Group(), knee = new THREE.Group(), foot = new THREE.Group(); hip.rotation.order = 'ZXY'; hip.position.set(s * o.hip, H, 0); knee.position.y = -L1; foot.position.y = -L2; hip.add(knee); knee.add(foot); legsG.add(hip);
-    if (o.flesh) { fleshLeg(id, o, p, M, hip, knee, foot, s); out.push({ hip, knee, foot, side: s }); continue; }
     part(id + 'hip' + s, hip, M, (b) => { b.side = s;
       b.a(drum(W * 0.58, W * 1.25), p.I, 0, 0, 0, 0, 0, Q); b.a(drum(W * 0.34, W * 0.2), p.S, W * 0.68, 0, 0, 0, 0, Q);
       b.a(hull([[-L1, W * 0.3, W * 0.32], [-L1 * 0.5, W * 0.4, W * 0.42], [0, W * 0.34, W * 0.4]]), p.I);
@@ -128,29 +129,6 @@ function legs(id, o, M, legsG, H) {
     out.push({ hip, knee, foot, side: s });
   }
   return out;
-}
-function fleshLeg(id, o, p, M, hip, knee, foot, s) {
-  const W = o.w, L1 = o.L1, L2 = o.L2, A = o.A;
-  part(id + 'hip' + s, hip, M, (b) => { b.side = s;
-    b.a(meat([[0, W * 0.2, 0, W * 0.72], [W * 0.14, -L1 * 0.35, W * 0.16, W * 0.86], [W * 0.05, -L1 * 0.75, W * 0.1, W * 0.6], [0, -L1, 0, W * 0.46]]), p.M);
-    b.a(meat([[W * 0.42, W * 0.1, W * 0.2, W * 0.2], [W * 0.62, -L1 * 0.4, W * 0.42, W * 0.36], [W * 0.2, -L1 * 0.92, W * 0.36, W * 0.12]], 7), p.A); b.a(meat([[-W * 0.1, 0, -W * 0.5, W * 0.2], [0, -L1 * 0.45, -W * 0.62, W * 0.34], [0, -L1 * 0.95, -W * 0.3, W * 0.12]], 7), p.A);
-    b.a(pan(W * 0.9, W * 0.6, L1 * 0.5, W * 0.2, 0.12), p.B, W * 0.84, -L1 * 0.3, W * 0.08, 0, Q, 0.1);
-  });
-  part(id + 'knee' + s, knee, M, (b) => { b.side = s;
-    b.a(blob(W * 0.5, W * 0.46, W * 0.5, 0.03, 9), p.A); b.a(blob(W * 0.42, W * 0.5, W * 0.26, 0.04, 8), p.B, 0, W * 0.05, W * 0.42);
-    if (o.dig) {
-      const hy = -L2 * 0.48, hz = -W * 1.5; b.a(meat([[0, 0, 0, W * 0.44], [W * 0.06, hy * 0.45, hz * 0.4, W * 0.56], [0, hy, hz, W * 0.27]]), p.M); b.a(meat([[0, hy, hz, W * 0.28], [0, (hy - L2) * 0.5, hz * 0.45, W * 0.25], [0, -L2, 0, W * 0.24]]), p.M);
-      b.a(meat([[0, hy * 0.35, hz * 0.7, W * 0.16], [0, hy * 0.8, hz * 1.06, W * 0.12], [0, hy - W * 0.6, hz * 0.86, W * 0.1]], 6), p.I); b.a(horn([[0, hy + W * 0.1, hz], [0, hy + W * 0.35, hz - W * 0.7], [0, hy + W * 1.1, hz - W * 1.1]], W * 0.24), p.B);
-    } else {
-      b.a(meat([[0, 0, 0, W * 0.5], [W * 0.08, -L2 * 0.35, -W * 0.12, W * 0.8], [0, -L2 * 0.8, 0, W * 0.6], [0, -L2, 0, W * 0.55]]), p.M); b.a(meat([[W * 0.3, -L2 * 0.1, -W * 0.4, W * 0.16], [W * 0.34, -L2 * 0.45, -W * 0.62, W * 0.34], [W * 0.1, -L2 * 0.95, -W * 0.4, W * 0.14]], 7), p.A);
-      for (let i = 0; i < 3; i++) b.a(pan(W * (0.9 - i * 0.14), W * (0.7 - i * 0.14), L2 * 0.26, W * 0.16, 0.1), p.B, 0, -L2 * (0.24 + i * 0.24), W * (0.68 - i * 0.05), 0.16);
-    }
-  });
-  part(id + 'foot' + s, foot, M, (b) => { b.side = s; const g = -A;
-    b.a(meat([[0, 0.02, 0, W * (o.dig ? 0.26 : 0.56)], [0, g * 0.55, W * 0.2, W * (o.dig ? 0.3 : 0.56)], [0, g + W * 0.16, W * 0.6, W * 0.16]]), p.M);
-    for (const k of o.dig ? [-1, 1] : [-1, 0, 1]) { const r = k * 0.42; b.a(meat([[0, g * 0.6, 0, W * 0.3], [0, g + W * 0.26, W * 0.7, W * 0.27], [0, g + W * 0.16, W * 1.15, W * 0.16]], 7), p.A, k * W * 0.2, 0, 0, 0, r); b.a(horn([[0, g + W * 0.24, W * 1.0], [0, g + W * 0.36, W * 1.45], [0, g + 0.02, W * 1.85]], W * 0.19, 6), p.B, k * W * 0.2, 0, 0, 0, r); }
-    b.a(horn([[0, g * 0.5, -W * 0.1], [0, g + W * 0.26, -W * 0.7], [0, g + 0.02, -W * 0.95]], W * 0.18, 6), p.B);
-  });
 }
 // Two-bone leg solve: feet stay planted on the ground while the hips move over them. ph = walk phase, amt = 0 standing .. 1 full stride, bob = hip height change.
 export function poseLegs(md, ph, amt, bob = 0) {
@@ -304,41 +282,6 @@ const SUITS = {
       });
       b.a(drum(0.17, 0.3), p.S, 0.9, th * 1.12, -d - 0.1, 0, 0, Q); b.a(box(0.16, 0.95, 0.2), p.M, 0.9, th * 1.12 + 0.42, -d + 0.02, 0.25); b.a(drum(0.13, 0.26), p.S, 0.9, th * 1.12 + 0.86, -d + 0.14, 0, 0, Q); b.a(box(0.12, 0.7, 0.14), p.A, 0.9, th * 1.12 + 0.62, -d + 0.34, -0.5); b.a(horn([[0, 0, 0], [0.03, -0.15, 0.1], [0, -0.32, 0.05]], 0.07, 5), p.S, 0.9, th * 1.12 + 0.34, -d + 0.5);
     } },
-  // Storm lancer: V-finned helm, twin tesla pylons, wing-cut shoulder plates.
-  tempest: { L1: 1.32, L2: 1.5, hip: 0.68, w: 0.56, splay: 0.13, lead: 0.34, lean: 0.08, tw: 1.9, th: 1.48, td: 1.4, hw: 0.32, arm: 0.29, ws: 1.15, core: 1,
-    torso(b, p, P) {
-      const { tw, th, td } = P, d = td / 2; body(b, p, P, { pec: p.A, vents: 0 }); pack(b, p, P, { w: 0.5, d: 0.32, noz: 0.18 }); reactor(b, p, P);
-      const h = helm(b, p, P, { y: 0.34, brow: p.A }); b.a(plate([[-0.09, -0.05], [0.09, -0.05], [0.06, 0.2], [-0.06, 0.2]], 0.1, 0.03), p.T, 0, h.y + 0.2, h.z + 0.34, -0.2);
-      b.both(() => { b.a(plate([[0, 0], [0.1, -0.02], [0.52, 0.42], [0.56, 0.62], [0.04, 0.14]], 0.05, 0.02), p.T, 0.05, h.y + 0.22, h.z + 0.34, -0.25, 0.15);
-        arm(b, p, P, { blade: 0.6 }); const sx = tw / 2 + 0.36, sy = th * 0.96; pauldron(b, p, sx, sy, 0.9, 0.78, 1.12, { slope: 0.12, face: p.A });
-        for (let i = 0; i < 3; i++) b.a(plate([[-0.34, -0.1], [0.4, -0.08], [0.46, 0.05], [-0.2, 0.2], [-1.05 + i * 0.16, 0.62 - i * 0.2]], 0.08, 0.03), i === 1 ? p.A : p.M, sx + 0.02 + i * 0.2, sy + 0.32 - i * 0.18, -0.15, 0, -Q - 0.2, 0);
-        // insulator pylons
-        b.a(rod([0.52, th * 0.8, -d - 0.3], [0.66, th + 0.98, -d - 0.62], 0.06, 6), p.I); for (let i = 0; i < 4; i++) b.a(lathe([[0.06, -0.05, 0], [0.17, -0.02, 1], [0.17, 0.03, 1], [0.06, 0.06, 0]], 9, 25), p.S, 0.576 + i * 0.022, th + 0.22 + i * 0.17, -d - 0.43 - i * 0.045, -0.24, 0, -0.1); b.g(ball(0.11, 7), p.g, 0.67, th + 1.04, -d - 0.64); });
-    } },
-  // Night blade: kabuto helm with a small steel crescent, layered lamellar shoulders, forearm scythes.
-  veil: { L1: 1.38, L2: 1.54, hip: 0.58, w: 0.48, splay: 0.14, lead: 0.42, lean: 0.14, calf: 0.9, tw: 1.6, th: 1.4, td: 1.25, hw: 0.3, arm: 0.24, ws: 1.1, core: 1,
-    torso(b, p, P) {
-      const { tw, th, td } = P, d = td / 2; body(b, p, P, { vents: 0 }); pack(b, p, P, { w: 0.46, d: 0.26, noz: 0.14 }); reactor(b, p, P, 0.8);
-      const h = helm(b, p, P, { y: 0.32, z: 0.2, jaw: p.T, eh: 0.035 }), cres = []; for (let i = 0; i <= 10; i++) { const a = -1.15 + i / 10 * 2.3; cres.push([sin(a) * 0.44, -cos(a) * 0.44 + 0.44]); } for (let i = 9; i >= 1; i--) { const a = -1.15 + i / 10 * 2.3; cres.push([sin(a) * 0.4, -cos(a) * 0.32 + 0.44]); }
-      b.a(plate(cres, 0.05, 0.015), p.T, 0, h.y + 0.24, h.z + 0.32, -0.22);
-      for (let i = 0; i < 2; i++) b.a(hull([[-0.1, 0.38 + i * 0.07, 0.3, -0.1, 0.35], [0.06, 0.3 + i * 0.05, 0.26, -0.06, 0.35]]), i ? p.M : p.A, 0, h.y - 0.02 - i * 0.12, h.z - 0.1 - i * 0.05, -0.14);   // neck lames
-      b.both(() => {
-        arm(b, p, P, { blade: 1.25 }); const sx = tw / 2 + 0.3, sy = th * 1.0;
-        for (let i = 0; i < 4; i++) b.a(hull([[-0.13, 0.2, 0.46 - i * 0.02, 0, 0.2, 0, 0, 0.06], [0.05, 0.2, 0.45 - i * 0.02, 0, 0.2], [0.11, 0.15, 0.38, 0, 0.2]]), i % 2 ? p.A : p.M, sx + 0.02 + i * 0.13, sy + 0.12 - i * 0.2, 0, 0, 0, -0.5 - i * 0.14); if (p.r) insignia(b, p, sx + 0.1, sy + 0.02, 0.72, 0.42, 0.9, 0.5);
-        b.a(plate([[-0.4, -0.08], [0.42, -0.1], [0.62, 0.06], [-0.1, 0.16], [-0.95, 0.6], [-0.6, 0.14]], 0.07, 0.03), p.S, sx - 0.08, sy + 0.28, -0.1, 0, -Q - 0.22, 0);
-        b.a(plate([[-0.1, 0], [0.1, 0], [0.12, 0.7], [0, 1.05], [-0.06, 0.7]], 0.06, 0.02), p.M, 0.3, th * 0.9, -d - 0.3, -0.7, 0.2, -0.35); });
-    } },
-  // Siege furnace: thick ram horns, slotted fire-boxes in the shoulders, tall radiator stacks.
-  nova: { L1: 1.2, L2: 1.38, hip: 0.86, w: 0.72, splay: 0.15, lead: 0.3, lean: 0.07, tw: 2.35, th: 1.58, td: 1.75, hw: 0.37, arm: 0.36, ws: 1.2, core: 1,
-    torso(b, p, P) {
-      const { tw, th, td } = P, d = td / 2; body(b, p, P, { vents: 0 }); pack(b, p, P, { d: 0.44, hot: 1 }); reactor(b, p, P, 1.25);
-      const h = helm(b, p, P, { y: 0.36, jaw: p.T, brow: p.A });
-      b.both(() => {
-        b.a(horn([[0.2, 0.18, -0.02], [0.5, 0.26, -0.12], [0.66, 0.5, 0.02], [0.6, 0.74, 0.24]], 0.16, 7), p.T, 0, h.y, h.z);
-        arm(b, p, P); const sx = tw / 2 + 0.44, sy = th * 0.98; pauldron(b, p, sx, sy, 1.06, 0.84, 1.36, { slope: 0.14, under: p.A });
-        louver(b, p, 0.56, 0.26, 3, sx, sy - 0.08, 0.8, -0.06, 0, p.g); louver(b, p, 0.66, 0.26, 3, sx + 0.61, sy - 0.16, 0, 0, Q, p.g);
-        for (let i = 0; i < 3; i++) b.a(plate([[-0.2, 0], [0.2, 0], [0.16, 0.82], [0, 0.98], [-0.2, 0.82]], 0.07, 0.025), i === 1 ? p.T : p.A, 0.3 + i * 0.26, th * 0.95, -d - 0.42 - i * 0.03, -0.32, Q - 0.5, -0.1); });
-    } },
   // Hunter-killer: a prowling gun platform. Long armoured prow with a slit canopy instead of a helm, reverse-hock legs, flared stub wings.
   talon: { L1: 1.14, L2: 1.6, hip: 0.84, w: 0.68, dig: 1, splay: 0.15, lead: 0.32, lean: 0.1, tw: 2.15, th: 1.3, td: 1.9, hw: 0.34, arm: 0.34, ws: 1.2,
     torso(b, p, P) {
@@ -368,158 +311,14 @@ const SUITS = {
         b.a(lathe([[0.2, 0, 0], [0.2, 0.5, 0], [0.27, 0.56, 1], [0.27, 0.78, 1], [0.2, 0.78, 2], [0.17, 0.4, 2], [0, 0.4, 2]], 8, 25), p.I, 0.36, th * 0.98, -d - 0.3, -0.12); b.g(lathe([[0, 0.46], [0.15, 0.46]], 8), p.g, 0.36, th * 0.98, -d - 0.3, -0.12);
       });
     } },
-  // Spark dancer: a bare spine of a machine under a broken conductor ring, swallow-tail fins at the hips.
-  wisp: { L1: 1.42, L2: 1.62, hip: 0.46, w: 0.4, splay: 0.1, lead: 0.46, lean: 0.12, calf: 0.86, alt: 1, tw: 1.35, th: 1.36, td: 1.05, hw: 0.26, arm: 0.2, ws: 1.05, core: 1,
-    torso(b, p, P) {
-      const { tw, th, td } = P, d = td / 2; body(b, p, P, { vents: 0, pec: p.A }); reactor(b, p, P, 0.72);
-      const h = helm(b, p, P, { y: 0.34, z: 0.16, brow: p.A, jaw: p.A, cheek: p.A, eh: 0.035 }); b.a(plate([[-0.3, 0], [0.26, 0], [0.1, 0.2], [-0.9, 0.5], [-0.5, 0.16]], 0.06, 0.025), p.M, 0, h.y + 0.26, h.z, 0, -Q);   // swept crest
-      b.a(box(0.3, 0.9, 0.3), p.I, 0, th * 0.72, -d - 0.12); b.a(box(0.2, 0.2, 0.5), p.S, 0, th * 0.96, -d - 0.34);
-      const R = 0.98, cy = th * 1.02, cz = -d - 0.56; for (let i = 0; i < 9; i++) { const a = -0.78 + i * 0.585 * 0.8 + (i > 4 ? 0.78 : 0); b.a(box(0.34, 0.1, 0.16), i % 2 ? p.A : p.M, cos(a) * R, cy + sin(a) * R, cz, 0, 0, a + Q); b.g(ball(0.055, 6), p.g, cos(a + 0.23) * R, cy + sin(a + 0.23) * R, cz); }   // conductor ring
-      b.a(ring(R - 0.09, 0.025, 28, 4), p.S, 0, cy, cz); for (const a of [0.5, 2.64, -Q]) b.a(rod([0, cy, cz + 0.1], [cos(a) * R, cy + sin(a) * R, cz], 0.03, 5), p.S);
-      b.both(() => {
-        arm(b, p, P, { blade: 0.9 }); const sx = tw / 2 + 0.26, sy = th * 0.98;
-        for (let i = 0; i < 2; i++) b.a(plate([[-0.3, -0.12], [0.36, -0.08], [0.44, 0.04], [-0.1, 0.2], [-0.95 + i * 0.25, 0.4 - i * 0.15]], 0.07, 0.03), i ? p.A : p.M, sx + 0.06 + i * 0.18, sy + 0.14 - i * 0.2, 0, 0, -Q - 0.18, 0); if (p.r) insignia(b, p, sx, sy + 0.06, 0.6, 0.4, 0.8, 0.3);
-        b.a(blob(0.24, 0.24, 0.28, 0, 8), p.S, sx, sy, 0); b.a(plate([[-0.12, 0], [0.12, 0], [0.16, -0.7], [0.02, -1.35], [-0.08, -0.7]], 0.05, 0.02), p.M, 0.42, -0.05, -d - 0.1, 0.42, 0.3, 0.2);
-      });
-    } },
-  // Ember duelist: a fencer in burnt plate, blade-plume helm, open braziers riding on narrow shoulders.
-  cinder: { L1: 1.34, L2: 1.5, hip: 0.6, w: 0.5, splay: 0.13, lead: 0.44, lean: 0.12, calf: 0.94, tw: 1.7, th: 1.4, td: 1.35, hw: 0.31, arm: 0.26, ws: 1.1, core: 1,
-    torso(b, p, P) {
-      const { tw, th, td } = P, d = td / 2; body(b, p, P, { vents: 0, low: p.M, pec: p.A }); pack(b, p, P, { w: 0.52, d: 0.3, hot: 1 }); reactor(b, p, P, 0.9);
-      const h = helm(b, p, P, { y: 0.34, z: 0.18, brow: p.T, jaw: p.A, cheek: p.M, eh: 0.05 }); for (let i = 0; i < 4; i++) b.a(plate([[-0.12, 0], [0.12, 0], [0.02, 0.5 - i * 0.04], [-0.3, 0.78 - i * 0.08]], 0.06, 0.025), i % 2 ? p.A : p.M, 0, h.y + 0.28 - i * 0.07, h.z + 0.18 - i * 0.2, -0.1 - i * 0.22, -Q);   // blade plume
-      b.both(() => {
-        arm(b, p, P, { blade: 1.0 }); const sx = tw / 2 + 0.32, sy = th * 0.96; pauldron(b, p, sx, sy, 0.74, 0.6, 0.98, { slope: 0.26, face: p.A });
-        b.a(lathe([[0.1, 0, 0], [0.16, 0.1, 1], [0.3, 0.3, 0], [0.34, 0.48, 1], [0.28, 0.48, 2], [0.2, 0.3, 2], [0, 0.26, 2]], 8, 25), p.I, sx + 0.02, sy + 0.24, -0.08); b.g(blob(0.24, 0.07, 0.24, 0.1, 8), 0xb03a14, sx + 0.02, sy + 0.68, -0.08); for (const [x, z, h, c] of [[0, 0, 0.42, 0xffa040], [0.11, 0.06, 0.28, p.g], [-0.1, 0.05, 0.3, p.g], [0.02, -0.12, 0.26, p.g]]) b.g(horn([[x, 0, z], [x * 1.4 + 0.03, h * 0.5, z * 1.3], [x * 0.7, h, z - 0.08]], 0.085, 6), c, sx + 0.02, sy + 0.7, -0.08); for (let i = 0; i < 4; i++) { const a = i / 4 * TAU + 0.78; b.a(horn([[cos(a) * 0.32, 0, sin(a) * 0.32], [cos(a) * 0.4, 0.2, sin(a) * 0.4], [cos(a) * 0.26, 0.44, sin(a) * 0.26]], 0.05, 4), p.T, sx + 0.02, sy + 0.68, -0.08); }   // braziers
-        b.a(plate([[-0.12, 0], [0.14, 0], [0.2, -0.8], [0, -1.5], [-0.12, -0.8]], 0.07, 0.03), p.S, tw * 0.36, 0.02, -d - 0.12, 0.6, 0.25, 0.22);   // hip blades
-      });
-    },
-    cape: { w0: 0.42, w1: 0.58, h: 1.3, folds: 3, torn: 0.5, y: 0.8, z: -0.8 } },
-  // Void seer: a tall split mitre over a blank lens-studded face, brass astrolabe on the back, long skirt plates.
-  oracle: { L1: 1.22, L2: 1.4, hip: 0.76, w: 0.64, splay: 0.13, lead: 0.28, lean: 0.03, tw: 2.05, th: 1.62, td: 1.5, hw: 0.34, arm: 0.3, ws: 1.15, core: 1,
-    torso(b, p, P) {
-      const { tw, th, td } = P, d = td / 2; body(b, p, P, { vents: 0, pec: p.M, low: p.T }); pack(b, p, P, { w: 0.56, d: 0.34 }); reactor(b, p, P, 1.05);
-      const h = helm(b, p, P, { y: 0.38, noEye: 1, brow: p.M, jaw: p.A, cheek: p.M }), z = h.z + h.w + 0.06; for (const [x, y, r] of [[0, 0.03, 0.085], [0.17, 0.06, 0.05], [-0.17, 0.06, 0.05], [0.1, -0.12, 0.035], [-0.1, -0.12, 0.035]]) { b.g(ball(r, 7), p.e, x, h.y + y, z); b.a(ring(r * 1.25, 0.018, 9, 4), p.T, x, h.y + y, z + 0.02); }
-      b.both(() => b.a(plate([[-0.36, 0], [0.36, 0], [0.3, 0.6], [0.04, 1.12], [-0.3, 0.7]], 0.1, 0.04), p.M, 0.17, h.y + 0.24, h.z - 0.02, 0, -Q, -0.16)); b.a(pan(0.16, 0.24, 0.6, 0.05), p.T, 0, h.y + 0.56, h.z + 0.26, -0.18);   // split mitre
-      const cy = th * 0.95, cz = -d - 0.74; b.a(ring(1.2, 0.05, 32, 5), p.T, 0, cy, cz); b.a(ring(0.86, 0.035, 28, 5), p.S, 0, cy, cz - 0.04, 0.32, 0.2); b.a(drum(0.2, 0.3), p.I, 0, cy, cz + 0.06, Q); for (let i = 0; i < 12; i++) { const a = i / 12 * TAU; b.a(box(0.05, i % 3 ? 0.12 : 0.26, 0.05), p.T, cos(a) * 1.2, cy + sin(a) * 1.2, cz, 0, 0, a - Q); }
-      for (const a of [0.7, 2.44, -0.7, -2.44]) b.a(rod([cos(a) * 0.15, cy + sin(a) * 0.15, cz], [cos(a) * 1.2, cy + sin(a) * 1.2, cz], 0.028, 5), p.S); for (const [a, r] of [[1.1, 1.2], [2.9, 0.86], [-0.4, 0.86]]) b.g(ball(0.09, 7), p.g, cos(a) * r, cy + sin(a) * r, cz + 0.02);   // astrolabe
-      b.both(() => {
-        arm(b, p, P); const sx = tw / 2 + 0.36, sy = th * 0.95; pauldron(b, p, sx, sy, 0.86, 0.9, 1.16, { slope: 0.42, face: p.M, under: p.T });
-        b.a(plate([[-0.3, 0], [0.3, 0], [0.38, -1.0], [0, -1.35], [-0.38, -1.0]], 0.08, 0.03), p.M, 0.5, -0.02, d + 0.12, -0.26, 0.2); b.a(plate([[-0.14, -0.2], [0.14, -0.2], [0.17, -0.9], [0, -1.05], [-0.17, -0.9]], 0.05, 0.02), p.T, 0.5, 0, d + 0.2, -0.26, 0.2); b.a(plate([[-0.34, 0], [0.34, 0], [0.42, -1.05], [-0.42, -1.05]], 0.08, 0.03), p.A, tw * 0.44, -0.02, -d * 0.2, 0, Q, 0.2);
-      });
-    } },
 };
-// armoured core housing for the charged frames (the pulsing core mesh sits inside it)
-function reactor(b, p, P, k = 1) {
-  const z = P.td / 2 + 0.24, y = P.th * 0.52; b.a(lathe([[0.2 * k, -0.06, 1], [0.24 * k, 0.1, 1], [0.32 * k, 0.1, 1], [0.38 * k, -0.02, 0], [0.38 * k, -0.2, 0]], 8, 20), p.S, 0, y, z, Q); for (let i = 0; i < 4; i++) { const a = i / 4 * TAU + 0.785; b.a(box(0.13 * k, 0.2 * k, 0.12), p.T, cos(a) * 0.36 * k, y + sin(a) * 0.36 * k, z + 0.03, 0, 0, a - Q); } for (const i of [-1, 0, 1]) b.a(box(0.56 * k * (i ? 0.86 : 1), 0.045, 0.06), p.I, 0, y + i * 0.13 * k, z + 0.2 * k);
-}
-// ---- Bioids. A ribcage closed over a glowing womb with a creature curled inside: that is the pilot.
-function womb(b, p, x, y, z, r, k = 1) {
-  b.g(ball(r, 10), p.g, x, y, z); b.a(blob(r * 0.2, r * 0.18, r * 0.12, 0, 7), p.D, x - r * 0.08, y + r * 0.32, z + r * 0.92); b.a(meat([[r * 0.06, r * 0.22, r * 0.94, r * 0.07], [r * 0.3, -r * 0.1, r * 0.96, r * 0.11], [r * 0.12, -r * 0.42, r * 0.9, r * 0.1], [-r * 0.22, -r * 0.3, r * 0.94, r * 0.04]], 6), p.D, x, y, z);   // head and curled spine against the light
-  for (let i = 0; i < 4; i++) { const v = (0.62 - i * 0.42) * r * k; b.both(() => b.a(meat([[r * 1.12, v + r * 0.2, -r * 0.35, r * 0.13], [r * 0.98, v + r * 0.04, r * 0.66, r * 0.12], [r * 0.3, v - r * 0.14, r * 1.2, r * 0.05]], 6), p.B, x, y, z)); }
-}
-// shoulder, upper arm and forearm of a Bioid, ending at the weapon mount. k = bulk
-function fleshArm(b, p, P, k) {
-  const m = P.mount, w = P.tw / 2, th = P.th, r = P.arm * k; b.a(blob(r * 1.5, r * 1.45, r * 1.6, 0.06, 10), p.A, w * 1.0, th * 0.86, -0.02); b.a(meat([[w * 0.35, th * 0.72, P.td * 0.34, r * 0.8], [w * 0.7, th * 0.84, P.td * 0.27, r * 0.9], [w * 1.02, th * 0.88, 0.06, r * 0.6]], 8), p.A);
-  b.a(meat([[w * 1.04, th * 0.82, 0, r * 1.15], [m.x + 0.1, m.y + r * 1.3, -r * 1.4, r], [m.x + 0.03, m.y + 0.1, -r * 1.65, r * 0.75]], 9), p.M); b.a(meat([[m.x, m.y + 0.1, -r * 1.7, r * 0.75], [m.x + 0.04, m.y + 0.03, 0, r * 1.2], [m.x, m.y, m.z, r * 0.8]], 9), p.M); b.a(blob(r * 0.6, r * 0.66, r * 0.7, 0.03, 8), p.B, m.x + 0.05, m.y + 0.16, -r * 2.05);
-}
-Object.assign(SUITS, {
-  // Lean hunter: a long wedge skull slung low in front, back-swept spines, whip-thin limbs.
-  skitter: { flesh: 1, dig: 1, L1: 1.12, L2: 1.5, hip: 0.5, w: 0.4, splay: 0.12, lead: 0.36, lean: 0.24, tw: 1.3, th: 1.2, td: 1.2, hw: 0.28, arm: 0.22, ws: 0.95,
-    torso(b, p, P) {
-      const { tw, th, td } = P, w = tw / 2, d = td / 2, m = P.mount;
-      b.a(meat([[0, -0.45, -0.05, 0.3], [0, 0.1, -0.05, 0.36], [0, th * 0.6, 0, 0.62], [0, th * 0.98, 0.05, 0.42]], 10, 10), p.M); womb(b, p, 0, th * 0.47, d * 0.62, 0.36);
-      b.a(meat([[0, th * 0.85, 0, 0.3], [0, th * 1.12, 0.4, 0.24], [0, th * 1.08, 0.7, 0.2]], 8), p.M);
-      b.a(tube([[0, th * 1.2, 0.32, 0.12], [0, th * 1.2, 0.55, 0.3], [0, th * 1.1, 0.95, 0.24], [0, th * 0.98, 1.4, 0.07]], 8, 0.8), p.B); b.a(tube([[0, th * 1.0, 0.5, 0.14], [0, th * 0.88, 0.9, 0.13], [0, th * 0.86, 1.28, 0.04]], 7, 0.9), p.A);
-      b.both(() => {
-        b.g(blob(0.05, 0.035, 0.12, 0, 6), p.e, 0.215, th * 1.17, 0.78); b.a(horn([[0.14, th * 1.24, 0.45], [0.36, th * 1.52, 0], [0.32, th * 1.62, -0.6]], 0.1), p.B);
-        for (let i = 0; i < 4; i++) b.a(horn([[0.06, 0, 0], [0.09, -0.06, 0.05], [0.07, -0.18, 0.05]], 0.035, 4), p.B, 0.04 + i * 0.03, th * (0.96 + i * 0.012), 1.24 - i * 0.12);
-        b.a(blob(0.34, 0.36, 0.38, 0.04), p.A, w * 0.98, th * 0.86, -0.02); b.a(meat([[w, th * 0.86, 0, 0.23], [m.x + 0.08, m.y + 0.42, -0.42, 0.17], [m.x + 0.02, m.y + 0.1, -0.5, 0.14]], 8), p.M); b.a(meat([[m.x, m.y + 0.08, -0.52, 0.15], [m.x, m.y + 0.02, -0.05, 0.22], [m.x, m.y, m.z, 0.15]], 8), p.M);
-        b.a(horn([[m.x + 0.05, m.y + 0.16, -0.4], [m.x + 0.1, m.y + 0.45, -0.75], [m.x + 0.05, m.y + 0.95, -0.95]], 0.1), p.B); b.a(meat([[0.32, th * 0.7, d * 0.5, 0.2], [0.6, th * 0.86, d * 0.35, 0.2], [w * 1.05, th * 0.86, 0.05, 0.1]], 7), p.A);
-      });
-      for (let i = 0; i < 5 + (p.r > 2 ? 2 : 0); i++) { const y = th * (1.08 - i * 0.2), k = 0.62 - abs(i - 1) * 0.1 + p.r * 0.04; b.a(horn([[0, y, -0.32], [0, y + k * 0.4, -0.32 - k * 0.7], [0, y + k * 0.6, -0.32 - k * 1.5]], 0.11), p.B); if (p.r) b.g(ball(0.055, 6), p.l, 0, y - 0.1, -0.5 + i * 0.03); }
-      b.a(meat([[0, -0.3, -0.2, 0.24], [0, -0.55, -1.0, 0.16], [0, -0.2, -1.7, 0.09], [0, 0.35, -2.2, 0.02]], 7, 10), p.M);
-    } },
-  // Walking landslide: hunched mountain of back muscle, a small armoured head sunk between the shoulders, bone plates grown like shingles.
-  behemoth: { flesh: 1, L1: 1.0, L2: 1.14, hip: 0.98, w: 0.8, splay: 0.19, lead: 0.26, lean: 0.13, tw: 2.7, th: 1.8, td: 2.0, hw: 0.4, arm: 0.46, ws: 1.3,
-    torso(b, p, P) {
-      const { tw, th, td } = P, w = tw / 2, d = td / 2, m = P.mount;
-      b.a(meat([[0, -0.5, 0, 0.85], [0, 0.25, 0.1, 1.12], [0, th * 0.62, -0.05, 1.3], [0, th * 1.05, -0.25, 0.8]], 12, 10), p.M); b.a(blob(w * 0.98, th * 0.42, d * 0.8, 0.09, 12), p.M, 0, th * 0.98, -d * 0.45);
-      womb(b, p, 0, th * 0.36, d * 0.98, 0.6);
-      b.a(blob(0.42, 0.36, 0.48, 0.03), p.M, 0, th * 0.98, d * 0.86); b.a(hull([[-0.12, 0.3, 0.2, 0.3, 0.3], [0.1, 0.44, 0.3, 0.16, 0.3, 0.06], [0.36, 0.3, 0.26, -0.02, 0.3]]), p.B, 0, th * 1.0, d * 0.98); b.a(hull([[-0.3, 0.2, 0.18, 0.12, 0.3, 0.05], [-0.1, 0.36, 0.26, 0.04, 0.3, 0.05]]), p.A, 0, th * 0.93, d * 1.08);
-      b.both(() => {
-        b.g(blob(0.09, 0.045, 0.06, 0, 6), p.e, 0.2, th * 1.0 + 0.02, d + 0.42); b.a(horn([[0.24, th * 0.82, d + 0.32], [0.42, th * 0.84, d + 0.62], [0.3, th * 1.08, d + 0.82]], 0.09), p.B); b.a(horn([[0.36, th * 1.12, d * 0.8], [0.8, th * 1.2, d * 0.9], [0.86, th * 1.5, d * 1.15]], 0.17, 7), p.B);
-        b.a(blob(0.78, 0.72, 0.8, 0.07, 11), p.A, w * 0.98, th * 0.86, -0.05); b.a(meat([[0.35, th * 0.72, d * 0.72, 0.36], [0.85, th * 0.82, d * 0.6, 0.42], [w, th * 0.9, 0.1, 0.3]], 8), p.A);
-        b.a(meat([[w * 1.05, th * 0.8, 0, 0.56], [m.x + 0.12, m.y + 0.6, -0.6, 0.48], [m.x + 0.04, m.y + 0.1, -0.7, 0.36]], 10), p.M); b.a(meat([[m.x, m.y + 0.1, -0.72, 0.36], [m.x + 0.06, m.y + 0.04, 0.05, 0.6], [m.x, m.y, m.z, 0.4]], 10), p.M); b.a(blob(0.3, 0.32, 0.34, 0.03, 8), p.B, m.x + 0.06, m.y + 0.2, -0.96);
-        for (let i = 0; i < 3; i++) { b.a(pan(1.05 - i * 0.14, 0.82 - i * 0.14, 0.62, 0.17, 0.12), i === 1 && p.R ? p.R : p.B, w * 1.0 + 0.36 + i * 0.12, th * 1.22 - i * 0.36, -0.06, 0, Q, 0.72 - i * 0.26); b.a(pan(0.5, 0.36, 0.42, 0.12, 0.09), p.B, m.x + 0.6, m.y + 0.08, -0.32 + i * 0.36, 0, Q, 0); }
-        for (let i = 0; i < 2 + (p.r > 2 ? 1 : 0); i++) b.a(horn([[0.5 + i * 0.4, th * 1.3 - i * 0.12, -d * 0.7], [0.62 + i * 0.5, th * 1.75 - i * 0.16, -d * 1.15], [0.6 + i * 0.52, th * 1.95 - i * 0.2, -d * 1.65]], 0.2 - i * 0.03, 7), p.B);
-        for (const [y, z, r] of [[1.25, -0.5, 0.15], [1.0, -1.35, 0.18], [0.62, -1.4, 0.13]]) b.g(ball(r, 8), p.r ? p.l : p.g, 0.42, th * y, d * z);
-      });
-      for (let i = 0; i < 4; i++) b.a(pan(0.62 - i * 0.08, 0.46 - i * 0.06, 0.5, 0.2, 0.12), p.B, 0, th * (1.32 - i * 0.3), -d * (0.72 + sin(i * 0.8) * 0.62), -1.1 + i * 0.42, Math.PI);
-    } },
-  // Reaper: a hammer-headed mantis. Broad eyeless crest with eyes at the ends, a fan of scythes grown out of the back.
-  harrow: { flesh: 1, dig: 1, L1: 1.14, L2: 1.52, hip: 0.72, w: 0.56, splay: 0.15, lead: 0.36, lean: 0.2, tw: 1.85, th: 1.42, td: 1.5, hw: 0.34, arm: 0.31, ws: 1.15,
-    torso(b, p, P) {
-      const { tw, th, td } = P, w = tw / 2, d = td / 2;
-      b.a(meat([[0, -0.45, -0.05, 0.42], [0, 0.1, -0.1, 0.5], [0, th * 0.6, 0, 0.84], [0, th * 0.98, -0.02, 0.56]], 11, 10), p.M); womb(b, p, 0, th * 0.44, d * 0.68, 0.44);
-      b.a(meat([[0, th * 0.9, 0, 0.42], [0, th * 1.16, 0.45, 0.3], [0, th * 1.1, 0.75, 0.26]], 8), p.M);
-      b.a(tube([[-0.92, th * 1.2, 0.72, 0.05], [-0.7, th * 1.17, 0.84, 0.2], [0, th * 1.13, 0.98, 0.32], [0.7, th * 1.17, 0.84, 0.2], [0.92, th * 1.2, 0.72, 0.05]], 8, 0.8), p.B); b.a(tube([[0, th * 1.05, 0.8, 0.24], [0, th * 0.93, 1.2, 0.15], [0, th * 0.86, 1.48, 0.03]], 7), p.A);
-      b.both(() => {
-        b.g(blob(0.08, 0.07, 0.1, 0, 7), p.e, 0.68, th * 1.16, 1.0); b.a(horn([[0.14, th * 0.95, 1.18], [0.26, th * 0.82, 1.42], [0.08, th * 0.72, 1.52]], 0.07, 5), p.B);
-        fleshArm(b, p, P, 0.85); b.a(horn([[P.mount.x + 0.08, P.mount.y + 0.3, -0.5], [P.mount.x + 0.2, P.mount.y + 0.9, -0.95], [P.mount.x + 0.08, P.mount.y + 1.7, -0.9]], 0.16), p.B);
-        for (let i = 0; i < 3; i++) { const k = 1 - i * 0.16; b.a(plate([[0, 0], [0.24, 0.04], [0.34, 0.9], [0.05, 1.75], [-0.75, 2.2], [-0.2, 1.5], [0, 0.8]].map(q => [q[0] * k, q[1] * k]), 0.1, 0.045), i === 1 && p.R ? p.R : p.B, 0.24 + i * 0.26, th * (1.0 - i * 0.2), -d * 0.75, -0.25, -Q - 0.1, -0.35 - i * 0.42); }   // scythe fan
-      });
-      b.a(meat([[0, -0.3, -0.2, 0.32], [0, -0.5, -1.0, 0.18], [0, 0, -1.7, 0.03]], 7, 8), p.M); if (p.r) for (let i = 0; i < 3; i++) b.g(ball(0.07, 6), p.l, 0, th * (1.0 - i * 0.24), -d * 0.98);
-    } },
-  // Blightcaster: a bloated toad of a body, wide wet mouth, clustered acid bladders lit from inside.
-  vitriol: { flesh: 1, L1: 1.02, L2: 1.2, hip: 0.86, w: 0.68, splay: 0.2, lead: 0.26, lean: 0.1, tw: 2.15, th: 1.5, td: 1.85, hw: 0.4, arm: 0.35, ws: 1.2,
-    torso(b, p, P) {
-      const { tw, th, td } = P, w = tw / 2, d = td / 2;
-      b.a(meat([[0, -0.5, 0, 0.7], [0, 0.2, 0.12, 1.0], [0, th * 0.65, 0, 1.02], [0, th * 1.05, -0.1, 0.62]], 12, 10), p.M); womb(b, p, 0, th * 0.24, d * 1.0, 0.5, 0.9);
-      b.a(blob(0.78, 0.34, 0.66, 0.05, 11), p.M, 0, th * 0.98, d * 0.72); b.a(blob(0.72, 0.2, 0.6, 0.04, 10), p.A, 0, th * 0.76, d * 0.8); b.g(blob(0.62, 0.07, 0.5, 0, 9), p.g, 0, th * 0.86, d * 0.84);   // lit maw
-      for (let i = 0; i < 9; i++) { const a = (i / 8 - 0.5) * 2.3; for (const s of [1, -1]) b.a(horn([[0, 0, 0], [0, -s * 0.08, 0.03], [0, -s * 0.19, 0.01]], 0.045, 4), p.B, sin(a) * 0.68, th * 0.86 + s * 0.12, d * 0.76 + cos(a) * 0.6); }
-      b.both(() => {
-        b.a(blob(0.2, 0.2, 0.2, 0.03, 8), p.M, 0.46, th * 1.2, d * 0.82); b.g(ball(0.11, 8), p.e, 0.5, th * 1.22, d * 0.98); fleshArm(b, p, P, 1.05);
-        for (const [x, y, z, r] of [[0.52, 1.12, -0.62, 0.42], [0.95, 0.86, -0.7, 0.34], [0.42, 0.62, -1.12, 0.38], [0.98, 1.2, -0.18, 0.24], [0.88, 0.42, -0.86, 0.24]]) { b.g(ball(r, 9), 0x587420, x, th * y, d * z); b.g(blob(r * 0.5, r * 0.36, r * 0.5, 0.05, 8), p.g, x, th * y - r * 0.36, d * z - r * 0.52); b.a(ring(r * 1.01, r * 0.16, 12, 5), p.I, x, th * y, d * z, 0.5, 0.4); b.a(ring(r * 1.01, r * 0.12, 12, 5), p.M, x, th * y, d * z, -0.6, 1.5); }   // bladders in sinew nets
-        b.a(meat([[0.3, th * 0.2, -d * 0.7, 0.14], [0.85, th * 0.55, -d * 0.95, 0.12], [P.mount.x, P.mount.y + 0.3, -0.6, 0.09]], 6), p.A); if (p.r) b.g(ball(0.08, 6), p.l, w * 1.1, th * 1.1, 0.35);
-        for (let i = 0; i < 2; i++) b.a(pan(0.55, 0.4, 0.44, 0.14, 0.1), i && p.R ? p.R : p.B, w * 1.12 + i * 0.14, th * 1.02 - i * 0.34, 0.1, 0, Q, 0.6 - i * 0.24);
-      });
-      for (let i = 0; i < 3; i++) b.a(lathe([[0.12, 0, 0], [0.2, 0.18, 0], [0.13, 0.36, 1], [0.08, 0.36, 2], [0, 0.2, 2]], 8), p.I, (i - 1) * 0.3, th * 1.18, -d * 0.35 - (i === 1 ? 0.2 : 0), -0.3);   // spore chimneys
-    } },
-  // Ram: everything behind the horns. Head carried low under a bone boss, a wall of neck, lean hips.
-  gorehorn: { flesh: 1, L1: 1.1, L2: 1.24, hip: 0.9, w: 0.78, splay: 0.17, lead: 0.34, lean: 0.24, tw: 2.65, th: 1.65, td: 2.0, hw: 0.42, arm: 0.44, ws: 1.25,
-    torso(b, p, P) {
-      const { tw, th, td } = P, w = tw / 2, d = td / 2, m = P.mount;
-      b.a(meat([[0, -0.5, -0.1, 0.72], [0, 0.2, -0.05, 0.9], [0, th * 0.65, 0, 1.18], [0, th * 1.05, 0.05, 0.9]], 12, 10), p.M); b.a(blob(w * 0.86, th * 0.46, d * 0.9, 0.08, 12), p.A, 0, th * 1.08, -d * 0.12); womb(b, p, 0, th * 0.26, d * 0.86, 0.46);
-      b.a(meat([[0, th * 1.0, 0.2, 0.85], [0, th * 0.92, 0.95, 0.62], [0, th * 0.76, 1.42, 0.42]], 10), p.M); b.a(along([[0, 0.36, 0.34, 0, 0.35], [0.45, 0.3, 0.27, 0, 0.35], [0.8, 0.22, 0.2, 0, 0.35]]), p.A, 0, th * 0.7, 1.35, Q + 0.35);
-      b.a(hull([[-0.34, 0.24, 0.12, 0.16, 0.3, 0.05], [0, 0.58, 0.2, 0.04, 0.3, 0.1], [0.3, 0.62, 0.22, -0.14, 0.3, 0.1], [0.5, 0.34, 0.14, -0.3, 0.3]]), p.B, 0, th * 0.86, 1.66, -0.35);   // bone boss
-      b.both(() => {
-        b.a(horn([[0.42, th * 0.98, 1.5], [1.2, th * 1.06, 1.45], [1.45, th * 0.96, 2.2], [1.05, th * 1.12, 3.0]], 0.27, 9), p.B); b.a(horn([[0.24, th * 0.62, 1.8], [0.5, th * 0.56, 2.15], [0.4, th * 0.78, 2.5]], 0.11, 6), p.B);
-        b.g(blob(0.07, 0.05, 0.09, 0, 6), p.e, 0.37, th * 0.77, 1.8); for (let i = 0; i < 2; i++) b.a(ring(0.27 - i * 0.03, 0.045, 10, 5), p.I, 0.86 + i * 0.28, th * (1.02 + i * 0.01), 1.46 + i * 0.04, 0, Q);
-        fleshArm(b, p, P, 1.2); for (let i = 0; i < 4; i++) b.a(horn([[w * 0.75 + i * 0.12, th * (1.3 - i * 0.16), 0.2 - i * 0.25], [w * 1.0 + i * 0.14, th * (1.56 - i * 0.16), -0.15 - i * 0.3], [w * 1.06 + i * 0.16, th * (1.66 - i * 0.14), -0.6 - i * 0.32]], 0.15, 6), p.B);
-        b.a(pan(0.9, 0.7, 0.6, 0.18, 0.12), p.R || p.B, w * 1.32, th * 0.8, 0, 0, Q, 0.18); if (p.r) b.g(ball(0.09, 6), p.l, w * 1.1, th * 0.9, 0.6);
-      });
-      for (let i = 0; i < 5; i++) b.a(horn([[0, th * (1.46 - i * 0.2), 0.1 - i * 0.34], [0, th * (1.74 - i * 0.2), -0.2 - i * 0.36], [0, th * (1.84 - i * 0.22), -0.62 - i * 0.36]], 0.16, 6), p.B);
-      b.a(meat([[0, -0.3, -0.4, 0.34], [0, -0.35, -1.2, 0.18], [0, -0.7, -1.8, 0.07]], 7, 8), p.M);
-    } },
-  // Brood mother: narrow waist, a high fan of bone behind a small crowned face, and a hanging clutch of lit egg sacs.
-  matriarch: { flesh: 1, L1: 1.16, L2: 1.3, hip: 0.96, w: 0.74, splay: 0.18, lead: 0.24, lean: 0.05, tw: 2.35, th: 1.9, td: 1.8, hw: 0.36, arm: 0.38, ws: 1.25,
-    torso(b, p, P) {
-      const { tw, th, td } = P, w = tw / 2, d = td / 2;
-      b.a(meat([[0, -0.5, 0, 0.8], [0, 0.15, 0, 0.72], [0, th * 0.55, 0, 0.98], [0, th * 0.95, -0.05, 0.62]], 12, 10), p.M); womb(b, p, 0, th * 0.4, d * 0.78, 0.56, 1.05);
-      b.a(meat([[0, th * 0.9, 0, 0.42], [0, th * 1.12, 0.22, 0.28], [0, th * 1.2, 0.4, 0.24]], 9), p.M); b.a(blob(0.29, 0.36, 0.3, 0.02, 9), p.B, 0, th * 1.22, 0.5); b.a(meat([[0, th * 1.13, 0.64, 0.17], [0, th * 1.02, 0.78, 0.05]], 6, 4), p.A);
-      for (const [x, y, r] of [[0.13, 1.23, 0.055], [0.2, 1.29, 0.038], [0.08, 1.31, 0.032]]) b.both(() => b.g(ball(r, 6), p.e, x, th * y, 0.76));
-      for (let i = 0; i < 7; i++) { const a = (i - 3) * 0.36, L = 1.35 - abs(i - 3) * 0.12, dx = sin(a), dy = cos(a); b.a(horn([[dx * 0.2, th * 1.2 + dy * 0.2, 0.25], [dx * L * 0.7, th * 1.2 + dy * L * 0.7, -0.05], [dx * L * 1.1, th * 1.2 + dy * L * 1.1, 0.12]], 0.12, 6), p.B); if (i < 6) { const q = a + 0.18; b.a(plate([[-0.02, 0.2], [0.02, 0.2], [0.16, L * 0.66], [-0.16, L * 0.66]], 0.035, 0.01), p.R || p.A, 0, th * 1.2, 0.08, -0.1, 0, -q); } }   // crown fan
-      b.both(() => {
-        fleshArm(b, p, P, 1.0); for (let i = 0; i < 3; i++) b.a(pan(0.8 - i * 0.12, 0.6 - i * 0.1, 0.5, 0.18, 0.1), p.B, w * 1.12 + i * 0.12, th * 0.98 - i * 0.28, 0, 0, Q, 0.7 - i * 0.24);
-        for (const [x, y, z, r] of [[0.36, 0.72, -1.15, 0.42], [0.78, 0.42, -1.0, 0.36], [0.34, 0.2, -1.4, 0.46], [0.74, 0.02, -1.05, 0.3], [0.26, -0.2, -1.15, 0.32]]) { b.a(blob(r, r * 1.15, r, 0.05, 9), p.A, x, th * y, d * z); b.g(blob(r * 0.62, r * 0.72, r * 0.4, 0.04, 8), 0xb04a72, x + r * 0.1, th * y - r * 0.1, d * z - r * 0.72); b.a(meat([[r * 0.22, r * 0.3, 0, r * 0.12], [r * 0.4, -r * 0.12, -r * 0.02, r * 0.1], [r * 0.1, -r * 0.5, 0, r * 0.07], [-r * 0.2, -r * 0.34, 0, r * 0.03]], 5, 6), p.D, x, th * y, d * z - r * 1.08); b.both(() => b.a(meat([[r * 0.66, r * 0.8, -r * 0.4, r * 0.06], [r * 0.6, 0, -r * 0.98, r * 0.07], [r * 0.3, -r * 0.8, -r * 0.74, r * 0.05]], 5, 5), p.M, x, th * y, d * z)); b.a(ring(r * 1.06, r * 0.14, 12, 5), p.M, x, th * y, d * z, Q, 0.3); b.a(meat([[x * 0.5, th * y + r, -d * 0.6, 0.12], [x, th * y + r * 1.3, d * z, 0.1], [x, th * y + r * 0.85, d * z, 0.16]], 6, 5), p.A); }   // egg clutch
-        b.a(meat([[0.4, th * 0.3, d * 0.4, 0.13], [0.95, th * 0.2, d * 0.95, 0.1], [0.7, th * 0.42, d * 1.35, 0.04]], 6), p.A); b.a(horn([[0.7, th * 0.42, d * 1.33], [0.6, th * 0.5, d * 1.5], [0.46, th * 0.44, d * 1.62]], 0.06, 5), p.B); if (p.r) b.g(ball(0.08, 6), p.l, w * 1.08, th * 1.06, 0.3);
-      });
-    } },
-});
 for (const k in SUITS) { const P = SUITS[k]; P.A = P.w * 0.6; P.H = P.A + (P.L1 + P.L2) * 0.925 * cos(P.splay); P.mount = { x: P.tw / 2 + P.arm * 1.45, y: P.th * 0.12, z: P.arm * 1.9 + 0.15 }; }
 const cloth = (w0, w1, h, folds, torn) => shell((u, v) => { const s = u * 2 - 1, j = abs(sin(u * 23.1) * 0.6 + sin(u * 51.7) * 0.4); return [s * (w0 + (w1 - w0) * v), -v * h * (1 - torn * j), -0.25 * v * v + sin(u * Math.PI * folds) * 0.09 * (0.3 + v)]; }, 14, 5, 0.03, 0, { sides: 'b', c: [0, -h / 2, 4], deg: 50 });
 
+const ASC = new Set(['tempest', 'veil', 'nova', 'wisp', 'cinder', 'oracle']);
 export function buildSuit(id, ch, isAlly, wl) {
+  if (ch.faction === 'mutant') return buildCreature(id, ch, isAlly, wl, weaponModel, materials);
+  if (ch.noPlating) return buildAscended(id, ch, isAlly, wl, weaponModel, materials);
   if (!SUITS[id]) id = 'bulwark'; const base = id, rar = rarOf(ch.rarity), P = SUITS[id], p = palFor(id, rar); id = vid(id, rar); const M = materials(ch), { tw, th, td, H } = P;
   const root = new THREE.Group(), legsG = new THREE.Group(), torso = new THREE.Group(); torso.position.y = H + 0.5; torso.rotation.order = 'YXZ'; root.add(legsG, torso);
   let ringM = null; if (isAlly) { ringM = new THREE.Mesh(new THREE.RingGeometry(1.7, 2.1, 20).rotateX(-Q), new THREE.MeshBasicMaterial({ color: ch.accent, transparent: true, opacity: 0.7, depthWrite: false })); ringM.position.y = 0.08; root.add(ringM); }
@@ -541,6 +340,8 @@ export function buildSuit(id, ch, isAlly, wl) {
 }
 // a fallen suit: the real torso toppled and charred, one leg standing
 export function buildSuitWreck(id, scale, rarity) {
+  if (PAL[id] && PAL[id].flesh) return buildCreatureWreck(id, scale);
+  if (ASC.has(id)) return buildAscendedWreck(id, scale);
   const g = new THREE.Group(), mat = patchArmorMat(new THREE.MeshLambertMaterial({ color: 0x3a3532, vertexColors: true, map: getTex((SUITS[id] || SUITS.bulwark).flesh ? 'hide' : 'steel') })), P = SUITS[id] || SUITS.bulwark;
   const put = (k, x, y, z, rx, ry, rz) => { const r = GEO.get(vid(id, rarOf(rarity)) + k) || GEO.get(id + k); if (r && r.armor) { const m = new THREE.Mesh(r.armor, mat); m.position.set(x, y, z); m.rotation.set(rx, ry, rz); g.add(m); } };
   put('torso', 0, 0.55, 0.3, 1.05, 0.2, 0.35); put('knee1', 1.1, P.L2 + 0.2, -0.7, 0.1, 0.4, -0.12); put('hip-1', -1.2, 0.5, -0.5, 1.3, 0.8, 0); put('foot-1', -1.7, 0.3, 0.8, 0.3, 1.2, 0.5);
@@ -562,6 +363,7 @@ const uniformDust = (mat, u) => {
 };
 // -> { root, model, active, setActive(on), update(dt), dispose() }. Origin on the floor; turn root.rotation.y to face it. Parts are the baked ones the real mech uses.
 export function buildPortMech(cid, ch) {
+  if (ch.faction === 'mutant' || ch.noPlating) return buildCreaturePort(buildSuit(cid, ch, false));
   const m = buildSuit(cid, ch, false), { root, H } = m, u = { value: 1 }, G0 = m.mats.glow.color.clone(), L0 = m.mats.lit.color.clone(); uniformDust(m.mats.body, u);
   if (m.P.core) { let g = GEO.get('portcore'); if (!g) GEO.set('portcore', g = new THREE.SphereGeometry(0.21, 10, 8)); const c = new THREE.Mesh(g, m.mats.glow); c.position.set(0, m.th * 0.52, m.td / 2 + 0.2); m.torso.add(c); }
   let k = 0, t = 0, dirty = true;   // k: 0 dormant .. 1 awake

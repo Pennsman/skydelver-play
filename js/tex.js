@@ -165,9 +165,15 @@ function hideTex() {
   return toTexture(c, 4);
 }
 
+// SKIN: a height field for living things. R = height (pebbled scales, folds, pores), G = soft mottling
+function skinTex() {
+  const S = 256, v = voro(S, 22, 163), w = voro(S, 8, 165), n = fbm(S, 5, 4, 157), g = fbm(S, 40, 2, 159);
+  return field((i) => { const e = Math.min(1, v.ed[i] / 0.34), b = st(0, 0.16, w.ed[i] + (n[i] - 0.5) * 0.12); const h = 0.18 + 0.42 * Math.sqrt(e) + 0.24 * b + (n[i] - 0.5) * 0.35 + (g[i] - 0.5) * 0.18; return [h, 0.72 + (n[i] - 0.5) * 0.9 + (v.ci[i] - 0.5) * 0.16, h]; }, 4);
+}
+
 const cache = {};
 export function getTex(name) {
-  if (!cache[name]) cache[name] = ({ floor: floorTex, wall: wallTex, armor: armorTex, steel: steelTex, hide: hideTex,
+  if (!cache[name]) cache[name] = ({ floor: floorTex, wall: wallTex, armor: armorTex, steel: steelTex, hide: hideTex, skin: skinTex,
     sand: sandTex, rockF: () => rockTex(false), rockW: () => rockTex(true), slabF: () => slabTex(false), slabW: () => slabTex(true), iceF: () => iceTex(false), iceW: () => iceTex(true), hiveF: () => hiveTex(false), hiveW: () => hiveTex(true) })[name]();
   return cache[name];
 }

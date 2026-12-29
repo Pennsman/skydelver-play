@@ -6,7 +6,7 @@ export const FUEL_NEED = 3;          // fuel cells to jump to the next act
 export const EJECT_CHANCE = 0.10;    // chance to escape a destroyed mech (only with another mech waiting)
 export const ACT_DIFF = [[0, 50], [30, 70], [60, 100]];
 const ACT_COLS = [5, 6, 7];
-const ACT_LEN = [[5, 8], [7, 11], [10, 16]];   // areas (rooms) per map: first column .. boss
+const ACT_LEN = [[6, 9], [11, 16], [16, 23]];   // areas (rooms) per map: first column .. boss
 
 // env: look of an act. `fac` = enemy faction weights. `sites` = node names. world.js holds the matching geometry theme under the same id.
 export const ENVS = {
@@ -32,7 +32,20 @@ export const ACT_BOSSES = {
   hivelord: { id: 'hivelord', name: 'THE CARRION CARRIER', desc: 'Launches fliers without end.' },
   phantom:  { id: 'phantom', name: 'MIRAJ THE UNSEEN', desc: 'Teleports, splits into illusions, and flees twice before its last stand.' },
 };
-export const SITE_BOSSES = ['boss', 'titan'];   // optional bosses (Warden Prime, Mutant Titan)
+export const SITE_BOSSES = { machine: ['boss', 'martyr'], ascendant: ['archon'], bioid: ['broodmaw'], beast: ['titan', 'sandmaw'] };   // optional bosses, by who holds the site
+// each site is held by one faction; the world only decides how likely each one is
+export const FAC_NAME = { machine: ['Machines', '#e8a050'], ascendant: ['Ascendants', '#c89cff'], bioid: ['Bioids', '#ff9a78'], beast: ['Mutants', '#9fd47a'] };
+// deal owners across a whole act: neighbours on a route differ, and no faction holds much more than its share
+function dealFacs(env, nodes, r) {
+  const W = ENVS[env].fac, F = Object.keys(W), got = {}, from = {}; for (const f of F) got[f] = 0; for (const n of nodes) for (const id of n.next) (from[id] = from[id] || []).push(n);
+  const tot = F.reduce((a, f) => a + W[f] + 0.16, 0), N = nodes.length;
+  for (const n of nodes) {
+    const near = (from[n.id] || []).map(p => p.faction).concat(nodes.filter(m => m.faction && m.col === n.col).map(m => m.faction)); let t = 0;
+    const w = F.map(f => { const share = (W[f] + 0.16) / tot * N, v = Math.max(0.02, share - got[f]) * Math.pow(0.35, near.filter(x => x === f).length); t += v; return v; });
+    let q = r() * t; n.faction = F[0]; for (let i = 0; i < F.length; i++) if ((q -= w[i]) <= 0) { n.faction = F[i]; break; } got[n.faction]++;
+  }
+}
+function drawFac(env, r, not) { const W = ENVS[env].fac, k = Object.keys(W).filter(f => f !== not); let t = k.reduce((a, f) => a + W[f] + 0.12, 0) * r(); for (const f of k) if ((t -= W[f] + 0.12) <= 0) return f; return 'machine'; }
 
 const lerp = (a, b, k) => a + (b - a) * k;
 const shuffle = (a, r) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
@@ -59,6 +72,7 @@ function genAct(ai, envId, bossKind, r) {
     n.difficulty = Math.round(Math.max(dLo, Math.min(dHi - 4, lerp(dLo, dHi - 8, k) + (r() - 0.35) * 10)));
     n.length = Math.round(Math.max(lLo, Math.min(lHi, lerp(lLo, lHi - 1, k) + (r() - 0.5) * 3)));
   });
+  dealFacs(envId, nodes, r);
   // features: at most 2 per node, never store+garage-only clutter on the first column's danger
   const give = (f, count, ok = () => true) => { for (const n of shuffle(nodes.slice(), r)) { if (count <= 0) break; if (n.features.length < 2 && !n.features.includes(f) && ok(n)) { n.features.push(f); count--; } } };
   if (ai < 2) give('fuel', 4 + ai);
@@ -77,23 +91,48 @@ function genAct(ai, envId, bossKind, r) {
       if (n.features.length >= 2) n.features.pop(); n.features.push('fuel');
     }
   }
-  for (const n of nodes) if (n.features.includes('boss')) { n.boss = SITE_BOSSES[Math.floor(r() * SITE_BOSSES.length)]; n.difficulty = Math.min(dHi, n.difficulty + 8); }
-  const boss = { id: `a${ai}boss`, col: cols, lane: 1.5, x: (cols + 0.5) / (cols + 1), y: 0.5, next: [], features: ai < 2 ? ['boss', 'fuel'] : ['boss'], boss: bossKind, actBoss: true, name: ACT_BOSSES[bossKind].name, difficulty: dHi, length: Math.max(7, lHi) };
+  for (const n of nodes) if (n.features.includes('boss')) { { const L = SITE_BOSSES[n.faction]; n.boss = L[Math.floor(r() * L.length)]; } n.difficulty = Math.min(dHi, n.difficulty + 8); }
+  const boss = { id: `a${ai}boss`, col: cols, lane: 1.5, x: (cols + 0.5) / (cols + 1), y: 0.5, next: [], features: ai < 2 ? ['boss', 'fuel'] : ['boss'], boss: bossKind, actBoss: true, name: ACT_BOSSES[bossKind].name, difficulty: ai ? dHi : 42, length: Math.max(7, lHi), faction: bossKind === 'phantom' ? 'ascendant' : 'machine' };
   for (const n of nodes) if (n.col === cols - 1) n.next = [boss.id];
   nodes.push(boss);
   for (const n of nodes) {
     n.seed = Math.floor(r() * 1e9); n.done = false;
     const fights = Math.max(2, Math.round(n.length * 0.55));
-    n.mechs = Math.max(6, Math.round(fights * (3 + n.difficulty * 0.07) * (0.8 + r() * 0.45) * (n.features.includes('depot') ? 1.2 : 1)));
+    n.mechs = Math.max(6, Math.round(fights * (3 + n.difficulty * 0.058) * (0.8 + r() * 0.45) * (n.features.includes('depot') ? 1.2 : 1)));
   }
   return { env: envId, name: env.name, kind: env.kind, nodes };
 }
 
+// what kind of force holds a site: w = favoured units, md = difficulty it needs, n = head count factor. Worked out from the node's seed, so old saves have them too
+export const FORCES = {
+  machine: [{ name: 'Swarm', md: 0, n: 1.3, w: ['drone', 'scout', 'charger'] }, { name: 'Assault company', md: 0, w: ['trooper', 'heavy', 'spitter', 'aegis'] }, { name: 'Gun line', md: 14, w: ['turret', 'gatling', 'battery', 'lancer', 'mortar', 'sniper', 'artillery'] }, { name: 'Armor column', md: 18, w: ['siegetank', 'carrier', 'scout', 'flamer', 'furnace'] }],
+  ascendant: [{ name: 'Acolyte choir', md: 0, n: 1.25, w: ['acolyte', 'asc_tempest', 'seer'] }, { name: 'Stone guard', md: 20, w: ['sentinel', 'prism'] }, { name: 'Veiled hunters', md: 16, w: ['asc_veil', 'asc_nova'] }],
+  bioid: [{ name: 'Crawler tide', md: 0, n: 1.35, w: ['bio_crawler', 'bio_bloater'] }, { name: 'Ambush brood', md: 16, w: ['bio_burrower', 'bio_stalker'] }, { name: 'War brood', md: 24, w: ['bio_hulk', 'bio_wasp', 'bio_spiner'] }],
+  beast: [{ name: 'Hunting pack', md: 0, n: 1.2, w: ['ravager'] }, { name: 'Bone cult', md: 14, w: ['bonecaster', 'gorger'] }, { name: 'Stampede', md: 24, w: ['brute', 'ravager'] }],
+};
+export function forceOf(n) { if (!n.faction || n.actBoss) return null; const L = FORCES[n.faction].filter(f => f.md <= n.difficulty); return L[((n.seed >>> 4) % (L.length * 4 + 1)) >> 2] || null; }
+export const mechsOf = (n) => { const f = forceOf(n); return Math.round(n.mechs * (f ? f.n || 0.88 : 1)); };
+
+// conditions: something extra going on at about a third of the sites. Also worked out from the seed
+export const CONDITIONS = {
+  meteors:  { id: 'meteors', name: 'Meteor shower', desc: 'Rocks fall near you. They hit foes too', ic: 'meteor' },
+  ionstorm: { id: 'ionstorm', name: 'Ion storm', desc: 'Lightning strikes around you', ic: 'stormbolt' },
+  spores:   { id: 'spores', name: 'Spore bloom', desc: 'Acid bursts from the ground', ic: 'sporepod' },
+  blackout: { id: 'blackout', name: 'Blackout', desc: 'The lights are out', ic: 'power' },
+};
+const COND_AT = { dune: ['ionstorm', 'blackout'], station: ['blackout', 'blackout', 'ionstorm'], asteroid: ['meteors'], moons: ['meteors', 'ionstorm'], ice: ['ionstorm', 'blackout'], hive: ['spores'] };
+export function condOf(n, env) { if (n.actBoss || n.difficulty < 10) return null; const q = (n.seed >>> 9) % 100, L = COND_AT[env]; return q < 34 && L ? CONDITIONS[L[q % L.length]] : null; }
+
 export function newCampaign(seed = Math.floor(Math.random() * 1e9)) {
   const r = makeRng(seed), envs = shuffle(Object.keys(ENVS), r), bosses = shuffle(Object.keys(ACT_BOSSES), r);
-  return { v: 1, seed, act: 0, fuel: 0, pos: null, acts: [0, 1, 2].map(i => genAct(i, envs[i], bosses[i], r)), stock: {}, lost: 0, won: false };
+  return { v: 2, seed, act: 0, fuel: 0, pos: null, acts: [0, 1, 2].map(i => genAct(i, envs[i], bosses[i], r)), stock: {}, lost: 0, won: false };
 }
-export const curAct = (c) => c.acts[c.act];
+export const curAct = (c) => { if ((c.v | 0) < 2) modernize(c); return c.acts[c.act]; };
+// runs started before sites had owners: give every unfinished site one, and its new size
+function modernize(c) {
+  c.v = 2; const r = makeRng(c.seed + 77);
+  c.acts.forEach((A, ai) => { let last = null; for (const n of A.nodes) { if (n.actBoss) { n.faction = n.boss === 'phantom' ? 'ascendant' : 'machine'; } else { n.faction = drawFac(A.env, r, last); last = n.faction; if (n.boss) { const L = SITE_BOSSES[n.faction]; n.boss = L[Math.floor(r() * L.length)]; } } if (!n.done) { const l = n.length; n.length += [1, 4, 6][ai]; n.mechs = Math.round(n.mechs * n.length / l); } } });
+}
 export const nodeById = (c, id) => curAct(c).nodes.find(n => n.id === id) || null;
 // nodes the player may travel to now
 export function reachable(c) {
@@ -116,8 +155,11 @@ export const lootTierOf = (n) => 1 + Math.round(n.difficulty / 16);
 // what world.js / main.js need to build the map of a node
 export function missionFor(c, id) {
   const n = nodeById(c, id), A = curAct(c), env = ENVS[A.env]; if (!n) return null;
-  return { mission: true, id: n.id, name: n.name, kind: env.kind, env: env.id, fac: env.fac, act: c.act, length: n.length, mechs: n.mechs, difficulty: n.difficulty, features: n.features.slice(), boss: n.boss || null, actBoss: !!n.actBoss, seed: n.seed, lootTierBase: lootTierOf(n) };
+  return { mission: true, id: n.id, name: n.name, kind: env.kind, env: env.id, faction: n.faction || 'machine', fac: facMix(n.faction || 'machine', env.fac), act: c.act, length: n.length, mechs: mechsOf(n), force: forceOf(n), cond: condOf(n, A.env), difficulty: n.difficulty, features: n.features.slice(), boss: n.boss || null, actBoss: !!n.actBoss, seed: n.seed, lootTierBase: lootTierOf(n) };
 }
+
+// mostly one faction per site, with the odd stray from whoever else lives on this world
+function facMix(f, W) { const out = { machine: 0, beast: 0, bioid: 0, ascendant: 0 }; let t = 0; for (const k in W) if (k !== f) t += W[k]; for (const k in W) out[k] = k === f ? 0.9 : 0.1 * W[k] / t; return out; }
 
 // ---- mechs as loot
 const PORT_ODDS = [[60, 30, 9, 1, 0], [32, 38, 22, 7, 1], [12, 32, 34, 17, 5]];

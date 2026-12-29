@@ -97,3 +97,5 @@
 .modes { width: 52cqw; }
 @container (max-height: 400px) { .cmain { gap: 7px; } }
 @container (min-height: 480px) { .cres .cmain { flex-basis: 560px; } }
+.nfeat.cond { box-shadow: inset 3px 0 0 #ff9a4a; } .nfeat.cond > .ic { color: #ff9a4a; }
+.two { display: flex; gap: 3px; } .two .nfeat { flex: 1; padding: 4px 8px; gap: 6px; } .two .nfeat small { display: none; } .two .nfeat > .ic { font-size: 18px; }

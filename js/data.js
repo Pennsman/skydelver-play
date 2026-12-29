@@ -17,7 +17,7 @@ export const ENEMY_KINDS = {
   // faction 'machine' = Warden constructs; 'beast' = hulking mutants; 'ascendant' = open-frame cosmic mages (shielded glass cannons)
   drone:     { cost: 1, minDepth: 0, faction: 'machine', label: 'Scout Drone' },      // fast flyer, weak, swarms
   trooper:   { cost: 2, minDepth: 0, faction: 'machine', label: 'Walker Trooper' },   // basic ranged biped
-  turret:    { cost: 2, minDepth: 0, faction: 'machine', label: 'Auto Turret' },      // stationary
+  turret:    { cost: 2, minDepth: 0, faction: 'machine', fixed: true, label: 'Auto Turret' },      // stationary
   charger:   { cost: 3, minDepth: 1, faction: 'machine', label: 'Ram Hound' },        // melee dasher
   spitter:   { cost: 3, minDepth: 1, faction: 'machine', label: 'Plasma Spitter' },   // slow big projectiles, area denial
   sniper:    { cost: 4, minDepth: 2, faction: 'machine', label: 'Rail Sniper' },      // telegraphed long-range shot
@@ -38,6 +38,34 @@ export const ENEMY_KINDS = {
   asc_tempest: { cost: 4, minDepth: 1, faction: 'ascendant', label: 'Ascendant Stormcaller' },  // kiting chain lightning + storm strikes
   asc_veil:    { cost: 4, minDepth: 2, faction: 'ascendant', label: 'Ascendant Veilwalker' },   // blinks, exploding decoys, backstab bolts
   asc_nova:    { cost: 5, minDepth: 3, faction: 'ascendant', label: 'Ascendant Starcaller' },   // meteors + gravity wells
+  // --- legion (legion.js). fixed: bolted down, placed where the room wants a gun. site: a faction structure, one per room, breaks what it feeds
+  scout:      { cost: 2, minDepth: 1, faction: 'machine', label: 'Dune Runner' },
+  gatling:    { cost: 3, minDepth: 1, faction: 'machine', fixed: true, label: 'Gatling Turret' },
+  flamer:     { cost: 3, minDepth: 1, faction: 'machine', fixed: true, label: 'Flame Spout' },
+  battery:    { cost: 4, minDepth: 2, faction: 'machine', fixed: true, label: 'Missile Battery' },
+  lancer:     { cost: 4, minDepth: 2, faction: 'machine', fixed: true, label: 'Sweep Lancer' },
+  mortar:     { cost: 4, minDepth: 2, faction: 'machine', fixed: true, label: 'Mortar Pit' },
+  aegis:      { cost: 4, minDepth: 3, faction: 'machine', fixed: true, label: 'Aegis Projector' },
+  furnace:    { cost: 4, minDepth: 2, faction: 'machine', label: 'Furnace Crawler' },
+  siegetank:  { cost: 5, minDepth: 2, faction: 'machine', label: 'Siege Tank' },
+  carrier:    { cost: 5, minDepth: 3, faction: 'machine', label: 'Missile Carrier' },
+  acolyte:    { cost: 1, minDepth: 0, faction: 'ascendant', label: 'Acolyte' },
+  prism:      { cost: 3, minDepth: 1, faction: 'ascendant', fixed: true, label: 'Prism Pylon' },
+  seer:       { cost: 5, minDepth: 2, faction: 'ascendant', label: 'Ascendant Seer' },
+  sentinel:   { cost: 6, minDepth: 2, faction: 'ascendant', label: 'Rune Sentinel' },
+  bio_crawler:  { cost: 1, minDepth: 0, faction: 'bioid', label: 'Brood Crawler' },
+  bio_bloater:  { cost: 2, minDepth: 1, faction: 'bioid', label: 'Bloater' },
+  bio_wasp:     { cost: 3, minDepth: 1, faction: 'bioid', label: 'Marrow Wasp' },
+  bio_spiner:   { cost: 3, minDepth: 1, faction: 'bioid', fixed: true, label: 'Spine Bloom' },
+  bio_burrower: { cost: 5, minDepth: 2, faction: 'bioid', label: 'Burrower' },
+  fabricator: { cost: 6, minDepth: 90, faction: 'machine', site: true, fixed: true, label: 'Fabricator' },
+  obelisk:    { cost: 6, minDepth: 90, faction: 'ascendant', site: true, fixed: true, label: 'Obelisk' },
+  bio_nest:   { cost: 6, minDepth: 90, faction: 'bioid', site: true, fixed: true, label: 'Brood Nest' },
+  den:        { cost: 6, minDepth: 90, faction: 'beast', site: true, fixed: true, label: 'Beast Den' },
+  martyr:     { cost: 30, minDepth: 99, faction: 'machine', siteBoss: true, big: true, label: 'Old Martyr' },
+  archon:     { cost: 30, minDepth: 99, faction: 'ascendant', siteBoss: true, big: true, label: 'The Archon' },
+  broodmaw:   { cost: 30, minDepth: 99, faction: 'bioid', siteBoss: true, big: true, label: 'The Broodmaw' },
+  sandmaw:    { cost: 30, minDepth: 99, faction: 'beast', siteBoss: true, big: true, label: 'The Sandmaw' },
   // --- act bosses + their minions (bosses.js); only placed / summoned explicitly. act: big drops, brood: endless launches, noDrop: illusions
   colossus: { cost: 30, minDepth: 99, faction: 'machine', act: true, label: 'Colossus Matryon' },
   hivelord: { cost: 30, minDepth: 99, faction: 'machine', act: true, label: 'The Carrion Carrier' },

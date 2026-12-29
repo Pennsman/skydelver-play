@@ -229,13 +229,14 @@ export class UI {
     const X = (x) => W / 2 + (x - ox) * sc, Z = (z) => H / 2 + (z - oz) * sc;
     c.save();
     if (!big) { c.beginPath(); c.arc(W / 2, H / 2, W / 2 - 2, 0, 7); c.clip(); }
-    // floors (explored only)
-    for (const f of dungeon.floors) {
-      if (!f.explored) continue;
-      const room = f.roomId >= 0 ? mm.roomById.get(f.roomId) : null;
-      let col = 'rgba(96,78,58,.7)';
-      if (room) {
-        switch (room.type) {
+    // the explored part of the map, painted once per change onto its own canvas
+    let sig = ''; for (const f of dungeon.floors) { const q = f.explored ? (f.roomId >= 0 && mm.roomById.get(f.roomId).cleared ? 2 : 1) : 0; sig += q; }
+    if (mm.sig !== sig || mm.map0 !== dungeon) {
+      mm.sig = sig; mm.map0 = dungeon; const b = dungeon.bounds, w = b.maxX - b.minX, h = b.maxZ - b.minZ, k = mm.k = Math.min(3, 1500 / Math.max(w, h)), m = mm.map || (mm.map = document.createElement('canvas')); m.width = Math.ceil(w * k); m.height = Math.ceil(h * k);
+      const g = m.getContext('2d'); g.setTransform(k, 0, 0, k, -b.minX * k, -b.minZ * k); const path = (L) => { const p = new Path2D(); for (const l of L) { l.forEach((q, i) => (i ? p.lineTo(q[0], q[1]) : p.moveTo(q[0], q[1]))); p.closePath(); } return p; }, open = path(dungeon.loops), pits = path(dungeon.pits);
+      for (const f of dungeon.floors) {
+        if (!f.explored) continue; const room = f.roomId >= 0 ? mm.roomById.get(f.roomId) : null; let col = 'rgba(120,98,72,.75)';
+        if (room) switch (room.type) {
           case 'combat': col = room.cleared ? 'rgba(60,170,90,.65)' : 'rgba(210,60,60,.7)'; break;
           case 'boss': col = room.cleared ? 'rgba(60,170,90,.65)' : 'rgba(230,50,130,.75)'; break;
           case 'loot': col = 'rgba(220,170,40,.65)'; break;
@@ -243,23 +244,10 @@ export class UI {
           case 'rest': col = 'rgba(140,190,80,.6)'; break;
           default: col = 'rgba(130,112,88,.6)';
         }
+        g.save(); g.beginPath(); g.rect(f.minX - (room ? 0 : 1), f.minZ - (room ? 0 : 1), f.maxX - f.minX + (room ? 0 : 2), f.maxZ - f.minZ + (room ? 0 : 2)); g.clip(); g.fillStyle = col; g.fill(open, 'evenodd'); g.fillStyle = 'rgba(16,9,5,.8)'; g.fill(pits); g.strokeStyle = 'rgba(240,195,125,.7)'; g.lineWidth = 1.1; g.stroke(open); g.restore();
       }
-      c.fillStyle = col;
-      c.fillRect(X(f.minX), Z(f.minZ), (f.maxX - f.minX) * sc, (f.maxZ - f.minZ) * sc);
-      if (room) { c.strokeStyle = 'rgba(230,180,110,.38)'; c.lineWidth = 1; c.strokeRect(X(f.minX), Z(f.minZ), (f.maxX - f.minX) * sc, (f.maxZ - f.minZ) * sc); }
     }
-    // curved rooms: carve the wall-mass corners/bumps out of the rect and trace interior curved walls
-    for (const r of dungeon.rooms) {
-      if (!r.explored || (!r.fills && !r.curves)) continue;
-      if (r.fills) {
-        c.save(); c.globalCompositeOperation = 'destination-out'; c.fillStyle = '#000';
-        for (const f of r.fills) { c.beginPath(); f.poly.forEach((p, i) => (i ? c.lineTo(X(p[0]), Z(p[1])) : c.moveTo(X(p[0]), Z(p[1])))); c.closePath(); c.fill(); }
-        c.restore();
-        c.strokeStyle = 'rgba(230,180,110,.5)'; c.lineWidth = 1;
-        for (const f of r.fills) { c.beginPath(); f.arc.forEach((p, i) => (i ? c.lineTo(X(p[0]), Z(p[1])) : c.moveTo(X(p[0]), Z(p[1])))); c.stroke(); }
-      }
-      if (r.curves) { c.strokeStyle = 'rgba(230,180,110,.75)'; c.lineWidth = 1.5; for (const cu of r.curves) { c.beginPath(); cu.forEach((p, i) => (i ? c.lineTo(X(p[0]), Z(p[1])) : c.moveTo(X(p[0]), Z(p[1])))); c.stroke(); } }
-    }
+    { const b = dungeon.bounds; c.drawImage(mm.map, X(b.minX), Z(b.minZ), (b.maxX - b.minX) * sc, (b.maxZ - b.minZ) * sc); }
     const explored = (rid) => { const r = mm.roomById.get(rid); return r && r.explored; };
     const dot = (x, z, r, col) => { c.fillStyle = col; c.beginPath(); c.arc(X(x), Z(z), r, 0, 7); c.fill(); };
     const u = Math.max(2, W / 80) * (big ? 1.6 : 1);

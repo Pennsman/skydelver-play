@@ -8,7 +8,7 @@ export const LEVEL_FX = {
   uPlayer: { value: new THREE.Vector3(1e5, 0, 1e5) }, uTime: { value: 0 }, uWarm: { value: new THREE.Color(1.0, 0.62, 0.3) },
   uFxP: { value: [0, 1, 2, 3].map(() => new THREE.Vector4(0, -1e4, 0, 1)) }, uFxC: { value: [0, 1, 2, 3].map(() => new THREE.Vector3()) },
 };
-const MECH_U = { uPlayer: LEVEL_FX.uPlayer, uFxP: LEVEL_FX.uFxP, uFxC: LEVEL_FX.uFxC };
+export const MECH_U = { uPlayer: LEVEL_FX.uPlayer, uFxP: LEVEL_FX.uFxP, uFxC: LEVEL_FX.uFxC };
 
 // ---- event lights: strongest four win
 const LIGHTS = [0, 1, 2, 3].map(() => ({ t: 1, life: 1, c: new THREE.Color(), k: 0 }));
@@ -33,7 +33,7 @@ export function fxTick(dt) {
 }
 export function fxReset() { for (const L of LIGHTS) L.t = L.life; for (const s of SHOCKS) s.t = s.life; fxTick(0); }
 
-const FX_GLSL = `uniform vec4 uFxP[4]; uniform vec3 uFxC[4];
+export const FX_GLSL = `uniform vec4 uFxP[4]; uniform vec3 uFxC[4];
 vec3 fxLit(vec3 wp, vec3 n){ vec3 s = vec3(0.0);
   for (int i = 0; i < 4; i++) { vec3 d = uFxP[i].xyz - wp; float q = dot(d, d) / (uFxP[i].w * uFxP[i].w); if (q < 1.0) { float a = 1.0 - q; s += uFxC[i] * a * a * (0.25 + 0.75 * max(dot(n, normalize(d)), 0.0)); } }
   return s / (1.0 + 0.3 * max(s.r, max(s.g, s.b))); }`;
@@ -79,6 +79,21 @@ export function patchLevelMat(mat, opt) {
   mat.needsUpdate = true;
 }
 
+// Grass, reeds, cloth, tendrils: they sway in the wind and bend away from the player walking through. aB = how loose a vertex is
+export function patchSway(mat) {
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, { uPlayer: LEVEL_FX.uPlayer, uTime: LEVEL_FX.uTime, uWarm: LEVEL_FX.uWarm, uFxP: LEVEL_FX.uFxP, uFxC: LEVEL_FX.uFxC });
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aB; uniform vec3 uPlayer; uniform float uTime; varying vec3 vWP; varying float vB;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        { float w = sin(uTime * 1.7 + position.x * 0.35 + position.z * 0.27) * 0.6 + sin(uTime * 3.1 + position.x * 0.9) * 0.25; transformed.xz += vec2(w, w * 0.5) * aB * 0.55;
+          vec2 d = position.xz - uPlayer.xz; float l = length(d), k = smoothstep(4.2, 0.8, l) * min(aB, 1.0); transformed.xz += d / max(l, 0.1) * k * 2.2; transformed.y -= k * 0.5 * step(position.y, 5.0); }
+        vWP = transformed; vB = aB;`);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vWP; varying float vB; uniform vec3 uPlayer; uniform vec3 uWarm;\n' + FX_GLSL)
+      .replace('#include <opaque_fragment>', 'outgoingLight += diffuseColor.rgb * uWarm * smoothstep(30.0, 2.0, distance(vWP.xz, uPlayer.xz)) * 0.5; outgoingLight += diffuseColor.rgb * 1.4 * fxLit(vWP, vec3(0.0, 1.0, 0.0));\n#include <opaque_fragment>');
+  };
+  mat.customProgramCacheKey = () => 'sway1'; mat.needsUpdate = true; return mat;
+}
+
 // Mechs + enemies: warm key rim from above, cool back rim (separates dark hulls from a dark floor), and the same event lights.
 export function patchMechMat(mat) {
   mat.onBeforeCompile = (sh) => {
@@ -107,7 +122,7 @@ export function patchArmorMat(mat) {
     Object.assign(sh.uniforms, MECH_U);
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute float aMet; varying float vMet; varying vec3 vWP;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWP = (modelMatrix * vec4(position, 1.0)).xyz; vMet = aMet;');
+      .replace('#include <skinning_vertex>', '#include <skinning_vertex>\nvWP = (modelMatrix * vec4(transformed, 1.0)).xyz; vMet = aMet;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying float vMet; varying vec3 vWP; uniform vec3 uPlayer;\n' + FX_GLSL)
       .replace('#include <opaque_fragment>', `
@@ -125,7 +140,7 @@ export function patchArmorMat(mat) {
           outgoingLight *= mix(0.6, 1.0, smoothstep(0.0, 3.0, vWP.y)); }
         #include <opaque_fragment>`);
   };
-  mat.customProgramCacheKey = () => 'armorfx2';
+  mat.customProgramCacheKey = () => 'armorfx3';
   mat.needsUpdate = true; return mat;
 }
 
