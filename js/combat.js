@@ -58,7 +58,7 @@ export const ABILITIES = {
   // Toggle systems. upkeep = continuous heat/s while on; pulseHeat/interval = extra heat per pulse. cd is always 0 (no cooldowns).
   none:          { id: 'none', slot: 'none', name: '', icon: '', cd: 0, upkeep: 0, drain: 0, desc: '' },
   // utility
-  shield:        { id: 'shield', slot: 'utility', name: 'Shield Projector', icon: '🛡️', cd: 0, upkeep: 4, regen: 0.02, lock: 10, desc: 'Absorbs damage while on. Capacity, recharge and heat come from the installed shield unit. Recharges slowly only while projecting; if it breaks it is offline for 10s.' },
+  shield:        { id: 'shield', slot: 'utility', name: 'Shield Projector', icon: '🛡️', cd: 0, upkeep: 4, regen: 0.02, lock: 10, desc: 'Absorbs damage while on. Capacity, recharge and heat come from the installed shield unit. Recharges only while projecting and after 8s without a hit; if it breaks it is offline for 10s.' },
   cloak:         { id: 'cloak', slot: 'utility', name: 'Ghost Cloak', icon: '👻', cd: 0, upkeep: 5, reveal: 2, maxT: 3, lock: 5, desc: 'Invisible for up to 3s, then it burns out and recharges for 5s (ending early recharges proportionally). Firing weapons reveals you for 2s.' },
   dash:          { id: 'dash', slot: 'utility', name: 'Boost', icon: '💨', cd: 0, upkeep: 10, speed: 1.6, desc: 'Speed x1.6 with reduced inertia, but you cannot out-turn. Heavy heat upkeep.' },
   repair:        { id: 'repair', slot: 'utility', name: 'Repair Field', icon: '🔧', cd: 0, upkeep: 6, radius: 14, rate: 0.03, desc: 'Grants you and allies a temporary overshield (no hull repair) in radius.' },
@@ -74,7 +74,7 @@ export const ABILITIES = {
   // ---- Ascendant abilities
   blink:         { id: 'blink', slot: 'utility', name: 'Blink', icon: '', cd: 0, upkeep: 0, maxT: 0.15, lock: 4, range: 13, radius: 6, dmg: 45, heat: 8, shock: true, desc: 'Jump 13m the way you are moving in an instant. Lightning bursts where you stood. 4s to recover.' },
   emberTrail:    { id: 'emberTrail', slot: 'utility', name: 'Ember Trail', icon: '', cd: 0, upkeep: 9, speed: 1.4, linger: { r: 2.2, dps: 16, life: 3.5, color: 0xff7a28, slow: false, fire: true, melt: 0.5 }, desc: '40% faster, and the floor burns behind you. Heavy heat upkeep.' },
-  staticVeil:    { id: 'staticVeil', slot: 'utility', name: 'Static Veil', icon: '\u26A1', cd: 0, upkeep: 3, radius: 12, dmg: 14, interval: 0.9, regenMul: 2.2, desc: 'Shield recharges 2.2x faster and discharges lightning at up to 2 nearby enemies while the shield holds.' },
+  staticVeil:    { id: 'staticVeil', slot: 'utility', name: 'Static Veil', icon: '\u26A1', cd: 0, upkeep: 3, radius: 12, dmg: 14, interval: 0.9, regenMul: 2.2, desc: 'Shield settles and recharges 2.2x faster and discharges lightning at up to 2 nearby enemies while the shield holds.' },
   phaseShift:    { id: 'phaseShift', slot: 'utility', name: 'Phase Shift', icon: '\u{1F300}', cd: 0, upkeep: 12, maxT: 5, lock: 15, desc: 'Intangible and unseen for up to 5s: shots pass through you and enemies lose you, +25% speed, but you cannot fire. Heavy heat, and it always needs 15s to recharge afterwards.' },
   gravityWell:   { id: 'gravityWell', slot: 'utility', name: 'Gravity Well', icon: '\u{1F573}\uFE0F', cd: 0, upkeep: 5, radius: 12, pull: 11, dps: 10, desc: 'Anchors a singularity on the densest enemy cluster: drags, slows and grinds everything inside.' },
   tempest:       { id: 'tempest', slot: 'ultimate', name: 'Tempest', icon: '\u{1F300}', cd: 0, upkeep: 0, drain: 0.1, interval: 0.2, radius: 20, strikeR: 3.5, dmg: 45, desc: 'A raging storm: lightning strikes rain across the field while the meter drains.' },
@@ -192,7 +192,7 @@ class Mech {
     this.maxHeat = ch.heatCap * (this.isAlly ? 1 : this.mods.heatCapMult);
     this.heat = 0; this.overheated = false; this.overheatT = 0; this.burns = ch.faction === 'mutant'; this.burning = false; this.burnT = 0; this.burnAcc = 0;
     this.invisible = false; this.cloakT = 0; this.cloakShotAt = 0;
-    this.st = computeStats(chassisId, opts.items, undefined, undefined, opts.mech); this.hurtAt = -99; this.leap = null; this.armor = Object.assign({}, this.st.armor); this.shieldMax = this.st.sh.max; this.shieldHp = this.shieldMax; this.shieldClaim = 0; this.shLock = 0; this.passiveShield = ch.utility !== 'shield' && this.shieldMax > 0; this.shieldOn = this.passiveShield; this.revealT = 0; this.boosting = false;
+    this.st = computeStats(chassisId, opts.items, undefined, undefined, opts.mech); this.hurtAt = -99; this.leap = null; this.armor = Object.assign({}, this.st.armor); this.shieldMax = this.st.sh.max; this.shieldHp = this.shieldMax; this.shieldClaim = 0; this.shLock = 0; this.shWait = 0; this.passiveShield = ch.utility !== 'shield' && this.shieldMax > 0; this.shieldOn = this.passiveShield; this.revealT = 0; this.boosting = false;
     this.yawVel = 0; this.accelAmt = 0; this.flinch = 0; this.flinchT = 0; this.heatGenMult = 1;
     this.invuln = 0; this.alive = true; this.flash = 0; this.shieldFlash = 0;
     this.dashT = 0; this.ax = 0; this.az = 0; this.odActive = false; this.deActive = false;
@@ -254,7 +254,7 @@ class Mech {
     if (!this.alive || this.invuln > 0 || amount <= 0) return 0;
     if (!el && src && src.proj) el = src.proj.el;
     const shk = el && el.shock ? SHOCK_MULT : 1;
-    this.hurtAt = this.combat.time;
+    this.hurtAt = this.combat.time; this.shWait = this.st.sh.wait;   // every hit, however small, holds the shield's recharge back
     { const u = this.ab.utility; if (u.on && u.def.guard) amount *= 1 - u.def.guard; else if (this.leap && this.leap.ram) amount *= 0.5; }
     if (this.inZone) amount *= Math.max(0.3, 1 - 0.3 * (this.combat.zone ? this.combat.zone.pow : 1));
     const shielded = this.tmpShield > 0 || (this.shieldOn && this.shieldHp > 0);   // armor only works with no shield up, even for what spills through a breaking one
@@ -1743,11 +1743,12 @@ export class Combat {
     if (U.on && uid === 'emberTrail' && Math.hypot(m.pos.x - (m.trX || 0), m.pos.z - (m.trZ || 0)) > 2.2) { m.trX = m.pos.x; m.trZ = m.pos.z; this._pool(m.pos.x, m.pos.z, U.def.linger); }
     if (m.mark) this._tickMark(m, dt);
     if (m.tmpShield > 0) m.tmpShield = Math.max(0, m.tmpShield - m.maxHp * 0.012 * dt);
+    const veil = U.on && uid === 'staticVeil' ? U.def.regenMul : 1; if (m.shWait > 0) m.shWait -= dt * veil;   // Static Veil settles the shield faster too
     if (m.passiveShield) {
       if (m.shLock > 0) { m.shLock -= dt; if (m.shLock <= 0) { m.shLock = 0; m.shieldHp = m.shieldMax * 0.25; } }
       m.shieldOn = m.shLock <= 0;
-      if (m.shieldOn) { m.shieldHp = Math.min(m.shieldMax, m.shieldHp + m.st.sh.regen * dt * (U.on && uid === 'staticVeil' ? U.def.regenMul : 1)); if (isP) this._addHeat(m, m.st.sh.heat * dt); }
-    } else if (m.shieldOn) m.shieldHp = Math.min(m.shieldMax, m.shieldHp + m.shieldMax * U.def.regen * dt);
+      if (m.shieldOn) { if (!(m.shWait > 0)) m.shieldHp = Math.min(m.shieldMax, m.shieldHp + m.st.sh.regen * dt * veil); if (isP) this._addHeat(m, m.st.sh.heat * dt); }
+    } else if (m.shieldOn && !(m.shWait > 0)) m.shieldHp = Math.min(m.shieldMax, m.shieldHp + m.shieldMax * U.def.regen * dt);
     if (U.on && uid === 'regrow' && m.alive && m.hp < m.maxHp) {
       m.hp = Math.min(m.maxHp, m.hp + m.maxHp * U.def.heal * dt);
       if (this.rng() < dt * 26) this.addParts.emit(m.pos.x + (this.rng() - 0.5) * 2.4, 1 + this.rng() * 3, m.pos.z + (this.rng() - 0.5) * 2.4, 0, 1.6, 0, 0.6, 0.5, 0.1, 0xff9a80, 0.8);
@@ -2021,7 +2022,7 @@ export class Combat {
   // ------------------------------------------------------------------ HUD / minimap
   getHud() {
     const p = this.player, h = this.hud, ab = p.ab;
-    h.hp = p.hp; h.maxHp = p.maxHp; h.heat = p.heat; h.maxHeat = p.maxHeat; h.overheated = p.overheated; h.burning = p.burns && p.heat > p.maxHeat; h.heatClaim = p.shieldClaim; h.shield = (p.shieldOn ? p.shieldHp : 0) + (p.tmpShield || 0); h.scrap = this.scrap;
+    h.hp = p.hp; h.maxHp = p.maxHp; h.heat = p.heat; h.maxHeat = p.maxHeat; h.overheated = p.overheated; h.burning = p.burns && p.heat > p.maxHeat; h.heatClaim = p.shieldClaim; h.shield = (p.shieldOn ? p.shieldHp : 0) + (p.tmpShield || 0); h.shieldMax = Math.max(p.shieldMax || 0, h.shield, p.shieldMax ? 0 : p.maxHp * 0.35); h.shieldWait = p.shieldOn && p.shWait > 0 && p.shieldHp < p.shieldMax; h.scrap = this.scrap;
     { const w = h.plates || (h.plates = {}); w.show = p.armorWorn; w.front = p.armorFrac('front'); w.side = p.armorFrac('side'); w.rear = p.armorFrac('rear'); }
     { const dv = p.chassis.drive; h.drive = dv ? { steps: dv, idx: p.driveIdx === undefined ? dv.length - 1 : p.driveIdx } : null; }
     if (!this._hudUlt) this._hudUlt = h.ultimate;

@@ -99,12 +99,13 @@ export class UI {
     }
     const hpF = hud.maxHp > 0 ? Math.max(0, Math.min(1, hud.hp / hud.maxHp)) : 0;
     set('hp', Math.round(hpF * 200), () => { E.hpFill.style.transform = `scaleX(${hpF})`; E.hpGhost.style.transform = `scaleX(${hpF})`; });
-    set('hpt', Math.ceil(hud.hp) + '|' + Math.ceil(hud.maxHp), () => { E.hpTxt.textContent = `${Math.ceil(hud.hp)} / ${Math.ceil(hud.maxHp)}`; });
+    set('hpt', Math.ceil(hud.hp) + '|' + Math.ceil(hud.maxHp) + '|' + Math.ceil(hud.shield || 0), () => { E.hpTxt.innerHTML = `${hud.shield > 0 ? `<em>+${Math.ceil(hud.shield)}</em>` : ''}${Math.ceil(hud.hp)} / ${Math.ceil(hud.maxHp)}`; });
     const low = hpF < 0.3 && hud.hp > 0;
     set('low', low, (v) => { E.hpBar.classList.toggle('low', v); E.lowhp.classList.toggle('on', v); });
     if (low) { const n = performance.now(); if (n - this._lowSfx > 2500) { this._lowSfx = n; sfx('lowhp'); } }
-    const sh = hud.shield > 0 ? Math.min(1, hud.shield / Math.max(1, hud.maxHp * 0.5)) : 0;
-    set('sh', Math.round(sh * 100), () => { E.shFill.style.transform = `scaleX(${sh})`; });
+    const sh = hud.shield > 0 ? Math.min(1, hud.shield / Math.max(1, hud.shieldMax)) : 0;   // full = the whole shield
+    set('shw', !!hud.shieldWait, (v) => E.shFill.classList.toggle('wait', v));
+    set('sh', Math.round(sh * 200), () => { E.shFill.style.transform = `scaleX(${sh})`; });
     { const w = hud.plates, q = (v) => Math.round(v * 10); // armor plates: only shown once something has eaten into them
       set('arm', w && w.show ? [w.front, w.side, w.rear].map(q).join() : '', (v) => { const c = (f) => (f > 0.66 ? '#e8d8b0' : f > 0.05 ? '#ff9a3a' : 'rgba(255,60,30,.35)'); E.plates.classList.toggle('hidden', !v); if (v) E.plates.style.borderColor = `${c(w.front)} ${c(w.side)} ${c(w.rear)}`; }); }
     // past the limit (Bioids only) the whole bar is squeezed to the left to make room for the part that burns

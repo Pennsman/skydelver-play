@@ -358,6 +358,7 @@ export const DMG_TYPES = {
 };
 export const dmgType = (el) => (el && el.shock ? 'shock' : el && el.melt ? 'melt' : 'raw');
 export const SHIELD_LOCK = 10; // seconds offline after a shield breaks
+export const SHIELD_WAIT = 8;   // seconds without being hit before a shield starts to recharge
 export const SHIELD_CLAIM = 0.28, CLAIM_MAX = 0.5;   // a raised shield holds this much heat per point of shield, up to half the heat bar
 
 export const COMP_TYPES = {
@@ -588,7 +589,7 @@ export function computeStats(chassisId, items, wItems, sItem, mech) {
     if ((cnt[it.type] = (cnt[it.type] || 0) + 1) > COMP_TYPES[it.type].max) continue;
     used.push(it);
   }
-  const sh = { max: 0, regen: 0, heat: 0 }, sp = {}; const armor = { front: ch.armor, side: ch.armor, rear: ch.armor }; let coolAdd = 0, cw = 0;
+  const sh = { max: 0, regen: 0, heat: 0, wait: SHIELD_WAIT }, sp = {}; const armor = { front: ch.armor, side: ch.armor, rear: ch.armor }; let coolAdd = 0, cw = 0;
   for (const it of used) {
     const s = it.stats || {}; cw += it.weight || 0;
     const all = s.armor || 0; armor.front += all + (s.armorFront || 0); armor.side += all + (s.armorSide || 0); armor.rear += all + (s.armorRear || 0);
