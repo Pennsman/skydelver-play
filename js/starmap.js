@@ -20,12 +20,9 @@ export function mechTag(cid, mech) { const r = RARITY[mechRarity(cid, mech)]; re
 // ------------------------------------------------------------------ star map
 export function renderMap(ui, M) {
   const S = ui.state, p = S.profile, camp = p.camp, A = curAct(camp), key = dockKey(camp);
-  if (S.mapKey !== key) { S.mapKey = key; S.svc = null; S.node = null; S.mapX = null; const c = camp.pos && nodeById(camp, camp.pos); if (c && c.actBoss && canJump(camp)) S.node = 'jump'; }
-  const sv = services(camp); if (S.svc && !sv[S.svc]) S.svc = null;
-  const W0 = el('smap' + (S.svc ? ' svc' : '')); W0.style.setProperty('--env', ENVS[A.env].color); M.appendChild(W0);
-  W0.appendChild(strip(ui, camp, A, sv));
-  if (S.svc === 'store') return renderStore(ui, W0);
-  if (S.svc === 'garage') return renderGarage(ui, W0);
+  if (S.mapKey !== key) { S.mapKey = key; S.node = null; S.mapX = null; const c = camp.pos && nodeById(camp, camp.pos); if (c && c.actBoss && canJump(camp)) S.node = 'jump'; }
+  const W0 = el('smap'); W0.style.setProperty('--env', ENVS[A.env].color); M.appendChild(W0);
+  W0.appendChild(strip(ui, camp, A));
 
   const reach = new Set(reachable(camp).map(n => n.id)), by = new Map(A.nodes.map(n => [n.id, n])), open = new Set(reach);
   for (const n of A.nodes) if (open.has(n.id)) n.next.forEach(id => open.add(id));   // nodes come sorted by column
@@ -89,15 +86,20 @@ function dragScroll(sc) {   // mouse only: wheel and drag (touch scrolls nativel
   sc.addEventListener('click', (e) => { if (moved) { e.stopPropagation(); e.preventDefault(); moved = false; } }, true);
 }
 
-function strip(ui, camp, A, sv) {
+// store and garage: their own tabs, open only where the current site has one
+export function renderService(ui, M, id) {
+  const W0 = el('smap svc'), here = services(ui.state.profile.camp)[id]; M.appendChild(W0);
+  if (!here) { W0.appendChild(el('nosvc', `${icon(id)}<b>No ${id} at this site</b><small>Clear a site marked ${icon(id)} on the map.</small>`)); return; }
+  const s = el('mstrip'); svcBar(ui, s, id === 'store' ? 'storeTab' : 'garTab', id === 'store' ? [['buy', 'BUY'], ['sell', 'SELL']] : [['mech', 'MECH'], ['gear', 'GEAR']]); W0.appendChild(s);
+  if (id === 'store') renderStore(ui, W0); else renderGarage(ui, W0);
+}
+
+function strip(ui, camp, A) {
   const S = ui.state, s = el('mstrip');
-  const svcs = () => { for (const id of ['store', 'garage']) if (sv[id]) { const b = el('svcb' + (S.svc === id ? ' on' : ''), icon(id) + `<span>${id.toUpperCase()}</span>`); ui._on(b, () => { S.svc = S.svc === id ? null : id; S.sellSure = null; S.svcMsg = ''; S.svcScroll = 0; ui._renderMenu(); }); s.appendChild(b); } };
-  if (S.svc) { svcBar(ui, s, S.svc === 'store' ? 'storeTab' : 'garTab', S.svc === 'store' ? [['buy', 'BUY'], ['sell', 'SELL']] : [['mech', 'MECH'], ['gear', 'GEAR']]); svcs(); return s; }
   s.appendChild(el('acts3', ROMAN.map((r, i) => `<i class="${i < camp.act || camp.won ? 'past' : i === camp.act ? 'on' : ''}">${r}</i>`).join('')));
   s.appendChild(el('place', `<b>${esc(A.name)}</b><small>${esc(A.kind)}</small>`));
-  svcs();
   if (camp.act === 2) s.appendChild(el('goal' + (camp.won ? ' won' : ''), camp.won ? icon('trophy') + '<span>WON</span>' : icon(A.nodes[A.nodes.length - 1].boss) + '<span>FINAL BOSS<small>Must fall</small></span>'));
-  else if (canJump(camp)) { const j = el('jumpb', `${cells(camp.fuel)}<b>JUMP</b>`); ui._on(j, () => { S.svc = null; S.node = S.node === 'jump' ? null : 'jump'; ui._renderMenu(); }); s.appendChild(j); }
+  else if (canJump(camp)) { const j = el('jumpb', `${cells(camp.fuel)}<b>JUMP</b>`); ui._on(j, () => { S.node = S.node === 'jump' ? null : 'jump'; ui._renderMenu(); }); s.appendChild(j); }
   else s.appendChild(el('fuelg', `${icon('fuel')}${cells(camp.fuel)}<b>${camp.fuel}/${FUEL_NEED}</b>`));
   return s;
 }
@@ -154,8 +156,8 @@ function segs(ui, key, list) {
   return r;
 }
 function svcBar(ui, bar, key, list) {
-  const S = ui.state, bk = el('backb', icon('back') + 'MAP'); ui._on(bk, () => { S.svc = null; ui._renderMenu(); }); if (!S[key]) S[key] = list[0][0];
-  bar.append(bk, segs(ui, key, list), msgLine(S));
+  const S = ui.state; if (!S[key]) S[key] = list[0][0];
+  bar.append(segs(ui, key, list), msgLine(S));
 }
 function keepScroll(ui, sc) { const S = ui.state; sc.scrollTop = S.svcScroll || 0; sc.addEventListener('scroll', () => { S.svcScroll = sc.scrollTop; }, { passive: true }); }
 const act = (ui, res) => { const S = ui.state; S.svcMsg = res && res.ok === false ? res.reason || 'Not possible' : ''; if (!S.svcMsg) sfx('loot', 0.5); ui._renderMenu(); };

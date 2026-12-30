@@ -8,7 +8,7 @@ const VS = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position
 const DOWN = `varying vec2 vUv; uniform sampler2D tA; uniform vec2 uPx; uniform float uCut;
 void main(){
   vec3 c = texture2D(tA, vUv + uPx * vec2(-1.0,-1.0)).rgb + texture2D(tA, vUv + uPx * vec2(1.0,-1.0)).rgb + texture2D(tA, vUv + uPx * vec2(-1.0,1.0)).rgb + texture2D(tA, vUv + uPx * vec2(1.0,1.0)).rgb;
-  c *= 0.25;
+  c *= 0.25; c = c.r + c.g + c.b < 1e5 ? max(c, vec3(0.0)) : vec3(0.0);   // a bad (NaN) pixel must not spread into a block
   if (uCut > 0.0) { c = min(c, vec3(6.0)); float m = max(c.r, max(c.g, c.b)); float s = clamp(m - uCut + 0.2, 0.0, 0.4); c *= max(m - uCut, s * s * 1.25) / max(m, 1e-4); }
   gl_FragColor = vec4(c, 1.0); }`;
 const UP = `varying vec2 vUv; uniform sampler2D tA; uniform sampler2D tB; uniform vec2 uPx; uniform float uK;
@@ -27,6 +27,7 @@ void main(){
   vec3 c;
   if (uHurt > 0.01) { vec2 o = q * uHurt * 0.009; c = vec3(texture2D(tA, uv + o).r, texture2D(tA, uv).g, texture2D(tA, uv - o).b); }
   else c = texture2D(tA, uv).rgb;
+  c = c.r + c.g + c.b < 1e5 ? max(c, vec3(0.0)) : vec3(0.0);
   c += texture2D(tB, uv).rgb * uBloom;
   c *= uExp * (1.0 - smoothstep(0.1, 0.62, edge) * 0.62);
   c = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14);

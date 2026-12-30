@@ -35,14 +35,15 @@ export function fleshMat(glow, mark) {
     Object.assign(sh.uniforms, MECH_U, u);
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aFx; varying vec4 vFx; varying vec3 vWP, vBP, vBN;')
       .replace('#include <skinning_vertex>', '#include <skinning_vertex>\nvWP = (modelMatrix * vec4(transformed, 1.0)).xyz; vBP = position; vBN = normal; vFx = aFx;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec4 vFx; varying vec3 vWP, vBP, vBN; uniform vec3 uPlayer, uGlow, uMark, uBone; uniform sampler2D uSkin; uniform float uPulse, uWet; vec2 skH;\n' + FX_GLSL)
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec4 vFx; varying vec3 vWP, vBP, vBN; uniform vec3 uPlayer, uGlow, uMark, uBone; uniform sampler2D uSkin; uniform float uPulse, uWet; vec2 skH;\n#define vFx clamp(vFx, 0.0, 1.0)\nvec3 nrm(vec3 v, vec3 d){ float l = dot(v, v); return l > 1e-10 ? v * inversesqrt(l) : d; }\n' + FX_GLSL)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-        { vec3 w = pow(abs(normalize(vBN)), vec3(4.0)); w /= w.x + w.y + w.z; vec3 q = vBP * mix(vec3(0.62), vec3(1.15, 0.2, 0.8), vFx.y);
+        normal = nrm(normal, vec3(0.0, 0.0, 1.0)); if (!(dot(normal, normal) > 0.5)) normal = vec3(0.0, 0.0, 1.0);   // edge pixels (MSAA) can carry a zero normal: one bad pixel becomes a black block after bloom
+        { vec3 w = pow(abs(nrm(vBN, vec3(0.0, 1.0, 0.0))), vec3(4.0)); w /= w.x + w.y + w.z; vec3 q = vBP * mix(vec3(0.62), vec3(1.15, 0.2, 0.8), vFx.y);
           skH = texture2D(uSkin, q.zy).rg * w.x + texture2D(uSkin, q.xz).rg * w.y + texture2D(uSkin, q.xy).rg * w.z;
           vec3 fw = fwidth(q); float amt = mix(0.05, 0.03, vFx.x) * (1.0 - vFx.w) / (1.0 + dot(fw, fw) * 1400.0); vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition), r1 = cross(sy, normal), r2 = cross(normal, sx); float dt = dot(sx, r1);
-          vec3 gr = sign(dt) * (dFdx(skH.r) * r1 + dFdy(skH.r) * r2) * amt; normal = normalize(abs(dt) * normal - gr); }`)
+          vec3 gr = sign(dt) * (dFdx(skH.r) * r1 + dFdy(skH.r) * r2) * amt; normal = nrm(abs(dt) * normal - gr, normal); }`)
       .replace('#include <opaque_fragment>', `
-        { vec3 N = normalize(normal), V = normalize(vViewPosition), Ns = normalize(mix(N, normalize(vNormal), 0.6)), wn = normalize((vec4(N, 0.0) * viewMatrix).xyz), R = (vec4(reflect(-V, Ns), 0.0) * viewMatrix).xyz; float nv = clamp(dot(N, V), 0.0, 1.0);
+        { vec3 N = normalize(normal), V = normalize(vViewPosition), Ns = nrm(mix(N, nrm(vNormal, N), 0.6), N), wn = normalize((vec4(N, 0.0) * viewMatrix).xyz), R = (vec4(reflect(-V, Ns), 0.0) * viewMatrix).xyz; float nv = clamp(dot(N, V), 0.0, 1.0);
           float cav = smoothstep(0.12, 0.6, skH.r), tone = (0.55 + 0.6 * skH.g) * mix(0.62, 1.12, cav); vec3 bt = mix(vec3(1.0), uBone, vFx.x); outgoingLight *= bt; vec3 alb = diffuseColor.rgb * bt; float soft = 1.0 - vFx.x;
           outgoingLight *= tone;
           outgoingLight += alb * tone * vec3(0.3, 0.1, 0.06) * soft * (0.12 + 0.3 * pow(1.0 - nv, 1.5));                                     // blood under the skin
@@ -53,10 +54,10 @@ export function fleshMat(glow, mark) {
           outgoingLight += (alb * 1.3 + 0.015) * fxLit(vWP, wn) * 0.8;
           outgoingLight *= mix(0.6, 1.0, smoothstep(0.0, 2.6, vWP.y));
           float vn = smoothstep(0.30, 0.52, texture2D(uSkin, vBP.xy * 0.42 + vBP.z * 0.3).r); vec3 gl = uGlow * uGlow * (0.10 + 0.95 * pow(nv, 2.6)) * mix(0.35, 1.1, vn) * uPulse + uGlow * 0.55 * pow(nv, 7.0) * uPulse + vec3(1.0, 0.95, 0.85) * sp * 0.55 + uGlow * 0.10; outgoingLight = mix(outgoingLight, gl + totalEmissiveRadiance, vFx.w);
-          outgoingLight += uMark * vFx.z * (0.35 + 0.65 * uPulse) * 0.8 + totalEmissiveRadiance * 0.0; }
+          outgoingLight += uMark * vFx.z * (0.35 + 0.65 * uPulse) * 0.8; outgoingLight = max(outgoingLight, vec3(0.0)); }
         #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => 'flesh1'; return m;
+  m.customProgramCacheKey = () => 'flesh2'; return m;
 }
 
 // ---- small quaternion helpers on flat arrays (no garbage)

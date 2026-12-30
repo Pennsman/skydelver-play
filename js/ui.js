@@ -5,7 +5,8 @@ import { sfx, unlockAudio } from './audio.js';
 import { icon, hasIcon, glyph } from './icons.js';
 import { WEAPONS, ABILITIES, missileUses } from './combat.js';
 import { renderLibrary } from './library.js';
-import { renderMap, renderCampaignResult, abortCard, mechTag } from './starmap.js';
+import { renderMap, renderCampaignResult, renderService, abortCard, mechTag } from './starmap.js';
+import { services } from './campaign.js';
 
 const ABIL = {
   shield: 'Shield Bubble', cloak: 'Cloak', dash: 'Dash', repair: 'Repair Burst',
@@ -335,15 +336,16 @@ export class UI {
     if (S.screen === 'pick') return this._renderPick(M);
     if (p.owned && !p.owned.includes(S.chassis)) S.chassis = p.owned[0];
     if (p.openDungeons && !p.openDungeons.includes(S.dungeon)) S.dungeon = p.openDungeons[0];
-    const tabs = [['mech', 'MECH'], ['dungeon', p.camp ? 'MAP' : 'DUNGEON'], ['loadout', 'LOADOUT'], ['systems', 'DEVICES']];
+    const tabs = [['mech', 'MECH'], ['dungeon', p.camp ? 'MAP' : 'DUNGEON'], ['loadout', 'LOADOUT'], ['systems', 'DEVICES']], sv = p.camp ? services(p.camp) : {};
+    if (p.camp) tabs.push(['store', 'STORE'], ['garage', 'GARAGE']); else if (S.tab === 'store' || S.tab === 'garage') S.tab = 'mech';
     M.innerHTML = '';
     const tabBar = document.createElement('div'); tabBar.className = 'tabs';
-    tabs.forEach(([id, label]) => { const t = document.createElement('div'); t.className = 'tab' + (S.tab === id ? ' on' : ''); t.textContent = label; if ((id === 'loadout' || id === 'systems') && S.profile && S.profile.stash.some(x => x.isNew && ((x.type === 'system') === (id === 'systems')))) { const d = document.createElement('i'); d.className = 'ndot'; t.appendChild(d); } this._on(t, () => { S.tab = id; S.sel = null; this._renderMenu(); }); tabBar.appendChild(t); });
+    tabs.forEach(([id, label]) => { const t = document.createElement('div'); t.className = 'tab' + (S.tab === id ? ' on' : '') + ((id === 'store' || id === 'garage') && !sv[id] ? ' none' : ''); t.dataset.id = id; t.textContent = label; if ((id === 'loadout' || id === 'systems') && S.profile && S.profile.stash.some(x => x.isNew && ((x.type === 'system') === (id === 'systems')))) { const d = document.createElement('i'); d.className = 'ndot'; t.appendChild(d); } this._on(t, () => { S.tab = id; S.sel = null; S.sellSure = null; S.svcMsg = ''; S.svcScroll = 0; this._renderMenu(); }); tabBar.appendChild(t); });
     const topRow = document.createElement('div'); topRow.className = 'topRow'; topRow.appendChild(tabBar); M.appendChild(topRow);
     const head = document.createElement('div'); head.className = 'head';
     head.innerHTML = `<b></b><span>${icon('scrap')}${p.scrap | 0}</span>`;
     topRow.appendChild(head);
-    if (p.camp && S.tab === 'dungeon') { M.dataset.tab = 'map'; const fresh = M._tab !== 'map'; renderMap(this, M); if (fresh) { M.classList.remove('enter'); void M.offsetWidth; M.classList.add('enter'); } M._tab = 'map'; return; }
+    if (p.camp && (S.tab === 'dungeon' || S.tab === 'store' || S.tab === 'garage')) { M.dataset.tab = 'map'; const id = S.tab === 'dungeon' ? 'map' : S.tab, fresh = M._tab !== id; if (id === 'map') renderMap(this, M); else renderService(this, M, id); if (fresh) { M.classList.remove('enter'); void M.offsetWidth; M.classList.add('enter'); } M._tab = id; return; }
     const isRow = S.tab === 'dungeon';
     const sc = document.createElement('div'); sc.className = S.tab === 'mech' ? 'mstage' : 'scroll' + (isRow ? ' row three' : ' side');
     M.dataset.tab = S.tab; this._preview(S.chassis, weaponItems(p, S.chassis).map(w => (w ? w.base : null)), S.tab === 'mech' ? -0.06 : S.tab === 'dungeon' ? 0 : -0.335);

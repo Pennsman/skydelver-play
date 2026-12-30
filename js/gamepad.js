@@ -91,7 +91,7 @@ export class Pad {
 
   // menus are rebuilt on every change: pick the control that took the place of the one that had focus
   _keep(top) {
-    const S = this.ui.state, scope = [top.id || top.className, top.id === 'menu' ? [this.ui.libOpen && this.ui.lib.tab, S.screen, S.tab, S.svc, S.storeTab, S.garTab].join() : top.id === 'pause' ? this.ui.pauseTab : ''].join('|');
+    const S = this.ui.state, scope = [top.id || top.className, top.id === 'menu' ? [this.ui.libOpen && this.ui.lib.tab, S.screen, S.tab, S.storeTab, S.garTab].join() : top.id === 'pause' ? this.ui.pauseTab : ''].join('|');
     const panel = !!top.querySelector('.npanel .deploy'), opened = panel && !this.panel; this.panel = panel;
     if (scope === this.scope && this.focus && this.focus.isConnected && top.contains(this.focus) && !opened) { this._note(this.focus); return; }
     const L = this._list(top); if (!L.length) { this._mark(null); return; }
@@ -127,12 +127,12 @@ export class Pad {
     if (dir !== this.dir) { this.dir = dir; this.rep = 0.36; if (dir) this._step(top, dir); } else if (dir && (this.rep -= dt) <= 0) { this.rep = 0.1; this._step(top, dir); }
     if (Math.abs(ax[2]) > 0.25 || Math.abs(ax[3]) > 0.25) { const f = this.focus, sc = q('.lib .mdetail') || (f && f.closest('.scroll, .pbody, .lootlist')) || q('.scroll, .pbody, .lootlist, .mdetail'); if (sc) { const k = top.clientHeight * 1.6 * dt; sc.scrollTop += ax[3] * k; sc.scrollLeft += ax[2] * k; } }
     if (hit(LB) || hit(RB)) {
-      const t = [...top.querySelectorAll('.segb')], T = t.length ? t : [...top.querySelectorAll('.tab')]; if (T.length) click(T[(T.findIndex((e) => e.classList.contains('on')) + (hit(RB) ? 1 : -1) + T.length) % T.length]);
+      const T = [...top.querySelectorAll('.tab')]; if (T.length) click(T[(T.findIndex((e) => e.classList.contains('on')) + (hit(RB) ? 1 : -1) + T.length) % T.length]);
     } else if (hit(A)) {
       const f = this.focus; if (!f) return;
       if (f.tagName === 'SELECT') { f.selectedIndex = (f.selectedIndex + 1) % f.options.length; f.dispatchEvent(new Event('change')); } else if (f.tagName !== 'INPUT') f.click();
     } else if (hit(B)) {
-      if (top.id === 'pause') this.ui.closePause(); else if (!click(q('.backb')) && !click(q('.btn.back')) && this.ui.state.node && q('.npanel')) { const id = this.ui.state.node; this.ui.state.node = null; this.ui._renderMenu(); this.panel = false; const n = q(`.node[data-id="${id}"]`); if (n) this._go(n); }
+      if (top.id === 'pause') this.ui.closePause(); else if (!(q('.smap.svc') && click(q('.tab[data-id=dungeon]'))) && !click(q('.btn.back')) && this.ui.state.node && q('.npanel')) { const id = this.ui.state.node; this.ui.state.node = null; this.ui._renderMenu(); this.panel = false; const n = q(`.node[data-id="${id}"]`); if (n) this._go(n); }
     } else if (hit(Y) && top.id === 'menu') click(q('.npanel .deploy') || q('.foot .deploy'));
     if (this._top() === top) this._keep(top);
   }

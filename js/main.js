@@ -189,7 +189,7 @@ new ResizeObserver(resize).observe(root); window.addEventListener('resize', resi
 function toMenu() {
   teardown();
   state = 'menu'; paused = false;
-  ui.showHud(false); input.setEnabled(false);
+  ui.showHud(false); input.setEnabled(false); ui.state.open = {}; ui.state.winfo = {}; ui.state.sel = null; ui.el.menu._tab = '';   // back from battle: loadout drawers shut
   if (rogue && rogue.dead) { rogue = null; profile = armory; ui.showModeSelect(); return; }
   ui.showMenu(profile);
 }
