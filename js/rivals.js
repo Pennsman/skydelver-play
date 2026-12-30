@@ -30,6 +30,8 @@ const GUN = {
   bonespur: { r: 26, cd: 1.6, n: 1, heat: 4, p: 'bullet', dmg: 5, v: 42, sp: 0.14, c: 4, s: 1.2, col: 0xe8dcc0 },
   acidspitter: { r: 26, cd: 2, n: 10, gap: 0.08, heat: 1.4, p: 'plasma', dmg: 3, v: 28, sp: 0.1, s: 0.8, el: ACID, col: 0xb4ff3c },
   sporepod: { r: 30, cd: 3, n: 2, gap: 0.35, heat: 6, p: 'plasma', dmg: 13, v: 15, sp: 0.12, s: 1.6, aoe: 3.4, el: ACID, col: 0x9acd32 },
+  flamer: { r: 14, cd: 1.5, n: 18, gap: 0.055, heat: 0.9, p: 'plasma', dmg: 1.7, v: 26, sp: 0.14, el: MELT, col: 0xff7a28 },
+  mortar: { r: 38, cd: 3.6, n: 2, gap: 0.45, heat: 9, p: 'shell', dmg: 15, v: 19, sp: 0.05, aoe: 3.6, col: 0xffa850 },
   claws: { r: 4.2, cd: 1.1, tel: 0.35, heat: 4, melee: 3, dmg: 9, col: 0xffb090 },
   maul: { r: 5, cd: 2.4, tel: 0.75, heat: 9, melee: 4.2, dmg: 26, col: 0xffa040 },
 };
@@ -47,7 +49,7 @@ function build(e, cid, ch) {
 }
 function shot(e, ctx, q, aim) {
   const g = q.g, sc = e.md.scale, at = e.md.mounts[q.i] || { x: 0, y: 1, z: 1 }, s = sin(e.yaw), c = cos(e.yaw), x = e.pos.x + (at.x * c + at.z * s) * sc, z = e.pos.z + (-at.x * s + at.z * c) * sc;
-  for (let k = 0; k < (g.c || 1); k++) { const a = aim + (K.R(ctx) - 0.5) * 2 * (g.sp || 0.02), sz = g.s || 1; ctx.fireProjectile({ team: 'enemy', x, z, y: min(3.6, max(1.6, (e.md.H + 0.45 + at.y) * sc)), dx: sin(a), dz: cos(a), speed: g.v * (g.c ? 0.92 + K.R(ctx) * 0.16 : 1), damage: g.dmg * e.dmgMul, radius: 0.4 + sz * 0.12, life: g.r * 1.35 / g.v + (g.p === 'missile' ? 1 : 0), color: g.col, kind: g.p, size: sz, aoe: g.aoe || 0, pierce: 0, el: g.el || null, homing: g.home && e.tgt && e.tgt.alive ? e.tgt : null, from: e.pos }); }
+  for (let k = 0; k < (g.c || 1); k++) { const a = aim + (K.R(ctx) - 0.5) * 2 * (g.sp || 0.02), sz = g.s || 1; ctx.fireProjectile({ team: 'enemy', x, z, y: min(3.6, max(1.6, (e.md.H + 0.45 + at.y) * sc)), dx: sin(a), dz: cos(a), speed: g.v * (g.c ? 0.92 + K.R(ctx) * 0.16 : 1), damage: g.dmg * e.dmgMul, radius: 0.4 + sz * 0.12, life: g.p === 'shell' ? max(0.7, e.td / g.v) : g.r * 1.35 / g.v + (g.p === 'missile' ? 1 : 0), color: g.col, kind: g.p, size: sz, aoe: g.aoe || 0, pierce: 0, el: g.el || null, homing: g.home && e.tgt && e.tgt.alive ? e.tgt : null, from: e.pos }); }
   q.rec = 1; e.heat += g.heat; if (g.s > 1.5 && ctx.shake) ctx.shake(0.08);
 }
 function guns(e, dt, ctx) {

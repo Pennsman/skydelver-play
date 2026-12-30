@@ -112,10 +112,10 @@ export class ScrapFx {
   _shape(want) { if (want >= FLASK) return want; for (let i = 0; i < FLASK; i++) { const s = (want + i) % FLASK; if (this.used[s] < CAP[s]) return s; } return -1; }
   // throw the chunks of one logical pickup out of (k.x, y, k.z); they come to rest where the pickup itself drifts to
   drop(k, y = 2) {
-    const scrap = k.type === 'scrap', n = scrap ? max(2, min(7, Math.round(1.6 + k.amount / 8), this.live.length > 380 ? 2 : 7)) : 1, base = scrap ? min(1.75, 1.05 + k.amount * 0.013) : k.item ? 1.8 : 1.5, tint = k.item ? new THREE.Color(k.color) : null;
+    const scrap = k.type === 'scrap', n = scrap ? max(2, min(7, Math.round(1.6 + k.amount / 8), this.live.length > 380 ? 2 : 7)) : 1, base = scrap ? min(1.75, 1.05 + k.amount * 0.013) : k.color ? 1.8 : 1.5, tint = k.color ? new THREE.Color(k.color) : null;
     const cx = k.x + k.vx / 3.5, cz = k.z + k.vz / 3.5, a0 = random() * TAU, s0 = (random() * FLASK) | 0;
     for (let i = 0; i < n; i++) {
-      const sh = this._shape(scrap ? (s0 + i * 2) % FLASK : k.item ? PART : k.type === 'coolant' ? FLASK : KIT); if (sh < 0 || this.used[sh] >= CAP[sh]) break;
+      const sh = this._shape(scrap ? (s0 + i * 2) % FLASK : k.color ? PART : k.type === 'coolant' ? FLASK : KIT); if (sh < 0 || this.used[sh] >= CAP[sh]) break;
       let c = this.free.pop(); if (!c) { if (this.pool.length >= MAX) break; c = new Chunk(); this.pool.push(c); }
       c.on = true; c.own = k; c.sh = sh; this.used[sh]++; this.live.push(c); c.big = i === 0; c.k = 1; c.st = 0; c.hop = 0;
       c.sz = base * (scrap ? (i === 0 ? 1.12 : 0.72 + random() * 0.32) : 1);

@@ -10,7 +10,7 @@ import { installRivals } from './rivals.js';
 import { installLegion, LEGION_KINDS, LEGION_BOSSES } from './legion.js';
 import { Rig, fleshMat } from './rig.js';
 import { asBody, addForm, ascPal, formOf, PALS, frameMat, energyMat } from './ascend.js';
-import { ENEMY_KINDS, MECH_WT, RARITY, COMP_ORDER, COMP_DROP, MODELS, SUPER_MODELS, makeComponent, makeSuper, SHOCK_MULT, RAW_MULT, dmgType } from './data.js';
+import { ENEMY_KINDS, MECH_WT, RARITY, COMP_ORDER, COMP_DROP, MODELS, SUPER_MODELS, makeComponent, makeSuper, SHOCK_MULT, MELT_PASS, dmgType } from './data.js';
 import { TRAITS, champDef, champBuild } from './champions.js';
 
 const PI = Math.PI, TAU = PI * 2;
@@ -250,7 +250,7 @@ class Enemy {
     if (this.invuln > 0) { this.flash = 0.35; return 0; }
     const el = src && src.proj ? src.proj.el : null;
     if (src !== null) this.hurtT = 0;
-    const type = src ? dmgType(el) : ''; this.strong = '';   // each type beats one thing: shock > shields, melt > armor, raw > Bioids
+    const type = src ? dmgType(el) : ''; this.strong = '';   // each type beats one thing: shock > shields, melt > armor
     if (this.maxShield > 0) {
       this.shHitT = 0;
       if (this.shield > 0) {
@@ -259,11 +259,10 @@ class Enemy {
         if (amount <= 1e-6) { if (src !== null && !this.boss) this._hurtAlert(src); return ab; }
       } else if (this.shBrk > 0) amount *= 1.25; // shield down: hull is exposed
     }
-    if (type === 'raw' && ENEMY_KINDS[this.kind] && ENEMY_KINDS[this.kind].faction === 'bioid') { amount *= RAW_MULT; this.strong = type; }
-    if (this.plate > 0) {   // plates: less damage while they last. Melting weapons go straight through and wear them off
-      if (type !== 'melt') amount *= 1 - this.def.armor * this.plate / this.plateMax;
-      else {
-        this.strong = type; this.plate -= amount * el.melt; const c = this._ctx;
+    if (this.plate > 0) {   // plates: less damage while they last. Melting weapons pass through part of them and wear them off
+      amount *= 1 - this.def.armor * this.plate / this.plateMax * (type === 'melt' ? 1 - MELT_PASS : 1);
+      if (type === 'melt') {
+        this.strong = type; this.plate -= amount * el.melt * 0.5; const c = this._ctx;
         if (this.plate <= 0) { this.plate = 0; if (c) { fx(c, 'debris', this.pos.x, this.pos.z, { count: 8, scale: this.fxS, color: 0x8a7a68, y: this.hgt * 0.5 }); fx(c, 'spark', this.pos.x, this.pos.z, { y: this.hgt * 0.5, color: 0xff8a30, scale: 2 }); } }
         else if (c && Math.random() < 0.3) fx(c, 'spark', this.pos.x, this.pos.z, { y: this.hgt * 0.5, color: 0xff8a30, scale: 0.6 });
       }
@@ -2273,7 +2272,7 @@ export function rollDrops(enemy, rng) {
 
 // ---------------------------------------------------------------- loot
 // Drops are typed components (see data.js makeComponent): weighted type, random base model, rarity shifted by dungeon tier.
-export function rollLoot(tier, rng, opts = {}) {   // opts.minRarity: floor (depots, bosses)
+export function rollLoot(tier, rng, opts = {}) {   // opts.minRarity: floor (depots, bosses); opts.maxRarity: ceiling
   const r = rng || Math.random;
   tier = mx(1, Math.round(tier) || 1);
   let total = 0; const w = [];
@@ -2285,6 +2284,7 @@ export function rollLoot(tier, rng, opts = {}) {   // opts.minRarity: floor (dep
   let tt = 0; for (const k of TYPES) tt += COMP_DROP[k] || 0;
   let tr = r() * tt, type = TYPES[0];
   for (const k of TYPES) { tr -= COMP_DROP[k] || 0; if (tr <= 0) { type = k; break; } type = k; }
+  if (opts.maxRarity >= 0) ri = Math.min(ri, opts.maxRarity);   // the shuttle's clearance
   let models = MODELS[type];
   if (type === 'weapon') {   // class weights: guns 50 / arcane 30 / mutant 20
     const cr = r() * 100, cls = cr < 50 ? 'machine' : cr < 80 ? 'ascendant' : 'mutant';

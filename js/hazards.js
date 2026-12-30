@@ -28,7 +28,7 @@ export class Hazards {
   once(kind, x, z, r) { this.list.push({ kind, x, z, r, state: 0, t: 0, mesh: null, once: true }); }   // strikes one time, then it is gone
   hit(h, K) {
     const c = this.c;
-    for (const a of c.ctx.targets) { if (!a.alive || Math.hypot(a.pos.x - h.x, a.pos.z - h.z) > h.r + (a.radius || 1) * 0.4) continue; a.takeDamage(a.maxHp * K.pl, { team: 'enemy', aoe: true }, h.x, h.z, K.el); }
+    for (const a of c.ctx.targets) { if (!a.alive || Math.hypot(a.pos.x - h.x, a.pos.z - h.z) > h.r + (a.radius || 1) * 0.4) continue; a.takeDamage(a.maxHp * K.pl * (a === c.player ? 1 : 0.3), { team: 'enemy', aoe: true }, h.x, h.z, K.el); }
     for (const e of c.enemies) { if (!e.alive || e.flying || (e.def && (e.def.structure || e.def.static)) || (e.up !== undefined && e.up < 0.5) || Math.hypot(e.pos.x - h.x, e.pos.z - h.z) > h.r + e.radius * 0.4) continue; e.takeDamage(e.boss ? K.foe * 0.4 : K.foe, null); }
   }
   update(dt) {

@@ -28,6 +28,10 @@ html, body { margin: 0; height: 100%; background: #020305; overflow: hidden; ove
 #vignette, #lowhp { position: absolute; inset: 0; pointer-events: none; opacity: 0; z-index: 5; }
 #vignette { background: radial-gradient(ellipse at center, transparent 45%, rgba(255, 20, 20, .75) 100%); }
 #lowhp { background: radial-gradient(ellipse at center, transparent 55%, rgba(255, 0, 0, .55) 100%); }
+#heatGlow { position: absolute; inset: 0; pointer-events: none; opacity: 0; z-index: 5; transition: opacity .25s linear; }
+#heatGlow::before { content: ''; position: absolute; inset: 0; box-shadow: inset 0 0 9vmin 2vmin rgba(255, 44, 10, .85), inset 0 0 26vmin 3vmin rgba(255, 60, 16, .5); border: .5vmin solid rgba(255, 90, 40, .8); animation: heatpulse .9s ease-in-out infinite; }
+#heatGlow.burn::before { animation-duration: .4s; }
+@keyframes heatpulse { 50% { opacity: .55; } }
 #lowhp.on { animation: lowpulse 1s ease-in-out infinite; }
 @keyframes lowpulse { 0%, 100% { opacity: .15; } 50% { opacity: .9; } }
 

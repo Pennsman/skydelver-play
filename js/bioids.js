@@ -15,7 +15,7 @@ const slotsFor = (id, base) => { const e = EXTRA[id]; return e ? [...base.slice(
 
 export function grownWeapon(wid, mat) { const g = new THREE.Mesh(bodyInfo('w_' + wid).geo, mat); return g; }
 export function buildCreature(id, ch, isAlly, wl, weaponModel, materials) {
-  if (!hasBody(id)) id = 'behemoth'; const rar = max(0, min(4, ch.rarity | 0)), scale = ch.scale * (isAlly ? 0.82 : 1), mat = fleshMat(GLOW[id] || ch.accent, RAR[rar] || GLOW[id]); mat.userData.u.uBone.value.setHex(BONE[rar]);
+  if (!hasBody(id)) id = 'behemoth'; const rar = max(0, min(4, ch.rarity | 0)), scale = ch.scale * (isAlly === true ? 0.82 : 1), mat = fleshMat(GLOW[id] || ch.accent, RAR[rar] || GLOW[id]); mat.userData.u.uBone.value.setHex(BONE[rar]);
   if (rar) mat.userData.u.uGlow.value.lerp(new THREE.Color(RAR[rar]), 0.3);
   const rig = new Rig(id, { mat, scale, local: true }), root = new THREE.Group(); root.add(rig.root); const info = rig.L, hipY = info.bones[rig.hip].q[1], H = hipY * 0.95;
   let ring = null; if (isAlly) { ring = new THREE.Mesh(new THREE.RingGeometry(1.7, 2.1, 20).rotateX(-Q), new THREE.MeshBasicMaterial({ color: ch.accent, transparent: true, opacity: 0.7, depthWrite: false })); ring.position.y = 0.08; ring.scale.setScalar(scale); root.add(ring); }

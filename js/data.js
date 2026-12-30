@@ -159,6 +159,43 @@ export const CHASSIS = {
     utility: 'brace', ultimate: 'orbitalStrike',
     blurb: 'The slowest mech, the biggest guns. Dig in to fire faster and shrug off hits.',
   },
+  hornet: {
+    name: 'HORNET', size: 'light', role: 'Jump Harrier', color: 0x8a7a34, accent: 0xffd860,
+    crew: ['Tavi (pilot)', 'Tavi\'s Twin (missiles)'],
+    hp: 440, speed: 10.4, turn: 6.4, armor: 9, weight: 6.5, maxWeight: 23, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 230, cool: 14, radius: 1.5, scale: 0.98,
+    mass: 2, accel: 21, brake: 25, turnAccel: 19,
+    weapons: ['srm', 'autocannon', 'scatter'],
+    utility: 'jumpJets', ultimate: 'overdrive',
+    blurb: 'Goes over things. Jump Jets carry it out of trouble or on top of someone, then it empties an SRM rack point blank.',
+  },
+  kestrel: {
+    name: 'KESTREL', size: 'light', role: 'Recon', color: 0x6a7c84, accent: 0x9fe6ff,
+    crew: ['Wren Adeyo (pilot)', 'The Listener (sensors)'],
+    hp: 370, speed: 12, turn: 7.2, armor: 6, weight: 5, maxWeight: 20, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 210, cool: 16, radius: 1.4, scale: 0.94,
+    mass: 1.6, accel: 25, brake: 29, turnAccel: 23,
+    weapons: ['laser', 'machinegun', 'machinegun'],
+    utility: 'scan', ultimate: 'overdrive',
+    blurb: 'The fastest mech, with the widest eyes. Sensor Sweep shows everything around it, even through walls, and makes it easier to hurt.',
+  },
+  brand: {
+    name: 'BRAND', size: 'light', role: 'Firestarter', color: 0x7c3a28, accent: 0xff9040,
+    crew: ['Old Ketch (pilot)', 'Smudge (fuel)'],
+    hp: 480, speed: 9.4, turn: 5.6, armor: 12, weight: 7.5, maxWeight: 24, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 270, cool: 15, radius: 1.55, scale: 1.0,
+    mass: 2.5, accel: 18, brake: 22, turnAccel: 16,
+    weapons: ['flamer', 'flamer', 'scatter'],
+    utility: 'smoke', ultimate: 'overdrive',
+    blurb: 'Tough for its size, and only happy up close. Walk in under a Smoke Screen, then set the room on fire.',
+  },
+  anvil: {
+    name: 'ANVIL', size: 'medium', role: 'Field Engineer', color: 0x4c6c6e, accent: 0xffb868,
+    crew: ['Forewoman Hask (pilot)', 'Bolt (rigger)', 'Nut (rigger)'],
+    hp: 480, speed: 8, turn: 4, armor: 14, weight: 10, maxWeight: 31, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 240, cool: 16, radius: 1.75, scale: 1.12,
+    drive: [0.5, 1],
+    mass: 3.6, accel: 9, brake: 12, turnAccel: 6.5,
+    weapons: ['autocannon', 'mortar', 'laser'],
+    utility: 'sentry', ultimate: 'sanctuary',
+    blurb: 'Brings its own backup. Drop a Sentry Gun to hold a doorway while the mortar works on the room behind it.',
+  },
   // ---- ASCENDANTS: open-frame mechs, no plating at all. Pilots fused with ninites and an unexplained cosmic power. Low hull, big innate shields.
   tempest: {
     name: 'TEMPEST', size: 'medium', role: 'Stormcaller', faction: 'ascendant', color: 0x5d7898, accent: 0x8ff4ff, shieldColor: 0x7fe8ff,
@@ -291,11 +328,11 @@ export const CHASSIS = {
 };
 
 // How much each mech sees, in degrees around where it faces; the rest is a blind spot. front: also blind over this many degrees dead ahead (eyes on the sides).
-const VIEW = { bulwark: 155, bastion: 155, mender: 155, jackal: 180, talon: 180, wraith: 120, nova: 155, cinder: 155, oracle: 360, veil: 210, wisp: 210, tempest: 210, matriarch: 240, gorehorn: 210, behemoth: 210, harrow: 210, vitriol: 100, skitter: 330 };
+const VIEW = { hornet: 180, kestrel: 270, brand: 155, anvil: 180, bulwark: 155, bastion: 155, mender: 155, jackal: 180, talon: 180, wraith: 120, nova: 155, cinder: 155, oracle: 360, veil: 210, wisp: 210, tempest: 210, matriarch: 240, gorehorn: 210, behemoth: 210, harrow: 210, vitriol: 100, skitter: 330 };
 for (const id in VIEW) CHASSIS[id].view = VIEW[id];
 CHASSIS.skitter.viewFront = 30;
 // Hardpoints on each body. `weapons` above only fills the first few; the rest start empty and grow or bolt on a visible mount when used.
-const SLOTS = { bulwark: 5, bastion: 6, mender: 4, jackal: 4, talon: 5, wraith: 4, tempest: 4, veil: 4, nova: 5, wisp: 2, cinder: 4, oracle: 5, skitter: 4, harrow: 5, vitriol: 5, behemoth: 5, gorehorn: 5, matriarch: 6 };
+const SLOTS = { hornet: 4, kestrel: 4, brand: 4, anvil: 5, bulwark: 5, bastion: 6, mender: 4, jackal: 4, talon: 5, wraith: 4, tempest: 4, veil: 4, nova: 5, wisp: 2, cinder: 4, oracle: 5, skitter: 4, harrow: 5, vitriol: 5, behemoth: 5, gorehorn: 5, matriarch: 6 };
 for (const id in SLOTS) CHASSIS[id].slots = SLOTS[id];
 export const slotList = (ch) => Array.from({ length: ch.slots }, (_, i) => ch.weapons[i] || null);   // starting weapon per hardpoint, null = empty
 // cosines of the edges of a view: in sight when a <= cos(angle off the nose) <= b. slack: widen by this angle (radians)
@@ -348,13 +385,13 @@ export function mountReason(chassisId, weapon, sys) {
   return 'incompatible';
 }
 export const canMount = (chassisId, weapon, sys) => mountReason(chassisId, weapon, sys) === '';
-// DAMAGE TYPES: each is strong against one thing and normal against the rest. The same rules hold for the player and for enemies.
-export const SHOCK_MULT = 2;   // electric against shields
-export const RAW_MULT = 1.5;   // raw against Bioids
+// DAMAGE TYPES: electric and melting are strong against one thing and normal against the rest. The same rules hold for the player and for enemies.
+export const SHOCK_MULT = 1.5;   // electric against shields
+export const MELT_PASS = 0.5;   // melting: share of the armor it ignores
 export const DMG_TYPES = {
-  raw:   { name: 'Raw', vs: 'Bioids', bonus: `+${Math.round((RAW_MULT - 1) * 100)}%`, color: 0xff5040, css: '#ff9a78' },
+  raw:   { name: 'Raw', vs: '', bonus: '', color: 0xff5040, css: '#ff9a78' },   // plain damage: no bonus
   shock: { name: 'Electric', vs: 'Shields', bonus: `+${Math.round((SHOCK_MULT - 1) * 100)}%`, color: 0x9ff6ff, css: '#9fe8f8' },
-  melt:  { name: 'Melting', vs: 'Armor', bonus: 'ignores it', color: 0xff8a30, css: '#ffb060' },
+  melt:  { name: 'Melting', vs: 'Armor', bonus: 'ignores half', color: 0xff8a30, css: '#ffb060' },
 };
 export const dmgType = (el) => (el && el.shock ? 'shock' : el && el.melt ? 'melt' : 'raw');
 export const SHIELD_LOCK = 10; // seconds offline after a shield breaks
@@ -538,7 +575,7 @@ export function starterItemsFor(chassisId) {
 
 // ---- MECH RARITY + GARAGE UPGRADES. mech record = profile.mechs[chassisId] = { rarity, up: {hull,cooling,frame,drive} }; none = the base version.
 // A chassis' normal stats are its lowest rarity; every rarity step above that and every garage level adds to them.
-export const MECH_BASE_RARITY = { bulwark: 1, bastion: 1, nova: 1, behemoth: 1, gorehorn: 1, matriarch: 1 };   // the heavies start at Uncommon; all others at Common
+export const MECH_BASE_RARITY = {};   // chassis whose lowest version is above Common (none now: the heavies have a Common version again)
 const _MECH_STEP = { hp: 0.12, heatCap: 0.07, cool: 0.1, maxWeight: 0.1, speed: 0.04, turn: 0.04 };   // per rarity step
 export const MECH_UPS = {
   hull:    { id: 'hull', name: 'Hull', desc: '+7% hull', add: { hp: 0.07 } },

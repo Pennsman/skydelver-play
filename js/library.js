@@ -2,7 +2,7 @@
 // Every number is read from the game's own data, so balance changes show up here by themselves. Only the enemy notes and rules are written by hand.
 import { TRAITS } from './champions.js';
 import { CHASSIS, SIZE_NAME, rosterOf, ENEMY_KINDS, WEAPON_NAMES, WEAPON_CLASS, WEAPON_WEIGHT, SUPER_MODELS, SUPER_NAMES, MODELS, COMP_TYPES, SPECIALS, WEAPON_SPECIALS, SYSTEMS, SYS_WEIGHT, RARITY, MECH_BASE_RARITY,
-  SHOCK_MULT, RAW_MULT, DMG_TYPES, dmgType, GEAR_UP_MAX, MECH_UP_MAX, makeComponent, statLines, viewText } from './data.js';
+  SHOCK_MULT, DMG_TYPES, dmgType, GEAR_UP_MAX, MECH_UP_MAX, makeComponent, statLines, viewText } from './data.js';
 import { WEAPONS, ABILITIES } from './combat.js';
 import { ENVS, FEATURES, FUEL_NEED } from './campaign.js';
 import { icon } from './icons.js';
@@ -36,7 +36,7 @@ const FOES = {
   asc_veil: ['Vanishes, reappears and fires a burst. Leaves decoys that explode.', 'A purple ring shows where it will appear. Aim there.'],
   asc_nova: ['Calls armor-melting meteors and wells that drag you in.', 'It is slow. Rush it between casts.'],
   scout: ['Races around you firing a light gun.', 'Fast but thin. Lead it, or let it come to you.'],
-  gatling: ['Bolted down. Spins up, then sprays a stream that follows you.', 'It turns slowly. Outrun the stream or break its line of sight.'],
+  gatling: ['Bolted down. Spins up once, then hardly ever stops firing.', 'It turns slowly. Outrun the stream or break its line of sight.'],
   flamer: ['Bolted down. Sweeps fire over everything close.', 'It cannot reach far. Stay out of the marked cone.'],
   battery: ['Bolted down. Launches packs of homing missiles.', 'Put a wall between you and the missiles.'],
   lancer: ['Bolted down. Sweeps an armor-melting beam across the room.', 'The far edge of the sweep is marked first. Get behind it or behind cover.'],
@@ -60,7 +60,7 @@ const FOES = {
   den: ['Mutants keep crawling out of it.', 'Break it early and they stop coming.'],
   martyr: ['A moving fortress. Heavy cannons, gatlings, shell rain, homing missiles and a ram.', 'Melt its armor, and get out of its lane when the ground lights up.'],
   archon: ['The oldest Ascendant. Blades, lightning, meteors, a turning cross of beams, and a sun.', 'Lightning breaks its shield, which also stops the spell it is casting.'],
-  broodmaw: ['The mother of the hive. Claws, acid, spines, and a brood that never ends.', 'Bullets, blades and missiles hit it hardest. Save some for the young.'],
+  broodmaw: ['The mother of the hive. Claws, acid, spines, and a brood that never ends.', 'Save some shots for the young.'],
   sandmaw: ['A burrowing worm. Swallows the ground under you, over and over when hurt.', 'Leave the ring, then fire everything while it stands.'],
   titan: ['Stomps, swats, and roars to enrage mutants and call Ravagers.', 'Back out before the stomp lands, and clear the Ravagers.'],
   boss: ['Spinning fire, charges, volleys and drone waves. Gets tougher at two thirds and one third hull.', 'Its shot rings always leave a gap. Melt its armor early.'],
@@ -74,24 +74,26 @@ const FOE_GROUPS = [['machine', 'MACHINES'], ['beast', 'MUTANTS'], ['bioid', 'BI
 const isBig = (k) => { const d = ENEMY_KINDS[k]; return !!(d.act || d.big || k === 'boss'); };
 
 const RULES = [
-  ['heat', 'Heat', ['Firing, devices, shields and most abilities make heat.', 'At the limit you overheat: weapons shut off and you slow down until it drops to 35%.', 'Bioids never shut down. Past the limit they burn: 20% over costs 20% of the full hull every second.', 'Standing still cools faster.']],
+  ['heat', 'Heat', ['Firing, devices, shields and most abilities make heat.', 'At the limit you overheat: weapons shut off and you slow down until it drops to 35%.', 'Bioids never shut down. Past the limit they burn: 20% over costs 20% of the full hull every second.', 'The screen edges glow red from 80% heat in a Bioid.', 'Standing still cools faster.']],
   ['plating', 'Armor', ['Each hit is reduced by two random rolls from 0 to your armor, added together.', 'At least 20% of a hit always gets through.', 'Front, sides and rear are separate.', 'Armor does nothing while a shield is up.', 'Melting attacks wear it off. Repair bays restore it.']],
   ['missiles', 'Missiles', ['Few uses, big payloads. Save them for bosses, heavies and crowds.', 'Put them in their own group: each tap launches one rack.', 'Racks with several uses reload between launches.', 'They leave the tube slowly, then speed up. Launch early.', 'Repair bays refill them. Bulwarks, Missile Magazines and the Deep Magazine perk add uses.']],
-  ['regrow', 'Bioids and mutants', ['Mutants are monsters. They think and move for themselves.', 'Bioids are grown bodies with no mind. A creature seals itself inside to pilot one.', 'Bioids have huge hulls but do not heal on their own.', `Raw damage hurts them most: +${pct(RAW_MULT - 1)}.`]],
+  ['regrow', 'Bioids and mutants', ['Mutants are monsters. They think and move for themselves.', 'Bioids are grown bodies with no mind. A creature seals itself inside to pilot one.', 'Bioids have huge hulls but do not heal on their own.']],
   ['shield', 'Shields', ['A shield starts to recharge after 8 seconds without a hit. Any hit restarts the wait.', 'A raised shield holds part of your heat bar (marked blue). Bigger shields hold more, up to half.', 'Overheat and your shield drops for 10 seconds.', 'Shields take damage first and protect your armor from melting.', 'Enemies whose shield breaks are stunned briefly and take 25% more damage.']],
-  ['laser', 'Damage types', ['Every weapon is strong against one thing. Nothing is weak.', `ELECTRIC beats SHIELDS: +${pct(SHOCK_MULT - 1)} damage. ${names('shock')}.`, `MELTING beats ARMOR: goes straight through and wears it off. ${names('melt')}.`, `RAW beats BIOIDS: +${pct(RAW_MULT - 1)} damage. ${names('raw')}.`, 'Enemy weapons follow the same rules against you.']],
+  ['laser', 'Damage types', ['Two types have a strength. Nothing is weak.', `ELECTRIC beats SHIELDS: +${pct(SHOCK_MULT - 1)} damage. ${names('shock')}.`, `MELTING beats ARMOR: ignores half of it and wears it off. ${names('melt')}.`, `RAW is plain damage. ${names('raw')}.`, 'Enemy weapons follow the same rules against you.']],
   ['stabilizers', 'Weight', ['Heavier loads slow you, by up to 30% at your limit.', 'Past the limit, speed and turning drop fast. At 1.5 times the limit you cannot move.', 'Walk over small enemies to crush them. Heavier mechs crush harder.']],
   ['supernova', 'Surroundings', ['Red barrels, tanks, ammo, sacs, gas bulbs and charged crystals explode. They hurt you too.', 'Factories, obelisks, nests and dens call reinforcements until you break them.', 'Flame vents, storm glyphs, acid geysers and bone traps warn before they strike. They hit enemies too.', 'Grass, webs, bones and eggs can be walked through.']],
   ['mechs', 'Enemy mechs', ['The star map counts mechs like yours: light, medium and heavy. Nothing smaller.', 'They use the same machines and guns as you. One is a duel. Two at once is trouble.', 'They run hot. Push them until they shut down, then hit hard.', 'They often drop a part.']],
   ['crown', 'Champions', ['Named foes with a ring of blades at their feet. Always drop a better part.', ...Object.values(TRAITS).map(t => `${t.title.replace('the ', '').toUpperCase()}: ${t.desc}`)]],
   ['repair', 'Repair bays', ['Stop on one to restore hull and armor and clear heat.', 'Your weapons are off while it works, unless you run a Systems Bypass.', 'Each bay holds a limited charge.']],
   ['supernova', 'Supers', ['Supers charge slowly over time, and faster as you fight.', 'Most drain while active. Supernova spends everything at once.']],
-  ['fuel', 'Campaign', [`Collect ${FUEL_NEED} fuel cells to jump to the next world.`, 'Each world has a boss. Beat the last one to win.', 'You can bring home more mechs from mech ports.']],
+  ['fuel', 'Campaign', [`Collect ${FUEL_NEED} fuel cells to jump to the next world.`, 'Each world has a boss. Beat the last one to reach the fortress.', 'You can bring home more mechs from mech ports.']],
+  ['ship', 'Shuttle', ['The hold has a weight limit. Mechs, their gear and loose parts all count.', 'Too heavy and it stays put: sell, dump gear or leave a mech behind.', 'Enemy mechs, champions and bosses drop schematics. You keep them even if the run is lost.', 'Schematics buy a bigger hold, room for medium and heavy mechs, and clearance to find rarer parts.']],
+  ['skull', 'Fortresses', ['Lead up to five of your mechs inside. When yours falls, you take over the next.', 'Mechs lost there are gone for good. Repair bays patch up everyone close by.', 'Take a fortress to open the next difficulty and the next fortress.']],
   ['garage', 'Upgrades', [`Garages upgrade gear ${GEAR_UP_MAX} times and each part of a mech ${MECH_UP_MAX} times.`, 'Rarer gear starts stronger. Legendary parts and weapons carry a perk.']],
 ];
-const strong = (el) => { const t = DMG_TYPES[dmgType(el)]; return row('Strong against', `<span style="color:${t.css}">${t.vs} (${t.bonus})</span>`); };
+const strong = (el) => { const t = DMG_TYPES[dmgType(el)]; return !t.vs ? '' : row('Strong against', `<span style="color:${t.css}">${t.vs} (${t.bonus})</span>`); };
 const weakTo = (k) => `<span style="color:${DMG_TYPES[k].css}">${DMG_TYPES[k].name}</span>`;
-const foeWeak = (e, d) => { const w = [e.maxShield && 'shock', e.plateMax && 'melt', d.faction === 'bioid' && 'raw'].filter(Boolean); return w.length ? row('Weak to', w.map(weakTo).join(', ')) : ''; };
+const foeWeak = (e, d) => { const w = [e.maxShield && 'shock', e.plateMax && 'melt'].filter(Boolean); return w.length ? row('Weak to', w.map(weakTo).join(', ')) : ''; };
 const HARMS = new Set(['orbitalStrike', 'tempest', 'supernova', 'rampage']);   // supers that deal damage themselves
 function names(type) { return Object.keys(WEAPONS).filter(k => dmgType(WEAPONS[k]) === type).map(k => WEAPON_NAMES[k]).join(', '); }
 

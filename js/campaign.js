@@ -1,10 +1,12 @@
 // Campaign: the roguelite star map. Three acts; each act is one place (planet, station, asteroid belt, twin moons...) crossed node by node.
 // Pure logic + data (no three.js, no DOM). State lives in profile.camp and is saved with the roguelite profile.
 import { makeRng, CHASSIS, MECH_BASE_RARITY, RARITY, ENEMY_KINDS } from './data.js';
+import { fortMission } from './fortress.js';
 
 export const FUEL_NEED = 3;          // fuel cells to jump to the next act
 export const EJECT_CHANCE = 0.10;    // chance to escape a destroyed mech (only with another mech waiting)
-export const ACT_DIFF = [[0, 50], [30, 70], [60, 100]];
+export const ACT_DIFFS = [[[0, 36], [20, 54], [38, 70]], [[0, 50], [30, 70], [60, 100]], [[14, 62], [46, 84], [74, 100]]];   // per difficulty: lowest and highest site of each act
+export const actDiff = (c) => ACT_DIFFS[Math.max(0, Math.min(2, (c.diff || 1) - 1))];
 const ACT_COLS = [5, 6, 7];
 const ACT_LEN = [[6, 9], [11, 16], [16, 23]];   // areas (rooms) per map: first column .. boss
 
@@ -19,9 +21,9 @@ export const ENVS = {
 };
 // features a location can have (icons/labels in the UI use these ids)
 export const FEATURES = {
-  depot:    { id: 'depot', name: 'Depot', desc: 'Sealed cache: Rare or better loot, guaranteed.' },
+  depot:    { id: 'depot', name: 'Depot', desc: 'Sealed cache: three parts, well above the usual rarity.' },
   fuel:     { id: 'fuel', name: 'Fuel', desc: `Holds one fuel cell. ${FUEL_NEED} cells let you jump to the next world.` },
-  boss:     { id: 'boss', name: 'Boss', desc: 'A powerful machine guards several Rare or better drops.' },
+  boss:     { id: 'boss', name: 'Boss', desc: 'Guards the best parts on the site, and carries schematics.' },
   mechport: { id: 'mechport', name: 'Mech port', desc: 'A dormant mech you can claim and bring home.' },
   store:    { id: 'store', name: 'Store', desc: 'Buy and sell gear once the site is cleared.' },
   garage:   { id: 'garage', name: 'Garage', desc: 'Upgrade mechs and gear once the site is cleared.' },
@@ -50,7 +52,7 @@ function drawFac(env, r, not) { const W = ENVS[env].fac, k = Object.keys(W).filt
 const lerp = (a, b, k) => a + (b - a) * k;
 const shuffle = (a, r) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
-function genAct(ai, envId, bossKind, r) {
+function genAct(ai, envId, bossKind, r, ACT_DIFF) {
   const env = ENVS[envId], cols = ACT_COLS[ai], LANES = 4, [dLo, dHi] = ACT_DIFF[ai], [lLo, lHi] = ACT_LEN[ai];
   const grid = new Map(), key = (c, l) => c + ':' + l, edges = new Set();
   const node = (c, l) => { let n = grid.get(key(c, l)); if (!n) grid.set(key(c, l), n = { id: `a${ai}c${c}l${l}`, col: c, lane: l, next: [], features: [] }); return n; };
@@ -92,7 +94,7 @@ function genAct(ai, envId, bossKind, r) {
     }
   }
   for (const n of nodes) if (n.features.includes('boss')) { { const L = SITE_BOSSES[n.faction]; n.boss = L[Math.floor(r() * L.length)]; } n.difficulty = Math.min(dHi, n.difficulty + 8); }
-  const boss = { id: `a${ai}boss`, col: cols, lane: 1.5, x: (cols + 0.5) / (cols + 1), y: 0.5, next: [], features: ai < 2 ? ['boss', 'fuel'] : ['boss'], boss: bossKind, actBoss: true, name: ACT_BOSSES[bossKind].name, difficulty: ai ? dHi : 42, length: Math.max(7, lHi), faction: bossKind === 'phantom' ? 'ascendant' : 'machine' };
+  const boss = { id: `a${ai}boss`, col: cols, lane: 1.5, x: (cols + 0.5) / (cols + 1), y: 0.5, next: [], features: ai < 2 ? ['boss', 'fuel'] : ['boss'], boss: bossKind, actBoss: true, name: ACT_BOSSES[bossKind].name, difficulty: ai ? dHi : Math.min(42, dHi), length: Math.max(7, lHi), faction: bossKind === 'phantom' ? 'ascendant' : 'machine' };
   for (const n of nodes) if (n.col === cols - 1) n.next = [boss.id];
   nodes.push(boss);
   for (const n of nodes) {
@@ -154,9 +156,10 @@ export const CONDITIONS = {
 const COND_AT = { dune: ['ionstorm', 'blackout'], station: ['blackout', 'blackout', 'ionstorm'], asteroid: ['meteors'], moons: ['meteors', 'ionstorm'], ice: ['ionstorm', 'blackout'], hive: ['spores'] };
 export function condOf(n, env) { if (n.actBoss || n.difficulty < 10) return null; const q = (n.seed >>> 9) % 100, L = COND_AT[env]; return q < 34 && L ? CONDITIONS[L[q % L.length]] : null; }
 
-export function newCampaign(seed = Math.floor(Math.random() * 1e9)) {
+// diff 1..3: how hard the three worlds are, and which fortress waits behind them
+export function newCampaign(diff = 1, seed = Math.floor(Math.random() * 1e9)) {
   const r = makeRng(seed), envs = shuffle(Object.keys(ENVS), r), bosses = shuffle(Object.keys(ACT_BOSSES), r);
-  return { v: 2, seed, act: 0, fuel: 0, pos: null, acts: [0, 1, 2].map(i => genAct(i, envs[i], bosses[i], r)), stock: {}, lost: 0, won: false };
+  return { v: 2, hv: 1, diff, siege: false, seed, act: 0, fuel: 0, pos: null, acts: [0, 1, 2].map(i => genAct(i, envs[i], bosses[i], r, ACT_DIFFS[diff - 1] || ACT_DIFFS[0])), stock: {}, lost: 0, won: false };
 }
 export const curAct = (c) => { if ((c.v | 0) < 2) modernize(c); return c.acts[c.act]; };
 // runs started before sites had owners: give every unfinished site one, and its new size
@@ -167,21 +170,23 @@ function modernize(c) {
 export const nodeById = (c, id) => curAct(c).nodes.find(n => n.id === id) || null;
 // nodes the player may travel to now
 export function reachable(c) {
-  const A = curAct(c); if (c.won) return [];
+  const A = curAct(c); if (c.won || c.siege) return [];
   if (!c.pos) return A.nodes.filter(n => n.col === 0);
   const p = nodeById(c, c.pos); return p ? p.next.map(id => nodeById(c, id)) : [];
 }
 export const canJump = (c) => !c.won && c.act < 2 && c.fuel >= FUEL_NEED;
 export function jump(c) { if (!canJump(c)) return false; c.fuel -= FUEL_NEED; c.act++; c.pos = null; return true; }
 // services where the ship is docked: the landing port of every act has both; later sites only what the node lists
-export function services(c) { const n = c.pos && nodeById(c, c.pos); return n ? { store: n.features.includes('store'), garage: n.features.includes('garage') } : { store: true, garage: true }; }
+export function services(c) { if (c.siege) return { store: true, garage: true }; const n = c.pos && nodeById(c, c.pos); return n ? { store: n.features.includes('store'), garage: n.features.includes('garage') } : { store: true, garage: true }; }
 export const dockKey = (c) => c.act + ':' + (c.pos || 'port');
 // a finished map: move the ship there and bank fuel
 export function completeNode(c, id, fuel) {
   const n = nodeById(c, id); if (!n) return; n.done = true; c.pos = id;
   c.fuel += n.actBoss ? (c.act < 2 ? 3 : 0) : (fuel | 0);
-  if (n.actBoss && c.act === 2) c.won = true;
+  if (n.actBoss && c.act === 2) c.siege = true;   // the last world is open: the fortress is next
 }
+// the last chance to fill the hold: a fortress can be tried again while mechs are left
+export const siegeMission = (c) => fortMission(c.diff || 1, c.seed);
 export const lootTierOf = (n) => 1 + Math.round(n.difficulty / 16);
 // what world.js / main.js need to build the map of a node
 export function missionFor(c, id) {
@@ -196,11 +201,12 @@ function facMix(f, W) { const out = { machine: 0, beast: 0, bioid: 0, ascendant:
 // ---- mechs as loot
 const PORT_ODDS = [[60, 30, 9, 1, 0], [32, 38, 22, 7, 1], [12, 32, 34, 17, 5]];
 // a mech the player does not own yet, or a better version of one they do. null if nothing is left to offer
-export function rollMech(profile, act, r = Math.random) {
+export function rollMech(profile, act, r = Math.random, ok = () => true, maxRarity = 4) {
   const own = profile.owned || [], odds = PORT_ODDS[Math.min(2, act)], opts = [];
   for (const cid of Object.keys(CHASSIS)) {
+    if (!ok(cid)) continue;   // too big for the hold
     const min = Math.max(MECH_BASE_RARITY[cid] || 0, own.includes(cid) ? (((profile.mechs || {})[cid] || {}).rarity | 0) + 1 : 0);
-    for (let q = min; q < RARITY.length; q++) if (odds[q]) opts.push([cid, q, odds[q] * (own.includes(cid) ? 0.4 : 1)]);
+    for (let q = min; q <= Math.min(RARITY.length - 1, maxRarity); q++) if (odds[q]) opts.push([cid, q, odds[q] * (own.includes(cid) ? 0.4 : 1)]);
   }
   let t = opts.reduce((a, o) => a + o[2], 0) * r(); if (!opts.length) return null;
   for (const o of opts) if ((t -= o[2]) <= 0) return { cid: o[0], rarity: o[1] };
@@ -212,7 +218,7 @@ export const buyPrice = (it) => Math.round((it.value || 10) * 6 / 5) * 5;
 // stock is rolled once per dock and kept; roll(tier, rng, {minRarity}) = rollLoot
 export function storeStock(c, roll) {
   const k = dockKey(c); if (c.stock[k]) return c.stock[k];
-  const n = c.pos && nodeById(c, c.pos), tier = n ? lootTierOf(n) : 1 + Math.round(ACT_DIFF[c.act][0] / 16), r = makeRng((c.seed ^ (c.act * 7717 + (n ? n.seed : 3))) >>> 0), out = [];
+  const n = c.pos && nodeById(c, c.pos), tier = n ? lootTierOf(n) : 1 + Math.round(actDiff(c)[c.act][0] / 16), r = makeRng((c.seed ^ (c.act * 7717 + (n ? n.seed : 3))) >>> 0), out = [];
   for (let i = 0; i < STORE_SIZE; i++) out.push(roll(tier + 1, r, { minRarity: i === 0 ? 2 : i < 3 ? 1 : 0 }));
   return (c.stock[k] = out);
 }

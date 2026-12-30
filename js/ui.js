@@ -6,12 +6,13 @@ import { icon, hasIcon, glyph } from './icons.js';
 import { WEAPONS, ABILITIES, missileUses } from './combat.js';
 import { renderLibrary } from './library.js';
 import { renderMap, renderCampaignResult, renderService, abortCard, mechTag } from './starmap.js';
+import { renderShuttle, diffPick } from './shuttleui.js';
 import { services } from './campaign.js';
 
 const ABIL = {
   shield: 'Shield Bubble', cloak: 'Cloak', dash: 'Dash', repair: 'Repair Burst',
   orbitalStrike: 'Orbital Strike', overdrive: 'Overdrive', sanctuary: 'Sanctuary',
-  pounce: 'Pounce', regrow: 'Regrowth', targetLock: 'Target Lock', brace: 'Siege Stance', charge: 'Gore Charge', blink: 'Blink', emberTrail: 'Ember Trail',
+  jumpJets: 'Jump Jets', scan: 'Sensor Sweep', smoke: 'Smoke Screen', sentry: 'Sentry Gun', pounce: 'Pounce', regrow: 'Regrowth', targetLock: 'Target Lock', brace: 'Siege Stance', charge: 'Gore Charge', blink: 'Blink', emberTrail: 'Ember Trail',
   staticVeil: 'Static Veil', phaseShift: 'Phase Shift', gravityWell: 'Gravity Well', tempest: 'Tempest', eclipse: 'Eclipse', supernova: 'Supernova',
   rampage: 'Feral Rampage', deadeye: 'Deadeye',
 };
@@ -44,9 +45,9 @@ export class UI {
     this.root = root; this.h = handlers;
     const $ = (id) => root.querySelector('#' + id);
     this.el = {};
-    for (const id of ['hud', 'hpFill', 'shFill', 'hpBar', 'hpTxt', 'heatBar', 'heatFill', 'heatClaim', 'heatOver', 'heatTxt', 'heatLbl', 'dName', 'dScrap', 'dLoot',
+    for (const id of ['hud', 'hpFill', 'shFill', 'hpBar', 'hpTxt', 'heatBar', 'heatFill', 'heatClaim', 'heatGlow', 'heatOver', 'heatTxt', 'heatLbl', 'dName', 'dScrap', 'dLoot',
       'bossBar', 'bossFill', 'bossName', 'bossTxt', 'toasts', 'extract', 'extractRing', 'minimap', 'vignette', 'lowhp', 'menu', 'result',
-      'btnUtility', 'menuBtn', 'pause', 'dLeft', 'dFuel', 'dPort', 'padLock']) this.el[id] = $(id);
+      'btnUtility', 'menuBtn', 'pause', 'dLeft', 'dFuel', 'dPort', 'padLock', 'squad']) this.el[id] = $(id);
     this.cache = {};
     this.btns = {};
     for (const k of ['Utility']) {
@@ -117,7 +118,8 @@ export class UI {
     set('htt', hud.burning ? 'b' + Math.round(heatR * 100) : Math.round(heatF * 100) + (hud.overheated ? 'o' : ''), () => { E.heatTxt.textContent = hud.overheated ? 'VENTING' : Math.round((hud.burning ? heatR : heatF) * 100) + '%'; });
     set('hot', heatF > 0.8 && !hud.overheated, (v) => E.heatBar.classList.toggle('hot', v));
     set('over', !!hud.overheated, (v) => E.heatBar.classList.toggle('over', v));
-    set('hlb', hud.overheated ? 'OVERHEAT' : hud.burning ? 'BURNING' : 'HEAT', (v) => { E.heatLbl.textContent = v; });
+    { const g = hud.burns ? Math.max(0, Math.min(1, (heatR - 0.8) / 0.45)) : 0; set('hg', Math.round((g > 0 ? 0.3 + g * 0.7 : 0) * 50), (v) => { E.heatGlow.style.opacity = v / 50; E.heatGlow.classList.toggle('burn', heatR >= 1); }); }   // Bioids: red edges from 80%, full at 125%
+    set('hlb', hud.overheated ? 'OVERHEAT' : hud.burning ? 'BURNING' : hud.burns && heatR >= 0.8 ? 'HOT' : 'HEAT', (v) => { E.heatLbl.textContent = v; });
 
     set('dn', run.dungeonName, (v) => { E.dName.textContent = v || ''; });
     set('sc', hud.scrap ?? run.scrap, (v) => { E.dScrap.innerHTML = icon('scrap') + (v | 0); pop(E.dScrap); });
@@ -125,6 +127,7 @@ export class UI {
 
     // campaign: hostiles left, what this map holds (lit once taken), locked take-off pad
     set('left', run.remaining == null ? -1 : run.remaining, (v) => { E.dLeft.classList.toggle('hidden', v < 0); if (v >= 0) { E.dLeft.innerHTML = icon('mechs') + v; E.dLeft.classList.toggle('clear', v === 0); } });
+    { const Q = E.squad, L = run.squad; Q.classList.toggle('hidden', !L); if (L) { if (Q._n !== L.map(a => a.chassisId).join()) { Q._n = L.map(a => a.chassisId).join(); Q.innerHTML = L.map(a => `<div><b>${esc(CHASSIS[a.chassisId].name)}</b><u><s></s></u></div>`).join(''); } L.forEach((a, i) => { const d = Q.children[i], v = a.alive ? Math.ceil(a.hp / a.maxHp * 50) * 2 : 0; if (d._v !== v) { d._v = v; d.querySelector('s').style.width = v + '%'; d.className = v ? v < 30 ? 'low' : '' : 'gone'; } }); } }
     for (const [k, el, ic] of [['fuelHere', E.dFuel, 'fuel'], ['portHere', E.dPort, 'mechport']]) set(k, run[k] || 'none', (v) => { el.classList.toggle('hidden', v === 'none'); el.classList.toggle('got', v === 'taken'); el.innerHTML = icon(ic); if (v === 'taken') pop(el); });
     set('pad', run.padLocked ? (run.boss ? 2 : 1) : 0, (v) => {
       const was = this._padWas; this._padWas = v; clearTimeout(this._padT); E.padLock.classList.toggle('hidden', v !== 1); E.padLock.classList.remove('open');
@@ -334,6 +337,7 @@ export class UI {
     M.dataset.tab = S.screen; M.classList.toggle('stage', true); if (S.screen !== 'game') M._tab = '';
     if (S.screen === 'mode') return this._renderMode(M);
     if (S.screen === 'pick') return this._renderPick(M);
+    if (S.screen === 'shuttle') return renderShuttle(this, M);
     if (p.owned && !p.owned.includes(S.chassis)) S.chassis = p.owned[0];
     if (p.openDungeons && !p.openDungeons.includes(S.dungeon)) S.dungeon = p.openDungeons[0];
     const tabs = [['mech', 'MECH'], ['dungeon', p.camp ? 'MAP' : 'DUNGEON'], ['loadout', 'LOADOUT'], ['systems', 'DEVICES']], sv = p.camp ? services(p.camp) : {};
@@ -461,9 +465,9 @@ export class UI {
     }]];
     S.confirmNew = false;
     if (saved) btns.unshift(['CONTINUE', 'solid', () => { const p = this.h.onRogueContinue && this.h.onRogueContinue(); if (p) { S.chassis = (p.owned && p.owned[0]) || p.lastChassis; S.dungeon = p.lastDungeon || 'outpost'; S.screen = 'game'; S.tab = p.camp ? 'dungeon' : 'mech'; this.showMenu(p); } }]);
-    wrap.appendChild(mk('THREE WORLDS', 'CAMPAIGN', 'Pick a route. Take the fuel. Beat the last boss.', btns, 'main'));
+    wrap.appendChild(mk('THREE WORLDS', 'CAMPAIGN', 'Cross three worlds, gather a squad, take the fortress.', btns, 'main'));
     wrap.appendChild(mk('ARMORY', 'FREE PLAY', 'Every mech and your permanent stash.', [['ENTER ARMORY', '', () => { const p = this.h.onArmory && this.h.onArmory(); S.screen = 'game'; this.showMenu(p || S.profile); }]], ''));
-    const lib = document.createElement('div'); lib.className = 'btn libb'; lib.innerHTML = icon('book') + ' LIBRARY'; this._on(lib, () => this.openLibrary()); wrap.appendChild(lib);
+    const lib = document.createElement('div'); lib.className = 'btn libb'; lib.innerHTML = icon('book') + ' LIBRARY'; this._on(lib, () => this.openLibrary()); const sh = document.createElement('div'); sh.className = 'btn libb'; sh.innerHTML = icon('ship') + ` SHUTTLE <em>${icon('schem')}${this.h.meta().sch}</em>`; this._on(sh, () => { S.screen = 'shuttle'; this._renderMenu(); }); const two = document.createElement('div'); two.className = 'mrow lib2'; two.append(sh, lib); wrap.appendChild(two);
     M.appendChild(wrap);
     this._preview(CHASSIS[S.chassis] ? S.chassis : 'bulwark', null, -0.24);
   }
@@ -475,9 +479,9 @@ export class UI {
     this._mechStage(st, S.choices, S.pick, computeStats(S.pick, []).mods, () => null, (id) => { S.pick = id; this._renderMenu(); });
     const foot = document.createElement('div'); foot.className = 'foot';
     const back = document.createElement('div'); back.className = 'btn back'; back.textContent = 'BACK'; this._on(back, () => { S.screen = 'mode'; this._renderMenu(); });
-    const sum = document.createElement('div'); sum.className = 'sum';
+    const sum = diffPick(this);
     const go = document.createElement('div'); go.className = 'deploy'; go.textContent = 'TAKE ' + CHASSIS[S.pick].name;
-    this._on(go, () => { const id = S.pick, p = this.h.onRoguePick && this.h.onRoguePick(id); S.chassis = id; S.dungeon = 'outpost'; S.screen = 'game'; S.tab = p && p.camp ? 'dungeon' : 'mech'; this.showMenu(p || S.profile); });
+    this._on(go, () => { const id = S.pick, p = this.h.onRoguePick && this.h.onRoguePick(id, S.diff); S.squad = null; S.cargo = false; S.chassis = id; S.dungeon = 'outpost'; S.screen = 'game'; S.tab = p && p.camp ? 'dungeon' : 'mech'; this.showMenu(p || S.profile); });
     foot.append(back, sum, go); M.appendChild(foot);
     this._preview(S.pick, null, -0.06);
   }
@@ -689,7 +693,7 @@ export class UI {
     const row = (k, v) => `<div class="ir"><span>${k}</span><b>${v}</b></div>`;
     const f = (v) => (Math.round(v * 10) / 10).toString();
     const dl = (mod, lowerBetter) => { if (!mod || Math.abs(mod) < 0.005) return ''; const good = lowerBetter ? mod < 0 : mod > 0; return ` <i class="${good ? 'up' : 'dn'}">(${mod > 0 ? '+' : '\u2212'}${Math.round(Math.abs(mod) * 100)}%)</i>`; };
-    const strong = (el) => { const t = DMG_TYPES[dmgType(el)]; return row('Strong against', `<span style="color:${t.css}">${t.vs} (${t.bonus})</span>`); };
+    const strong = (el) => { const t = DMG_TYPES[dmgType(el)]; return !t.vs ? '' : row('Strong against', `<span style="color:${t.css}">${t.vs} (${t.bonus})</span>`); };
     const out = [row('Class', `<span style="color:${CLASS_COL[it.wclass] || '#ccc'}">${CLASS_NAME[it.wclass] || it.wclass}</span>${sup ? ' \u00B7 SUPER (ultimate)' : ''}`), `<div class="ir inote">${esc(MOUNT_TXT[it.wclass] || '')}</div>`];
     if (sup) {
       const A = ABILITIES[it.base] || SUPER_FALLBACK[it.base] || {};

@@ -4,10 +4,12 @@ import { FAC_NAME, forceOf, missionFor, condOf, ENVS, ACT_BOSSES, FUEL_NEED, cur
 import { icon, hasIcon } from './icons.js';
 import { sfx } from './audio.js';
 import { drawPlace } from './places.js';
+import { holdGauge, cargoPanel, renderSiege } from './shuttleui.js';
+import { fortFor } from './fortress.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const el = (cls, html = '', tag = 'div') => { const e = document.createElement(tag); e.className = cls; if (html) e.innerHTML = html; return e; };
-const FEAT = { depot: ['Depot', 'Rare or better, guaranteed'], fuel: ['Fuel', '1 cell'], boss: ['Boss', 'Rare drops, hard fight'], mechport: ['Mech port', 'A mech to claim'], store: ['Store', 'Trade once cleared'], garage: ['Garage', 'Upgrade once cleared'] };
+const FEAT = { depot: ['Depot', 'Three parts, better odds'], fuel: ['Fuel', '1 cell'], boss: ['Boss', 'Best parts, 5 schematics'], mechport: ['Mech port', 'A mech to claim'], store: ['Store', 'Trade once cleared'], garage: ['Garage', 'Upgrade once cleared'] };
 const ROMAN = ['I', 'II', 'III'];
 const DCOL = ['#8fbf5a', '#d8c04a', '#f09a38', '#ee5a30', '#e0305a'];
 const dLevel = (d) => Math.max(1, Math.min(5, Math.ceil(d / 20)));
@@ -23,6 +25,7 @@ export function renderMap(ui, M) {
   if (S.mapKey !== key) { S.mapKey = key; S.node = null; S.mapX = null; const c = camp.pos && nodeById(camp, camp.pos); if (c && c.actBoss && canJump(camp)) S.node = 'jump'; }
   const W0 = el('smap'); W0.style.setProperty('--env', ENVS[A.env].color); M.appendChild(W0);
   W0.appendChild(strip(ui, camp, A));
+  if (camp.siege) { renderSiege(ui, W0); if (S.cargo) W0.appendChild(cargoPanel(ui)); return; }
 
   const reach = new Set(reachable(camp).map(n => n.id)), by = new Map(A.nodes.map(n => [n.id, n])), open = new Set(reach);
   for (const n of A.nodes) if (open.has(n.id)) n.next.forEach(id => open.add(id));   // nodes come sorted by column
@@ -58,14 +61,14 @@ export function renderMap(ui, M) {
     const ros = missionFor(camp, n.id).roster, fe = n.actBoss ? icon(nodeIcon(n)) : n.features.map(f => `<i class="f-${f}">${icon(f)}</i>`).join('') || '<u></u>';
     b.innerHTML = `<div class="fe">${fe}</div><div class="nn"><span>${icon('len')}${n.length}</span></div>${mechRow(ros)}<div class="dl">${[1, 2, 3, 4, 5].map(i => `<s class="${i <= lv ? 'on' : ''}"></s>`).join('')}</div>${st === 'cur' ? `<div class="mk">${icon('ship')}</div>` : st === 'done' ? `<div class="mk">${icon('check')}</div>` : ''}`;
     b.setAttribute('role', 'button'); b.setAttribute('aria-label', `${n.name}, length ${n.length}, mechs: ${ros[0]} light, ${ros[1]} medium, ${ros[2]} heavy`);
-    ui._on(b, () => { S.node = S.node === n.id ? null : n.id; S.mapX = vp.scrollLeft; ui._renderMenu(); });
+    ui._on(b, () => { S.cargo = false; S.node = S.node === n.id ? null : n.id; S.mapX = vp.scrollLeft; ui._renderMenu(); });
     inner.appendChild(b);
   }
   let panel = null;
-  if (S.node === 'jump') panel = jumpPanel(ui, camp); else if (sel) panel = nodePanel(ui, camp, sel, reach.has(sel.id), open.has(sel.id));
+  if (S.cargo) panel = cargoPanel(ui); else if (S.node === 'jump') panel = jumpPanel(ui, camp); else if (sel) panel = nodePanel(ui, camp, sel, reach.has(sel.id), open.has(sel.id));
   if (panel) W0.appendChild(panel);
   const pw = panel ? Math.round(panel.getBoundingClientRect().width) : 0; inner.style.width = W + pw + 'px'; if (W + pw <= vw + 1) inner.style.width = W + 'px';
-  ui._on(inner, () => { if (S.node) { S.node = null; S.mapX = vp.scrollLeft; ui._renderMenu(); } });
+  ui._on(inner, () => { if (S.node || S.cargo) { S.node = null; S.cargo = false; S.mapX = vp.scrollLeft; ui._renderMenu(); } });
   // keep the selected node (or the ship) in the part of the map that is visible
   const fx = sel ? pos.get(sel.id)[0] : cur ? pos.get(cur)[0] : 0, vis = vw - pw, first = S.mapX == null;
   vp.scrollLeft = first ? 0 : S.mapX;
@@ -96,10 +99,11 @@ export function renderService(ui, M, id) {
 
 function strip(ui, camp, A) {
   const S = ui.state, s = el('mstrip');
-  s.appendChild(el('acts3', ROMAN.map((r, i) => `<i class="${i < camp.act || camp.won ? 'past' : i === camp.act ? 'on' : ''}">${r}</i>`).join('')));
-  s.appendChild(el('place', `<b>${esc(A.name)}</b><small>${esc(A.kind)}</small>`));
-  if (camp.act === 2) s.appendChild(el('goal' + (camp.won ? ' won' : ''), camp.won ? icon('trophy') + '<span>WON</span>' : icon(A.nodes[A.nodes.length - 1].boss) + '<span>FINAL BOSS<small>Must fall</small></span>'));
-  else if (canJump(camp)) { const j = el('jumpb', `${cells(camp.fuel)}<b>JUMP</b>`); ui._on(j, () => { S.node = S.node === 'jump' ? null : 'jump'; ui._renderMenu(); }); s.appendChild(j); }
+  s.appendChild(el('acts3', ROMAN.map((r, i) => `<i class="${i < camp.act || camp.won || camp.siege ? 'past' : i === camp.act ? 'on' : ''}">${r}</i>`).join('')));
+  const F = fortFor(camp.diff || 1); s.appendChild(el('place', `<b>${esc(camp.siege ? F.name : A.name)}</b><small>${esc(camp.siege ? F.kind : A.kind)}</small>`));
+  s.appendChild(holdGauge(ui));
+  if (camp.siege) { /* the siege screen says the rest */ } else if (camp.act === 2) s.appendChild(el('goal' + (camp.won ? ' won' : ''), camp.won ? icon('trophy') + '<span>WON</span>' : icon(A.nodes[A.nodes.length - 1].boss) + '<span>LAST BOSS<small>Then the fortress</small></span>'));
+  else if (canJump(camp)) { const j = el('jumpb', `${cells(camp.fuel)}<b>JUMP</b>`); ui._on(j, () => { S.cargo = false; S.node = S.node === 'jump' ? null : 'jump'; ui._renderMenu(); }); s.appendChild(j); }
   else s.appendChild(el('fuelg', `${icon('fuel')}${cells(camp.fuel)}<b>${camp.fuel}/${FUEL_NEED}</b>`));
   return s;
 }
@@ -111,23 +115,23 @@ function mechPick(ui) {
   return b;
 }
 // light, medium and heavy mechs at a site; the icon grows with the weight
-const mechRow = (r, big) => `<div class="mw${big ? ' big' : ''}">${['LIGHT', 'MEDIUM', 'HEAVY'].map((l, i) => `<span class="w${i}${r[i] ? '' : ' no'}">${icon('mechs')}<b>${r[i]}</b>${big ? `<small>${l}</small>` : ''}</span>`).join('')}</div>`;
+export const mechRow = (r, big) => `<div class="mw${big ? ' big' : ''}">${['LIGHT', 'MEDIUM', 'HEAVY'].map((l, i) => `<span class="w${i}${r[i] ? '' : ' no'}">${icon('mechs')}<b>${r[i]}</b>${big ? `<small>${l}</small>` : ''}</span>`).join('')}</div>`;
 function nodePanel(ui, camp, n, can, ahead) {
   const S = ui.state, P = el('npanel'), body = el('npb'), lv = dLevel(n.difficulty);
   const fact = (ic, v, l) => `<div>${icon(ic)}<b>${v}</b><small>${l}</small></div>`;
   const cond = condOf(n, camp.acts[camp.act].env);
-  const bl = n.actBoss ? [[n.boss, camp.act === 2 ? 'Final boss' : 'Act boss', { colossus: 'A smaller one hides inside', hivelord: 'Never stops launching fliers', phantom: 'Illusions. Flees twice' }[n.boss]], ...(camp.act < 2 ? [['fuel', 'Fuel', '3 cells']] : [])] : n.features.map(f => [f, ...FEAT[f]]);
+  const bl = n.actBoss ? [[n.boss, 'Act boss', { colossus: 'A smaller one hides inside', hivelord: 'Never stops launching fliers', phantom: 'Illusions. Flees twice' }[n.boss]], camp.act < 2 ? ['fuel', 'Fuel', '3 cells'] : ['len', fortFor(camp.diff || 1).name, 'Opens the way in']] : n.features.map(f => [f, ...FEAT[f]]);
   body.innerHTML = `<h3>${esc(n.name)}</h3><div class="nhead">${n.faction ? `<div class="role" style="color:${FAC_NAME[n.faction][1]}">${FAC_NAME[n.faction][0]}${forceOf(n) ? ' \u00b7 ' + forceOf(n).name : ''}</div>` : ''}<div class="nfacts">${fact('len', n.length, 'LENGTH')}</div></div>${mechRow(missionFor(camp, n.id).roster, true)}<div class="ndiff" style="--c:${DCOL[lv - 1]}"><small>DIFFICULTY</small>${skulls(n.difficulty)}<b>${n.difficulty}</b></div>${cond ? `<div class="nfeat cond">${icon(cond.ic)}<div><b>${cond.name}</b><small>${cond.desc}</small></div></div>` : ''}${bl.map(([i, t, d]) => `<div class="nfeat f-${i}">${icon(i)}<div><b>${t}</b><small>${d}</small></div></div>`).join('')}`;
   if (can && cond && bl.length > 1) { body.classList.add('tight'); const two = el('two'); two.append(...body.querySelectorAll('.nfeat:not(.cond)')); body.appendChild(two); }
   const ft = el('npf');
-  if (can) { ft.appendChild(mechPick(ui)); const d = el('deploy', 'DEPLOY'); ui._on(d, () => { S.profile.lastChassis = S.chassis; ui.h.onDeployNode && ui.h.onDeployNode(n.id, S.chassis); }); ft.appendChild(d); }
+  if (can) { ft.appendChild(mechPick(ui)); const over = ui.h.onCargo().over > 0, d = el('deploy' + (over ? ' off' : ''), over ? 'TOO HEAVY' : 'DEPLOY'); ui._on(d, () => { if (over) { S.cargo = true; ui._renderMenu(); return; } S.profile.lastChassis = S.chassis; ui.h.onDeployNode && ui.h.onDeployNode(n.id, S.chassis); }); ft.appendChild(d); }
   else ft.appendChild(el('nstate' + (n.done ? ' ok' : ''), n.done ? icon('check') + 'CLEARED' : ahead ? icon('len') + 'AHEAD' : icon('lock') + 'OUT OF REACH'));
   P.append(body, ft); ui._on(P, () => {}); return P;
 }
 function jumpPanel(ui, camp) {
   const nx = camp.acts[camp.act + 1], P = el('npanel jp'), left = curAct(camp).nodes.some(n => n.actBoss && !n.done); P.style.setProperty('--env', ENVS[nx.env].color);
   P.appendChild(el('npb', `<div class="role">ACT ${ROMAN[camp.act + 1]}</div><h3>${esc(nx.name)}</h3><p>${esc(nx.kind)}</p><div class="jcost">${icon('fuel')}<b>\u2212${FUEL_NEED}</b><small>${camp.fuel - FUEL_NEED} left</small></div>${left ? `<div class="nfeat">${icon('jump')}<div><b>Skips the boss</b><small>No way back</small></div></div>` : ''}`));
-  const ft = el('npf'), d = el('deploy', 'JUMP'); ui._on(d, () => doJump(ui, camp, nx)); ft.appendChild(d); P.appendChild(ft); ui._on(P, () => {}); return P;
+  const ft = el('npf'), over = ui.h.onCargo().over > 0, d = el('deploy' + (over ? ' off' : ''), over ? 'TOO HEAVY' : 'JUMP'); ui._on(d, () => { if (over) { S.cargo = true; ui._renderMenu(); } else doJump(ui, camp, nx); }); ft.appendChild(d); P.appendChild(ft); ui._on(P, () => {}); return P;
 }
 function doJump(ui, camp, nx) {
   if (ui._jumping) return; const ok = ui.h.onJump && ui.h.onJump(); if (!ok) return;
@@ -222,13 +226,13 @@ function renderGarage(ui, W0) {
 
 // ------------------------------------------------------------------ pause menu: abort with a second tap that shows the price
 export function abortCard(ui, body) {
-  const S = ui.state, p = S.profile, cid = p.lastChassis || S.chassis, c = el('abort'); body.prepend(c);
+  const S = ui.state, p = S.profile, cid = p.lastChassis || S.chassis, team = (ui.h.team && ui.h.team()) || [cid], c = el('abort'); body.prepend(c);
   const draw = () => {
     c.innerHTML = ''; c.classList.toggle('sure', !!ui._confirmAb);
-    if (!ui._confirmAb) { const b = el('btn rd', icon('eject') + ' ABORT'); ui._on(b, () => { ui._confirmAb = true; draw(); }); c.append(b, el('abn', 'Escape for sure. Lose the mech.')); return; }
-    const wait = !!(ui.h.canAbort && ui.h.canAbort()), others = (p.owned || []).filter(x => x !== cid);
-    c.appendChild(el('ablost', `<small>YOU LOSE</small><div>${mechTag(cid, mechOf(p, cid))}<span>${icon('autocannon')}Loadout</span><span>${icon('loot')}This haul</span></div>`));
-    c.appendChild(el('abnext' + (wait ? '' : ' end'), wait ? `<small>WAITING</small><div>${others.slice(0, 3).map(x => mechTag(x, mechOf(p, x))).join('') || 'Another mech'}${others.length > 3 ? '+' + (others.length - 3) : ''}</div>` : `${icon('skull')}<b>LAST MECH. THE RUN ENDS.</b>`));
+    if (!ui._confirmAb) { const b = el('btn rd', icon('eject') + ' ABORT'); ui._on(b, () => { ui._confirmAb = true; draw(); }); c.append(b, el('abn', team.length > 1 ? 'Escape for sure. Lose the squad.' : 'Escape for sure. Lose the mech.')); return; }
+    const wait = !!(ui.h.canAbort && ui.h.canAbort()), others = (p.owned || []).filter(x => !team.includes(x));
+    c.appendChild(el('ablost', `<small>YOU LOSE</small><div>${team.map(x => mechTag(x, mechOf(p, x))).join('')}<span>${icon('autocannon')}Loadout</span><span>${icon('loot')}This haul</span></div>`));
+    c.appendChild(el('abnext' + (wait ? '' : ' end'), wait ? `<small>WAITING</small><div>${others.slice(0, 3).map(x => mechTag(x, mechOf(p, x))).join('') || 'Another mech'}${others.length > 3 ? '+' + (others.length - 3) : ''}</div>` : `${icon('skull')}<b>NO MECH LEFT. THE RUN ENDS.</b>`));
     const r = el('abb'), no = el('btn', 'STAY'), yes = el('btn rd solidrd', wait ? 'ABORT' : 'END RUN'); ui._on(no, () => { ui._confirmAb = false; draw(); }); ui._on(yes, () => { ui._confirmAb = false; ui.closePause(true); ui.h.onAbort && ui.h.onAbort(); }); r.append(no, yes); c.appendChild(r); c.scrollIntoView({ block: 'nearest' });
   };
   draw();
@@ -243,13 +247,13 @@ export function renderCampaignResult(ui, res) {
   const loot = (res.loot || []).slice().sort((a, b) => b.rarity - a.rarity), got = res.type === 'extracted' || win, list = got && loot.length > 0;
   R.classList.remove('hidden');
   const n = (i, v, l) => `<div>${icon(i)}<em data-n="${v | 0}">0</em><small>${l}</small></div>`;
-  const sub = { escaped: '1 in 10. You made it.', aborted: over ? 'No mech left.' : 'You live. The mech does not.', victory: 'The last boss has fallen.', dead: res.ejectRoll ? 'Eject failed.' : '' }[res.type] || '';
-  const mechs = [res.mech && `<div class="mcard gain">${icon('mechport')}<small>CLAIMED</small>${mechTag(res.mech.cid, res.mech)}</div>`, res.lostMech && `<div class="mcard lost">${icon('mechs')}<small>LOST</small>${mechTag(res.lostMech.cid, res.lostMech)}</div>`].filter(Boolean).join('');
+  const sub = { escaped: '1 in 10. You made it.', aborted: over ? 'No mech left.' : 'You live. The mech does not.', victory: res.unlocked ? `Difficulty ${ROMAN[res.unlocked - 1]} is open.` : 'The fortress has fallen.', dead: res.fort && !over ? 'The fortress still stands.' : res.ejectRoll ? 'Eject failed.' : '' }[res.type] || '';
+  const mechs = [res.mech && `<div class="mcard gain">${icon('mechport')}<small>CLAIMED</small>${mechTag(res.mech.cid, res.mech)}</div>`, ...(res.lostMechs || []).slice(0, 5).map(l => `<div class="mcard lost">${icon('mechs')}<small>LOST</small>${mechTag(l.cid, l)}</div>`)].filter(Boolean).join('');
   const done = camp.acts.reduce((a, x) => a + x.nodes.filter(q => q.done).length, 0);
   R.innerHTML = `<div class="cres ${cls}${list ? ' two' : ''}${over && !win ? ' over' : ''}"><div class="cmain"><div class="cic">${icon(ic)}</div><h2>${over && !win ? 'RUN OVER' : title}</h2>
     <div class="rs">${esc(res.dungeonName || '')}${sub ? `<b>${sub}</b>` : ''}</div>
     ${over || win ? `<div class="acts3 big">${ROMAN.map((r, i) => `<i class="${win || i < camp.act ? 'past' : i === camp.act ? 'on' : ''}">${r}</i>`).join('')}</div>` : ''}
-    <div class="row">${n('kills', res.kills, 'KILLS')}${n('scrap', res.scrap, 'SCRAP')}${over || win ? n('pad', done, 'SITES') : got ? n('loot', loot.length, 'LOOT') : ''}</div>
+    <div class="row">${n('kills', res.kills, 'KILLS')}${n('scrap', res.scrap, 'SCRAP')}${res.schem ? n('schem', res.schem, 'SCHEMATICS') : ''}${over || win ? n('pad', done, 'SITES') : got ? n('loot', loot.length, 'LOOT') : ''}</div>
     ${got && res.fuel ? `<div class="fgain">${icon('fuel')}<b>+${res.fuel}</b>${cells(camp.fuel)}</div>` : ''}${mechs ? `<div class="mcards">${mechs}</div>` : ''}<div class="acts"></div></div>${list ? '<div class="lootlist"></div>' : ''}</div>`;
   if (list) { const box = R.querySelector('.lootlist'); loot.forEach((it, i) => { const c = RARITY[it.rarity].color, d = el('item rev r' + it.rarity, ui._itemHtml(it)); d.style.setProperty('--c', c); d.style.borderLeftColor = c; d.style.animationDelay = 0.45 + Math.min(i, 10) * 0.11 + 's'; if (it.type === 'weapon') { const ib = ui._infoBtn(it); ib.btn.classList.add('corner'); d.style.position = 'relative'; d.append(ib.btn, ib.panel); } box.appendChild(d); }); }
   const els = [...R.querySelectorAll('[data-n]')], t0 = performance.now() + 250, fin = () => { for (const x of els) x.textContent = x.dataset.n; };

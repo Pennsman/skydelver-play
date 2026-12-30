@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { CHASSIS, DUNGEONS, ENEMY_KINDS, MECH_WT, isGun, SAVE_KEY, OLD_SAVE_KEYS, fixPlates, computeStats, makeRng, DEFAULT_SYSTEMS, newProfile, migrateProfile, enabledItems, enabledOn, toggleItem, equipWeapon, equipItem, unequipItem, weaponItems, superItem, sanitizeWeapons, syncGroups, ensureWeapons, CLASS_LABEL, MODELS, SUPER_MODELS, makeComponent, makeSuper, COMP_ORDER, RARITY, enabledIds, chassisFor, mechOf, mechRarity, MECH_BASE_RARITY, MECH_UPS, MECH_UP_MAX, GEAR_UP_MAX, mechUpCost, gearUpCost, upgradeGear } from './data.js';
-import { newCampaign, curAct, nodeById, reachable, jump, services, completeNode, missionFor, rollMech, storeStock, buyPrice, EJECT_CHANCE } from './campaign.js';
+import { CHASSIS, DUNGEONS, ENEMY_KINDS, MECH_WT, isGun, SAVE_KEY, OLD_SAVE_KEYS, fixPlates, computeStats, makeRng, DEFAULT_SYSTEMS, newProfile, migrateProfile, enabledItems, enabledOn, weaponLoc, toggleItem, equipWeapon, equipItem, unequipItem, weaponItems, superItem, sanitizeWeapons, syncGroups, ensureWeapons, CLASS_LABEL, MODELS, SUPER_MODELS, makeComponent, makeSuper, COMP_ORDER, RARITY, enabledIds, chassisFor, mechOf, mechRarity, MECH_BASE_RARITY, MECH_UPS, MECH_UP_MAX, GEAR_UP_MAX, mechUpCost, gearUpCost, upgradeGear } from './data.js';
+import { newCampaign, curAct, nodeById, reachable, jump, services, completeNode, missionFor, siegeMission, rollMech, storeStock, buyPrice, EJECT_CHANCE } from './campaign.js';
 import { createDungeon } from './world.js';
+import { loadMeta, saveMeta, rarCap, fits, buyUp, cargo, schemOf, SIZES, HOLD } from './shuttle.js';
 import { Combat } from './combat.js';
 import { rollLoot, prewarmEnemy, prewarmFoes } from './enemies.js';
 import { Input } from './input.js';
@@ -44,6 +45,8 @@ try {
 } catch (e) { console.warn('profile load failed', e); profile = newProfile(); }
 // modes: the armory (permanent collection, SAVE_KEY) and the roguelite run (own profile + save, lost with the mech)
 const armory = profile, ROGUE_KEY = 'skydelver.rogue.v1', SET_KEY = 'skydelver.settings.v1';
+const meta = loadMeta();   // the shuttle: schematics, hold, clearance, fortresses taken (never lost)
+const roll = (tier, rng, o = {}) => rollLoot(tier, rng, rogue ? Object.assign({}, o, { maxRarity: rarCap(meta) }) : o);   // a run only finds what the shuttle is cleared for
 let rogue = null;   // { dead } while a roguelite run is the active profile
 const settings = Object.assign({ volume: 0.6, music: true, allies: 0, gfx: 'auto', shake: 1, buzz: true, autoQ: LADDER.length - 1 }, (() => { try { return JSON.parse(localStorage.getItem(SET_KEY)) || {}; } catch (e) { return {}; } })());
 setMasterVolume(settings.volume); setMusic(settings.music !== false);
@@ -68,8 +71,8 @@ function addMech(p, cid, minimal) {
   }
   if (!minimal) for (const t of COMP_ORDER) if (lo[t]) out[t] = lo[t].slice();
 }
-function makeRogueProfile(cid) {
-  const p = { v: 5, rogue: true, scrap: 0, stash: [], loadouts: {}, lastChassis: cid, lastDungeon: 'outpost', runs: 0, extractions: 0, owned: [], mechs: {}, camp: newCampaign() };
+function makeRogueProfile(cid, diff = 1) {
+  const p = { v: 5, rogue: true, scrap: 0, stash: [], loadouts: {}, lastChassis: cid, lastDungeon: 'outpost', runs: 0, extractions: 0, owned: [], mechs: {}, camp: newCampaign(diff) };
   grantMech(p, cid, MECH_BASE_RARITY[cid] || 0); return p;
 }
 // a claimed mech joins the roster; a better version of an owned one replaces its frame (loadout and garage upgrades stay)
@@ -85,7 +88,8 @@ function loseMech(p, cid) {
   p.owned = p.owned.filter(x => x !== cid); if (p.owned.length) p.lastChassis = p.owned[0];
   p.camp.lost++; return lost;
 }
-const othersWaiting = () => !!(rogue && profile.owned.some(c => c !== (run ? run.cid : profile.lastChassis)));
+const othersWaiting = () => !!(rogue && profile.owned.some(c => !(run ? run.team : [profile.lastChassis]).includes(c)));
+const overHold = () => !!(profile.camp && cargo(meta, profile).over > 0);
 const pay = (n) => { if ((profile.scrap | 0) < n) return false; profile.scrap -= n; return true; };
 const NO_SCRAP = { ok: false, reason: 'Not enough scrap' };
 function debugLoot(kind, ri, n) {
@@ -126,11 +130,18 @@ const handlers = {
   onAbandon: () => abandonRun(),
   onAbort: () => { if (!run) return; setPaused(false); endRun('aborted'); },
   canAbort: () => othersWaiting(),
-  onDeployNode: (nodeId, cid) => { const c = profile.camp; if (!c || !profile.owned.includes(cid) || !reachable(c).some(n => n.id === nodeId)) return false; startRun(cid, null, missionFor(c, nodeId)); return true; },
-  onJump: () => { const ok = !!profile.camp && jump(profile.camp); if (ok) save(); return ok; },
-  onStore: () => { if (!profile.camp || !services(profile.camp).store) return []; const st = storeStock(profile.camp, rollLoot); save(); return st; },
+  team: () => run && run.team,
+  onDeployNode: (nodeId, cid) => { const c = profile.camp; if (!c || overHold() || !profile.owned.includes(cid) || !reachable(c).some(n => n.id === nodeId)) return false; startRun(cid, null, missionFor(c, nodeId)); return true; },
+  onSiege: (cid, squad) => { const c = profile.camp; if (!c || !c.siege || overHold() || !profile.owned.includes(cid)) return false; startRun(cid, null, siegeMission(c), squad.filter(x => x !== cid && profile.owned.includes(x)).slice(0, 4)); return true; },
+  meta: () => meta,
+  onCargo: () => cargo(meta, profile),
+  onBuyUp: (id) => buyUp(meta, id),
+  onJettison: (itemId) => { if (enabledOn(profile, itemId) || weaponLoc(profile, itemId)) return false; const i = profile.stash.findIndex(x => x.id === itemId); if (i < 0) return false; profile.scrap += Math.floor((profile.stash[i].value || 10) / 2); profile.stash.splice(i, 1); save(); return true; },
+  onLeaveMech: (cid) => { if (!profile.camp || profile.owned.length < 2 || !profile.owned.includes(cid)) return false; loseMech(profile, cid); profile.camp.lost--; save(); return true; },
+  onJump: () => { const ok = !overHold() && !!profile.camp && jump(profile.camp); if (ok) save(); return ok; },
+  onStore: () => { if (!profile.camp || !services(profile.camp).store) return []; const st = storeStock(profile.camp, roll); save(); return st; },
   onBuy: (itemId) => {
-    const it = profile.camp && services(profile.camp).store && storeStock(profile.camp, rollLoot).find(x => x.id === itemId);
+    const it = profile.camp && services(profile.camp).store && storeStock(profile.camp, roll).find(x => x.id === itemId);
     if (!it || it.sold) return { ok: false, reason: 'Sold' }; if (!pay(buyPrice(it))) return NO_SCRAP;
     const own = JSON.parse(JSON.stringify(it)); own.isNew = true; it.sold = true; profile.stash.push(own); save(); return { ok: true };
   },
@@ -147,10 +158,11 @@ const handlers = {
   },
   onModeSelect: () => { if (rogue) save(); rogue = null; profile = armory; ui.showModeSelect(); },
   onRogueInfo: () => ({ saved: !!localStorage.getItem(ROGUE_KEY) }),
-  onRogueNew: () => Object.keys(CHASSIS).filter(c => !MECH_BASE_RARITY[c]).sort(() => Math.random() - 0.5).slice(0, 3),
-  onRoguePick: (cid) => { rogue = { dead: false }; profile = makeRogueProfile(cid); save(); return profile; },
+  onRogueNew: () => { const L = Object.keys(CHASSIS).filter(c => !MECH_BASE_RARITY[c] && fits(meta, c)).sort(() => Math.random() - 0.5), out = L.slice(0, 3); if (!out.some(c => CHASSIS[c].size === 'light')) out[2] = L.find(c => CHASSIS[c].size === 'light'); return out; },
+  onRoguePick: (cid, diff = 1) => { rogue = { dead: false }; profile = makeRogueProfile(cid, Math.max(1, Math.min(3, meta.best + 1, diff | 0))); save(); return profile; },
   onRogueContinue: () => { try { const p = JSON.parse(localStorage.getItem(ROGUE_KEY) || 'null'); if (p && p.rogue) {
     if (!p.camp || !(p.camp.v >= 1)) p.camp = newCampaign();   // runs saved before the star map keep their mechs and gear
+    if (!p.camp.hv) { p.camp.hv = 1; p.camp.diff = p.camp.diff || 1; const L = cargo(meta, p); p.camp.extra = Math.max(0, Math.ceil(L.over + 15)); }   // begun before the hold had a limit: it keeps what it has, with room to spare
     if (!p.mechs) p.mechs = {}; for (const c of p.owned) if (!p.mechs[c]) p.mechs[c] = { rarity: MECH_BASE_RARITY[c] || 0, up: {} };
     fixPlates(p.stash); for (const k in p.camp.stock || {}) fixPlates(p.camp.stock[k]);
     delete p.openDungeons; rogue = { dead: false }; profile = p; save(); return p; } } catch (e) {} return null; },
@@ -212,30 +224,33 @@ function teardown() {
 }
 
 // mission: a star-map location (campaign.missionFor); without one, dungeonId picks a free-play dungeon
-function startRun(chassisId, dungeonId, mission) {
+// everything combat needs to build one of your mechs as it is fitted now
+function loadoutFor(chassisId) {
+  const mech = mechOf(profile, chassisId), items = enabledItems(profile, chassisId), unfit = sanitizeWeapons(profile, chassisId); if (unfit.length) save();   // adapter/rig disabled: those weapons return to the stash
+  const wItems = weaponItems(profile, chassisId), wst = computeStats(chassisId, items, wItems, superItem(profile, chassisId), mech);
+  return { L: { chassisId, mech, mods: wst.mods, systems: wst.sys, groups: syncGroups(profile, chassisId), items, weapons: wst.weapons, ultimate: wst.ultimate }, wst, unfit };   // ultimate: null = none, else {id, powerMult, chargeMult, rarity}
+}
+function startRun(chassisId, dungeonId, mission, squad = []) {
   unlockAudio(); setMusic(settings.music !== false);
   teardown(); paused = false;
   profile.lastChassis = chassisId; if (!mission) profile.lastDungeon = dungeonId; profile.runs++; save();
-  const def = mission || DUNGEONS[dungeonId], mech = mechOf(profile, chassisId);
+  const def = mission || DUNGEONS[dungeonId];
   const seed = mission ? mission.seed : (def.seed * 7919 + Math.floor(Math.random() * 100000)) >>> 0;
   const rng = makeRng(seed ^ 0x9e3779b9);
   const dungeon = createDungeon(scene, mission || dungeonId, seed);
   prewarmFoes(true); if (mission && mission.boss) prewarmEnemy(mission.boss); for (const x of dungeon.rooms) if (x.fight) for (const W of x.fight.waves) for (const u of W) if (MECH_WT[u.kind]) prewarmEnemy(u.kind);   // build the boss now, not mid-fight
   const others = Object.keys(CHASSIS).filter(k => k !== chassisId);
   const allyIds = others.sort(() => rng() - 0.5).slice(0, Math.max(0, Math.min(2, settings.allies | 0)));   // no allies unless the debug setting asks for them
-  const items = enabledItems(profile, chassisId);
-  const unfit = sanitizeWeapons(profile, chassisId); if (unfit.length) save();   // adapter/rig disabled: those weapons return to the stash
-  const wItems = weaponItems(profile, chassisId), sItem = superItem(profile, chassisId), wst = computeStats(chassisId, items, wItems, sItem, mech);
-  const loadout = { chassisId, mech, mods: wst.mods, allyIds, systems: wst.sys, groups: syncGroups(profile, chassisId), items, weapons: wst.weapons, ultimate: wst.ultimate };   // ultimate: null = none, else {id, powerMult, chargeMult, rarity}
+  const { L, wst, unfit } = loadoutFor(chassisId), loadout = Object.assign(L, { allyIds, squad: squad.map(c => loadoutFor(c).L) });
   if (unfit.length) setTimeout(() => run && ui.toast(unfit.map(w => w.name).join(', ') + ' unequipped: not mountable', 'warn', 3500), 3000);
   const combat = new Combat(scene, dungeon, loadout, rng);
   combat.player.pos.x = dungeon.spawn.x; combat.player.pos.z = dungeon.spawn.z;
   combat.player.mesh && combat.player.mesh.position.set(dungeon.spawn.x, 0, dungeon.spawn.z);
-  allyIds.forEach((_, i) => { const a = combat.allies[i]; if (a) { a.pos.x = dungeon.spawn.x + (i ? 4 : -4); a.pos.z = dungeon.spawn.z + 3; a.mesh && a.mesh.position.set(a.pos.x, 0, a.pos.z); } });
+  if (!squad.length) allyIds.forEach((_, i) => { const a = combat.allies[i]; if (a) { a.pos.x = dungeon.spawn.x + (i ? 4 : -4); a.pos.z = dungeon.spawn.z + 3; a.mesh && a.mesh.position.set(a.pos.x, 0, a.pos.z); } });
   run = { def, dungeon, combat, rng, loot: [], scrap: 0, extract: 0, time: 0, camPos: new THREE.Vector3(dungeon.spawn.x, 0, dungeon.spawn.z), left: false, zoom: 1, over: false, kills: 0, lowHpWarn: 0, fights: new Set(), nextAmbush: 28, ambushN: 0,
-    cid: chassisId, mission: mission || null, pool: mission ? Math.max(0, mission.mechs - (dungeon.placed | 0)) : Infinity, down: 0, mechsLeft: mission && mission.roster ? mission.roster.reduce((a, b) => a + b, 0) : 0, fuel: 0, mech: null, port: null, padT: 0 };
+    cid: chassisId, team: [chassisId, ...squad], fallen: [], schem: 0, mission: mission || null, pool: mission ? Math.max(0, mission.mechs - (dungeon.placed | 0)) : Infinity, down: 0, mechsLeft: mission && mission.roster ? mission.roster.reduce((a, b) => a + b, 0) : 0, fuel: 0, mech: null, port: null, padT: 0 };
   if (mission && dungeon.mechPort) {   // the dormant mech waiting in the port
-    const offer = rollMech(profile, mission.act, makeRng((mission.seed ^ 0x51ed) >>> 0)), mp = dungeon.mechPort;
+    const offer = rollMech(profile, mission.act, makeRng((mission.seed ^ 0x51ed) >>> 0), c => fits(meta, c), rarCap(meta)), mp = dungeon.mechPort;
     if (offer) { run.port = { offer, model: null }; try { const m = run.port.model = Mechs.buildPortMech(offer.cid, chassisFor(offer.cid, { rarity: offer.rarity })); m.root.position.set(mp.x, m.root.position.y, mp.z); m.root.rotation.y = mp.yaw || 0; scene.add(m.root); } catch (e) { console.warn('port mech', e); } }
   }
   camera.position.set(dungeon.spawn.x, 26, dungeon.spawn.z + 16);
@@ -248,27 +263,29 @@ function startRun(chassisId, dungeonId, mission) {
   { const st = wst; if (st.over) setTimeout(() => run && ui.toast('OVERWEIGHT ' + Math.round((st.load - 1) * 100) + '%: speed and turn \u2212' + Math.round(st.pen * 100) + '%', 'warn', 4000), 1200); }
 }
 
+const bank = (n) => { meta.sch += n; meta.total += n; saveMeta(meta); };
 const clearRogueSave = () => { try { localStorage.removeItem(ROGUE_KEY); } catch (e) {} };
 // type: extracted | dead | aborted. In the campaign a lost mech ends the run only when no other mech is waiting; a destroyed one still has a small chance to get out
 function endRun(type) {
   if (!run || run.over) return;
   run.over = true;
   const r = run, won = type === 'extracted', camp = rogue && profile.camp, m = r.mission;
-  const info = { type, loot: [], scrap: 0, kills: r.kills | 0, dungeonName: r.def.name, rogue: !!rogue, fuel: 0, mech: null, lostMech: null, ejectRoll: false, runOver: false, camp };
+  const info = { type, loot: [], scrap: 0, kills: r.kills | 0, dungeonName: r.def.name, rogue: !!rogue, fuel: 0, mech: null, lostMechs: [], schem: 0, fort: m && m.fort ? m : null, ejectRoll: false, runOver: false, camp };
   if (won) {
-    for (const k of r.combat.pickups) if (k.item && !k.got) r.loot.push(k.item);   // parts still on the ground are picked up on the way out
+    for (const k of r.combat.pickups) if (k.type === 'schem' && !k.got) { r.schem += k.amount; bank(k.amount); } else if (k.item && !k.got) r.loot.push(k.item);   // parts still on the ground are picked up on the way out
     info.scrap = r.scrap; info.loot = r.loot; for (const it of r.loot) it.isNew = true; profile.stash.push(...r.loot); profile.extractions++;
     if (camp && m) {
-      const before = camp.fuel; completeNode(camp, m.id, r.fuel); info.fuel = camp.fuel - before;
+      const before = camp.fuel; if (m.fort) { camp.won = true; info.unlocked = meta.best < camp.diff && camp.diff < 3 ? camp.diff + 1 : 0; meta.best = Math.max(meta.best, camp.diff); saveMeta(meta); } else completeNode(camp, m.id, r.fuel); info.fuel = camp.fuel - before;
       if (r.mech) { grantMech(profile, r.mech.cid, r.mech.rarity); info.mech = r.mech; }
       if (camp.won) { info.type = 'victory'; info.runOver = true; }
     }
   } else if (camp) {
     const spare = othersWaiting(); let saved = type === 'aborted' && spare;
-    if (type === 'dead' && spare) { info.ejectRoll = true; saved = Math.random() < EJECT_CHANCE; if (saved) info.type = 'escaped'; }
-    info.lostMech = loseMech(profile, r.cid); info.runOver = !saved;
+    if (type === 'dead' && spare && m && m.fort) saved = true;   // whoever stayed on the shuttle fights on
+    else if (type === 'dead' && spare) { info.ejectRoll = true; saved = Math.random() < EJECT_CHANCE; if (saved) info.type = 'escaped'; }
+    info.lostMechs = r.team.filter(c => profile.owned.includes(c)).map(c => loseMech(profile, c)); info.runOver = !saved;
   } else info.scrap = Math.floor(r.scrap / 2);
-  profile.scrap += info.scrap;
+  info.schem = r.schem; profile.scrap += info.scrap;
   if (info.runOver) { rogue.dead = true; clearRogueSave(); } else save();
   input.setEnabled(false);
   sfx(won ? 'loot' : 'death');
@@ -375,7 +392,7 @@ function updateRepairBays(r, P, dt, moveIntent) {
     const dx = n.x - P.pos.x, dz = n.z - P.pos.z, d = Math.hypot(dx, dz);
     if (!n.armed && d > BAY_R * 1.8) n.armed = true; // must step off before re-entering
     if (n.phase === 0) {
-      const need = P.hp < P.maxHp * 0.995 || P.heat > P.shieldClaim + 15 || P.armorWorn || P.missilesSpent;
+      const need = combat.allies.some(a => a.squad && a.alive && a.hp < a.maxHp * 0.9 && Math.hypot(a.pos.x - n.x, a.pos.z - n.z) < 18) || P.hp < P.maxHp * 0.995 || P.heat > P.shieldClaim + 15 || P.armorWorn || P.missilesSpent;
       if (n.armed && need && P.alive && d < BAY_R && !moveIntent) {
         n.idleT += dt;
         if (n.idleT > 0.3) { n.phase = 1; n.prog = 0; n.armed = false; r.bay = n; ui.toast('Repair bay powering up…', 'good', 2200); sfx('vent', 0.5); }
@@ -393,10 +410,11 @@ function updateRepairBays(r, P, dt, moveIntent) {
     } else if (n.phase === 2) {
       const amt = P.hp < P.maxHp * 0.999 || P.heat >= P.shieldClaim + 2 || P.armorWorn ? Math.min(BAY_RATE * dt, n.pool) : 0;   // only missiles left to load: no hull charge spent
       P.hp = Math.min(P.maxHp, P.hp + amt * P.maxHp); n.pool -= amt; P.mendArmor(amt * 2.5);
+      for (const a of combat.allies) if (a.squad && a.alive && Math.hypot(a.pos.x - n.x, a.pos.z - n.z) < 18) { a.hp = Math.min(a.maxHp, a.hp + BAY_RATE * dt * a.maxHp); a.mendArmor(BAY_RATE * dt * 2.5); combat.restock(a, dt); a.heat = Math.max(0, a.heat - 40 * dt); }   // the squad patches up around you
       if (n.pool > 0) n.pool = Math.max(0, n.pool - 0.12 * combat.restock(P, dt));   // missiles come out of the same charge
       combat.coolPlayer(0); P.heat = Math.max(Math.min(P.heat, P.shieldClaim), P.heat - 40 * dt);
       n.fxT = (n.fxT || 0) - dt; if (n.fxT <= 0) { n.fxT = 0.35; combat.spawnFx('heal', P.pos.x, P.pos.z, { count: 3 }); }
-      if (wantsOut || n.pool <= 0.0001 || (P.hp >= P.maxHp * 0.999 && P.heat < P.shieldClaim + 2 && !P.armorWorn && !P.missilesSpent)) { n.phase = 3; n.prog = 1; ui.toast(n.pool <= 0.0001 ? 'Repair bay depleted' : 'Powering down…', 'warn', 1500); }
+      if (wantsOut || n.pool <= 0.0001 || (P.hp >= P.maxHp * 0.999 && P.heat < P.shieldClaim + 2 && !P.armorWorn && !P.missilesSpent && !combat.allies.some(a => a.squad && a.alive && a.hp < a.maxHp * 0.995 && Math.hypot(a.pos.x - n.x, a.pos.z - n.z) < 18))) { n.phase = 3; n.prog = 1; ui.toast(n.pool <= 0.0001 ? 'Repair bay depleted' : 'Powering down…', 'warn', 1500); }
     }
     if (n.phase === 3) {
       n.prog = Math.max(0, n.prog - dt / BAY_DOWN);
@@ -443,33 +461,41 @@ function updateRun(dt) {
   combat.player.poweredDown = !!r.bay;
   if (r.bay) { frame.mx = 0; frame.mz = 0; } // the bay holds the mech while it powers up / down
   const events = r.over ? combat.update(dt, { mx: 0, mz: 0, ax: 0, az: 0, pressed: {} }) : combat.update(dt, frame);
-  const P = combat.player;
+  let P = combat.player;
 
   for (const ev of events) {
     if (ev.type === 'enemyKilled' || ev.type === 'enemyEscaped') bossDown(r, ev.enemy);
     if (ev.type === 'enemyKilled') {
-      if (ev.enemy && ev.enemy.champ) { const it = rollLoot(r.def.lootTierBase + 1, r.rng, { minRarity: r.mission && r.mission.difficulty >= 45 ? 2 : 1 }); combat.addPickup('part', 1, ev.enemy.pos.x, ev.enemy.pos.z, it); ui.toast('CHAMPION SLAIN', 'good', 1600); }
+      if (ev.enemy && ev.enemy.champ) { const it = roll(r.def.lootTierBase + 1, r.rng, { minRarity: r.mission && r.mission.difficulty >= 45 ? 2 : 1 }); combat.addPickup('part', 1, ev.enemy.pos.x, ev.enemy.pos.z, it); ui.toast('CHAMPION SLAIN', 'good', 1600); }
+      if (rogue && ev.enemy && !ev.enemy.summoned) {   // schematics: enemy mechs, named enemies and bosses
+        const e = ev.enemy, rm = e.roomId < 900 && dungeon.rooms[e.roomId], main = rm && rm.type === 'boss' && e.kind === rm.bossKind, m = r.mission || {};
+        const n = schemOf((profile.camp && profile.camp.diff) || 1, { mech: MECH_WT[e.kind] | 0, champ: !!e.champ, boss: !main ? '' : m.fort && e.kind === m.boss ? 'fort' : m.actBoss && !m.fort ? 'act' : 'site' }, r.rng()); if (n) combat.addPickup('schem', n, e.pos.x, e.pos.z);
+      }
       r.kills++; if (!(ev.enemy && ev.enemy.summoned)) { r.down++; if (ev.enemy && MECH_WT[ev.enemy.kind] && !(r.mission && r.mission.boss === ev.enemy.kind)) r.mechsLeft--; } if (ev.enemy && (ev.enemy.boss || ev.enemy.radius > 2.2)) buzz([20, 30, 45]); else buzz(9);
       { // rare salvage: small enemies are the likeliest to carry a part
         const cost = (ENEMY_KINDS[ev.enemy && ev.enemy.kind] || {}).cost || 3;
         if (!(ev.enemy && (ev.enemy.boss || ev.enemy.summoned)) && r.rng() < (ev.enemy && ev.enemy.mech ? 0.5 : cost <= 2 ? 0.035 : cost <= 4 ? 0.02 : 0.01)) {
-          combat.addPickup('part', 1, ev.enemy.pos.x, ev.enemy.pos.z, rollLoot(r.def.lootTierBase, r.rng));
+          combat.addPickup('part', 1, ev.enemy.pos.x, ev.enemy.pos.z, roll(r.def.lootTierBase, r.rng));
         }
       }
     } else if (ev.type === 'enemyEscaped') {
       r.down++; ui.toast('It escaped. Follow it!', 'warn', 2400); sfx('door'); buzz([30, 40, 30]);
     } else if (ev.type === 'pickup') {
       if (ev.kind === 'scrap') r.scrap += ev.amount;
+      else if (ev.kind === 'schem') { r.schem += ev.amount; bank(ev.amount); ui.toast('SCHEMATIC +' + ev.amount, 'good', 1800); sfx('loot', 0.8); buzz([12, 40, 24]); }
       else if (ev.item) { r.loot.push(ev.item); ui.lootToast(ev.item); sfx('loot', 0.7); buzz([12, 40, 24]); }
     } else if (ev.type === 'playerDied') {
-      ui.toast('MECH DESTROYED', 'bad', 2000);
-      endRun('dead');
+      const nx = combat.allies.filter(a => a.squad && a.alive).sort((a, b) => Math.hypot(a.pos.x - P.pos.x, a.pos.z - P.pos.z) - Math.hypot(b.pos.x - P.pos.x, b.pos.z - P.pos.z))[0]; r.fallen.push(r.cid);
+      if (nx) { const c = nx.chassisId; r.bay = null; P = combat.takeLead(nx); r.cid = c; input.reset(); ui.toast('YOU LEAD ' + CHASSIS[c].name, 'warn', 2600); sfx('ultimate', 0.6); buzz([30, 40, 30]); }
+      else { ui.toast('MECH DESTROYED', 'bad', 2000); endRun('dead'); }
     } else if (ev.type === 'noLaunch') {
       sfx('ui', 0.6); ui.toast(ev.why === 'empty' ? 'No missiles left. Refill at a repair bay' : ev.why === 'reload' ? 'Missiles reloading' : 'No target for the missiles', 'warn', 1300);
     } else if (ev.type === 'ultReady') {
       ui.toast('ULTIMATE READY', 'good', 1500);
     } else if (ev.type === 'allyDown') {
-      ui.toast('Ally mech down!', 'warn', 1500);
+      if (ev.ally.squad) r.fallen.push(ev.ally.chassisId); ui.toast((ev.ally.squad ? CHASSIS[ev.ally.chassisId].name : 'Ally') + ' DOWN', 'bad', 1900);
+    } else if (ev.type === 'heatwarn') {
+      ui.toast('HEAT 80%', 'warn', 1200); buzz(30);
     } else if (ev.type === 'burning') {
       ui.toast('BURNING UP!', 'bad', 1500); buzz([40, 40, 40]);
     } else if (ev.type === 'overheat') {
@@ -490,6 +516,7 @@ function updateRun(dt) {
         if (w.lurk) for (const e of combat.enemies) if (e.roomId === ev.room.id && e.alive) { e.lurk = false; e.alert(P.pos.x, P.pos.z); }   // the trap closes
       }
       if (ev.room.type === 'boss') ui.toast(bossName(ev.room.bossKind || 'boss'), 'warn', 1800);
+      else if (ev.room.title) ui.toast(ev.room.title, 'warn', 1600);
       ev.room._waveToast = w ? w.waves.length : 1;
     }
   }
@@ -547,7 +574,7 @@ function updateRun(dt) {
         const tier = dungeon.openLoot(n);
         const n_items = n.kind === 'vault' || n.kind === 'depot' ? 3 : n.kind === 'cache' ? 2 : 1;
         for (let i = 0; i < n_items; i++) {
-          const item = rollLoot(tier, r.rng, { minRarity: n.minRarity | 0 });
+          const item = roll(tier, r.rng, { minRarity: n.minRarity | 0 });
           r.loot.push(item);
           ui.lootToast(item);
         }
@@ -565,7 +592,7 @@ function updateRun(dt) {
     if (mp && !mp.taken && Math.hypot(mp.x - P.pos.x, mp.z - P.pos.z) < 6) {
       dungeon.takePort(); combat.lootFx(mp.x, mp.z); sfx('ultimate', 0.7); buzz([20, 40, 30]);
       if (r.port) { r.mech = r.port.offer; if (r.port.model) r.port.model.setActive(true); const q = RARITY[r.mech.rarity]; ui.toast('', 'loot r' + r.mech.rarity, 3600, `<span><small>${q.name} mech claimed</small>${CHASSIS[r.mech.cid].name}</span>`, q.color); }
-      else { const it = rollLoot(r.def.lootTierBase + 2, r.rng, { minRarity: 3 }); r.loot.push(it); ui.lootToast(it); }
+      else { const it = roll(r.def.lootTierBase + 2, r.rng, { minRarity: 3 }); r.loot.push(it); ui.lootToast(it); }
     }
     if (r.port && r.port.model) { r.port.model.update(dt); r.port.model.root.visible = dungeon.seen(mp.x, mp.z); }
   }
@@ -593,7 +620,7 @@ function updateRun(dt) {
   const hud = combat.getHud();
   ui.updateHud(hud, { dungeonName: r.def.name, 
     scrap: r.scrap, lootCount: r.loot.length, extractFrac: Math.min(1, r.extract / 2.2), boss,
-    camp: !!r.mission, remaining: r.mission ? Math.max(0, r.mechsLeft) : null, fuelHere: spot(dungeon.fuelNodes && dungeon.fuelNodes[0]), portHere: spot(dungeon.mechPort), padLocked: !!(dungeon.exitPads[0] && dungeon.exitPads[0].locked) });
+    camp: !!r.mission, squad: r.team.length > 1 ? combat.allies.filter(a => a.squad) : null, remaining: r.mission ? Math.max(0, r.mechsLeft) : null, fuelHere: spot(dungeon.fuelNodes && dungeon.fuelNodes[0]), portHere: spot(dungeon.mechPort), padLocked: !!(dungeon.exitPads[0] && dungeon.exitPads[0].locked) });
   ui.updateMinimap(dungeon, { x: P.pos.x, z: P.pos.z, yaw: P.yaw }, combat.getMinimapEntities());
   if (hud.hp / hud.maxHp < 0.25 && r.time - r.lowHpWarn > 4 && !r.over) { r.lowHpWarn = r.time; sfx('lowhp'); }
   if (P._lastHp !== undefined && P.hp < P._lastHp) { const hit = Math.min(1, (P._lastHp - P.hp) / (P.maxHp * 0.25)); ui.flashDamage(hit); post.hurt = Math.max(post.hurt, 0.25 + hit * 0.75); buzz(15 + hit * 45); }

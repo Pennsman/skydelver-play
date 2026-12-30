@@ -352,6 +352,15 @@ export function makeDecor(o) {
     geyser(B, x, z, t) { const L = B.lit; L.cone(x, -0.05, z, 2.6, 0.85, 11, mul(HW, 0.7), 0.55, 0, 0, 0.14); L.disc(x, 0.82, z, 0.9, 1.4, mul(FLESH, 1.8), mul(FLESH, 0.9), 11); B.glow.disc(x, 0.78, z, 0, 0.95, [0.65, 0.95, 0.2], [0.2, 0.34, 0.04], 11); for (let i = 0; i < 7; i++) { const a = R() * TAU, d = rr(2.4, 3.8); B.glow.dome(x + cos(a) * d, 0, z + sin(a) * d, rr(0.2, 0.45), 0.16, 0.3, [0.24, 0.4, 0.05], [0.55, 0.85, 0.2], 7, 2); } B.pool.disc(x, 0.08, z, 0, 4.4, [0.09, 0.14, 0.02], [0, 0, 0], 18); },
     trap(B, x, z, t) { const L = B.lit, d = mul(tm(cD, t), 0.42); L.disc(x, 0.045, z, 0, 3.8, d, tm(HF, t), 18, 1, 0.95); for (let i = 0; i < 13; i++) { const a = i * 2.4, e = sqrt(i / 13) * 2.9; L.disc(x + cos(a) * e, 0.06, z + sin(a) * e, 0, 0.42, [0.02, 0.012, 0.008], mul(d, 0.8), 8); } for (let i = 0; i < 9; i++) { const a = R() * TAU, e = rr(2.8, 3.9), h = R() * TAU, l = rr(0.4, 0.9); L.tube([[x + cos(a) * e - cos(h) * l, 0.12, z + sin(a) * e - sin(h) * l, 0.11], [x + cos(a) * e + cos(h) * l, 0.14, z + sin(a) * e + sin(h) * l, 0.13]], mul(BONE, 0.7), BONE); } },
   };
+  // a fortress hall: rows of traps across the way through, going off one row after another so there is always a gap to run for
+  function trapField(r, B, T) {
+    const kind = { machine: 'vent', ascendant: 'glyph', bioid: 'geyser', beast: 'trap' }[fac], rad = { vent: 2.4, glyph: 4, geyser: 2.8, trap: 3.4 }[kind], X = r.w >= r.d, L = X ? r.w : r.d, D = X ? r.d : r.w, rows = floor((L - 26) / T.gap), lanes = floor((D - 8) / T.lane); let n = 0;
+    for (let i = 0; i <= rows; i++) for (let j = 0; j < lanes; j++) {
+      if (n >= 30 || (i + j) % 3 === 2) continue; const u = -L / 2 + 13 + i * T.gap, v = (j - (lanes - 1) / 2) * T.lane + (i % 2 ? T.lane * 0.25 : -T.lane * 0.25); let x = 0, z = 0, ok = false;
+      for (let q = 0; q < 14 && !ok; q++) { const a = q * 2.4, l = q ? 1 + q * 0.32 : 0, uu = u + cos(a) * l, vv = v + sin(a) * l; x = r.cx + (X ? uu : vv); z = r.cz + (X ? vv : uu); ok = clear(x, z) >= rad + 0.4 && !r.occupied.some((p) => (p.trap || p.r > 1.6) && hypot(p.x - x, p.z - z) < p.r + rad); }   // beside a pillar rather than under it
+      if (!ok) continue; TRAP[kind](B, x, z, r.tint); r.occupied.push({ x, z, r: rad, trap: true }); hazards.push({ x, z, r: { vent: 2.7, glyph: 4.2, geyser: 3.8, trap: 3.3 }[kind], kind, phase: i * T.step + (j % 2) * 1.8, roomId: r.id }); n++;
+    }
+  }
   function dangers(r, B) {
     const kind = { machine: 'vent', ascendant: 'glyph', bioid: 'geyser', beast: 'trap' }[fac], n = kind === 'vent' ? 3 + floor(R() * 2) : 3 + floor(R() * 3), rad = { vent: 2.4, glyph: 4, geyser: 2.8, trap: 3.4 }[kind], row = kind === 'vent';
     let x = 0, z = 0, dx = 0, dz = 0, k = 0; for (let i = 0; i < n; i++) {
@@ -391,7 +400,7 @@ export function makeDecor(o) {
     const B = chunks[r.id], fight = r.type === 'combat' || r.type === 'boss', area = r.w * r.d, open = r.type === 'start' || r.type === 'exit' || r.spec.length; if (r.type === 'boss') lair(r, B); else ground(r, B);
     const pool = globalThis.__SET ? [globalThis.__SET] : POOLS[fac][archId].slice(); let want = r.type === 'boss' ? 0 : r.plan === 'cell' ? 1 : area > 4200 ? 3 : 2; if (r.type === 'start') want = 1;
     for (let t = 0; want > 0 && pool.length && t < 9; t++) { const id = pool.splice(floor(R() * pool.length), 1)[0]; if (last.includes(id) && pool.length > 1) continue; const n0 = r.occupied.length; if (SET[id](r, B)) { r.setAt = r.occupied[n0]; want--; last.push(id); if (last.length > 3) last.shift(); r.setpiece = id; } }
-    if (r.type === 'combat' && R() < (o.danger || 0)) dangers(r, B);
+    if (r.fort && r.fort.t) trapField(r, B, r.fort.t); else if (r.type === 'combat' && R() < (o.danger || 0)) dangers(r, B);
     const nB = open ? 0 : r.type === 'boss' ? 5 : fight ? 2 + floor(area / 1900) : 1; for (let i = 0; i < nB; i++) { const id = pick(BOOMS[fac]), p = i % 2 ? openSpot(r, 3, 4.6) : wallSpot(r, 4, 2.6) || openSpot(r, 3, 4.6); if (p) BOOM[id](r, p.x, p.z); }
     const nC = r.type === 'boss' ? 6 : fight ? 4 + floor(area / 700) : r.type === 'start' ? 2 : 3; for (let i = 0; i < nC; i++) { const id = pick(COVER[fac]), long = /barrier|plate|grate|glass|slab|growth|bonewall/.test(id), p = !long && R() < 0.45 ? wallSpot(r, 3, 1.8) : openSpot(r, long ? 5 : 2.4, 4.6, 3); if (p) KIT[id](r, p); }
     const nS = floor(area / 260); for (let i = 0; i < nS; i++) { const p = r.wallPts.length && R() < 0.7 ? r.wallPts[floor(R() * r.wallPts.length)] : null, x = p ? p.x + p.nx * rr(1.4, 3.5) : rr(r.minX, r.maxX), z = p ? p.z + p.nz * rr(1.4, 3.5) : rr(r.minZ, r.maxZ), n = 1 + floor(R() * 3); for (let k = 0; k < n; k++) small(r, x + rr(-1.6, 1.6), z + rr(-1.6, 1.6)); }

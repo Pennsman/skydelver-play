@@ -10,6 +10,7 @@ import { LEVEL_FX } from './levelfx.js';
 import { crown } from './champions.js';
 import { Batch, SwayBatch } from './batch.js';
 import { carve } from './carve.js';
+import { genFort, parseWave } from './fortress.js';
 import { makeDecor, ACCENT } from './decor.js';
 
 const HP = { glass: 30, grate: 60, console: 70, crate: 90, barrier: 140, vat: 60, barrel: 30, fueltank: 60, ammo: 50, charge: 45, sac: 35, gasbulb: 35, pod: 80, bone: 90 }; // destructible prop hit points
@@ -161,6 +162,7 @@ function assignTypes(defId, def, g, rng) {
 // `comb` = the simple fallback layout (a straight path), which always fits.
 export const missionLength = (m) => Math.max(5, Math.min(40, Math.round(m.length || 8)));
 function genMission(m, rng, comb) {
+  if (m.fort) return genFort(m.fort, rng, comb);
   const L = missionLength(m), feats = m.features || [], bk = m.boss || (m.actBoss ? 'colossus' : null), onPath = !!bk && (m.actBoss || PATH_BOSS.has(bk)), nb = !bk ? 0 : onPath ? (bk === 'phantom' ? 3 : 1) : 1, pb = onPath ? nb : 0;
   let M = Math.round(L * 0.68);
   if (onPath) { M = Math.max(M, nb + 4); while (L - M > 2 * (M - nb - 3)) M++; } else M = Math.max(4, M);
@@ -280,7 +282,7 @@ function buildDungeon(scene, defId, seed, tryNo, strict) {
   }
   if (!field) throw new Error('Skydelver: dungeon generation failed');
   const rooms = g.rooms, links = field.links, sdf = field.sd, pdf = field.pd, clearAt = (x, z) => Math.min(sdf(x, z), pdf(x, z));
-  if (mission) def.fights = rooms.filter((r) => r.type === 'combat' || r.type === 'boss').length;
+  if (mission) def.fights = rooms.filter((r) => r.type === 'combat' || r.type === 'boss' || (r.fort && r.fort.w)).length;
   for (const r of rooms) { r.locked = false; r.cleared = false; r.explored = false; r.doors = []; r.occupied = []; }
   // ----- doorways (two per link), bounds, floor rects (rooms first so floors[roomId] is the room) -----
   const corridors = [], doors = [];
@@ -359,7 +361,7 @@ function buildDungeon(scene, defId, seed, tryNo, strict) {
   const softs = [];
   function addSoft(r, kind, x, z, size, emit) { const s = { id: -1, soft: true, x0: x - size * 0.4, x1: x + size * 0.4, z0: z - size * 0.4, z1: z + size * 0.4, x, z, cls: LOW, kind, roomIdx: r.id, size, y: size * 0.5, emit, dead: false }; softs.push(s); dB[r.id].list.push(s); return s; }
 
-  const decor = makeDecor({ danger: mission ? (mission.difficulty < 8 ? 0 : Math.min(0.55, 0.22 + mission.difficulty * 0.005)) : defId === 'outpost' ? 0.2 : 0.4, field, rooms, links, look, theme, pal, skin, archId, fac, seed: baseSeed, chunks: rb, flick, glassB, addSolid, addDestr, addSoft, addOb, freeAt: freeRound });
+  const decor = makeDecor({ danger: mission && mission.fort ? 0 : mission ? (mission.difficulty < 8 ? 0 : Math.min(0.55, 0.22 + mission.difficulty * 0.005)) : defId === 'outpost' ? 0.2 : 0.4, field, rooms, links, look, theme, pal, skin, archId, fac, seed: baseSeed, chunks: rb, flick, glassB, addSolid, addDestr, addSoft, addOb, freeAt: freeRound });
   decor.floors(); decor.walls();
   links.forEach((l) => { decor.gate(l.pa, l.a.id, l.kind); decor.gate(l.pb, l.b.id, l.kind); });
   // take-off pads sit in the middle of their rooms. Everything valuable keeps PAD_CLEAR metres and one full room away from them
@@ -447,7 +449,7 @@ function buildDungeon(scene, defId, seed, tryNo, strict) {
 
   // what waits at the take-off pad: a repair bay, a crate, a small guard, or nothing
   const endRng = makeRng(baseSeed + 991);
-  for (const r of rooms) if (r.type === 'exit') { const q = endRng(); r.end = q < 0.2 ? 'bay' : q < 0.45 ? 'loot' : q < 0.85 && !(mission && mission.actBoss) ? 'guard' : 'none'; }
+  for (const r of rooms) if (r.type === 'exit' && !(mission && mission.fort)) { const q = endRng(); r.end = q < 0.2 ? 'bay' : q < 0.45 ? 'loot' : q < 0.85 && !(mission && mission.actBoss) ? 'guard' : 'none'; }
   // side rooms are often held: 'wait' = in plain sight inside, 'corner' = pressed against the wall on both sides of the way in
   const guardRooms = (max) => {
     const L = rooms.filter((r) => r.end === 'guard' || ((r.type === 'loot' || r.type === 'rest') && !r.vault && r.depth >= 1 && endRng() < (r.type === 'loot' ? 0.6 : 0.4)));
@@ -611,7 +613,18 @@ function buildDungeon(scene, defId, seed, tryNo, strict) {
       let b = free[0], bm = -1e9; for (const q of free) { const v = mark(q); if (v > bm) { bm = v; b = q; } } used.set(b.r, (used.get(b.r) || 0) + 1); putMech(b.W, b.u, c, eff);
     }
   }
-  if (mission) {
+  // fortress rooms: the waves are written down (fortress.js); only the exact spots are found here
+  function fortWaves(r) {
+    const X = r.w >= r.d, L = X ? r.w : r.d, D = X ? r.d : r.w, far = (X ? r.entry.x > r.cx : r.entry.z > r.cz) ? -1 : 1, lines = [];
+    const inLine = (k, n) => {   // a gun line faces the way in from the far end, evenly spread
+      const v = (k - (n - 1) / 2) * (D - 12) / Math.max(1, n), u = far * (L / 2 - 7 - (k % 2) * 7); for (let i = 0; i < 60; i++) { const q = Math.sqrt(i / 60) * 11, a = i * 2.4, uu = u + Math.cos(a) * q, vv = v + Math.sin(a) * q, x = r.cx + (X ? uu : vv), z = r.cz + (X ? vv : uu); if (inRoomMargin(r, x, z, 3) && freeAt(r, x, z, 1.8, 0.5) && canReach(x, z) && !lines.some((p) => Math.hypot(p.x - x, p.z - z) < 5)) { const p = { x, z }; lines.push(p); return p; } } return null;
+    };
+    const waves = r.fort.w.map((s, w) => { const used = lines.slice(), U = parseWave(s), guns = U.filter((u) => isGun(u.kind)); if (r.type === 'boss') return U;
+      return U.map((u) => { const p = (r.fort.line && isGun(u.kind) && inLine(guns.indexOf(u), guns.length)) || placeUnit(r, u.kind, w, used); used.push(p); const o = { kind: u.kind, x: r1(p.x), z: r1(p.z) }; if (u.champ) o.opts = { champ: u.champ, hpMul: 2.8, dmgMul: 1.2, name: u.name }; return o; }); });
+    if (r.type !== 'boss') return waves; const out = missionBossWave(r, 0)[0], used = [{ x: out[0].x, z: out[0].z }]; for (const u of waves[0].slice(1)) { const p = placeUnit(r, u.kind, 1, used); out.push({ kind: u.kind, x: r1(p.x), z: r1(p.z) }); } return [out];
+  }
+  if (mission && mission.fort) { for (const r of rooms) if (r.fort.w) r.fight = { waves: fortWaves(r), wave: 0, guns: r.fort.g || 'up' }; }
+  else if (mission) {
     const bs = rooms.filter((r) => r.type === 'boss'), cs = rooms.filter((r) => r.type === 'combat'), P = missionPlaced(mission);
     let left = P - bs.length;
     const each = bs.length ? (cs.length ? Math.min(mission.actBoss ? 8 : 5, Math.max(1, Math.round(P * (bs.length > 1 ? 0.13 : 0.17))), Math.max(0, Math.floor((left - cs.length * 2) / bs.length))) : 0) : 0;
@@ -821,14 +834,14 @@ function buildDungeon(scene, defId, seed, tryNo, strict) {
   }
 
   // campaign maps: quiet rooms first, then fight rooms late on the path (so there is a bay before a boss)
-  if (mission) {
+  if (mission && !mission.fort) {
     const order = rooms.filter((r) => (r.type === 'empty' && !r.quiet) || r.type === 'combat').sort((a, b) => (a.type === 'empty' ? 0 : 1) - (b.type === 'empty' ? 0 : 1) || b.prog - a.prog);
     for (const r of order) { if (repairCount >= repairTarget) break; const sp = findSpot(r, 2.6, 5, placeRng, 2); if (!freeAt(r, sp.x, sp.z, 2.4, 0)) continue; addRepair(r, sp.x, sp.z); repairCount++; }
   }
   if (strict) {   // rules the player relies on: reroll the map if one is broken
     if (!exitPads.length || (!lootNodes.length && !(mission && mission.boss)) || lootNodes.some((n) => !rooms[n.roomId].end && !lootOk(rooms[n.roomId], n.x, n.z))) return null;
     if (Math.hypot(exitPads[0].x - spawn.x, exitPads[0].z - spawn.z) < 70) return null;
-    if (mission && placed !== missionPlaced(mission)) return null;
+    if (mission && !mission.fort && placed !== missionPlaced(mission)) return null;
     if (!allReachable()) return null;
   }
   // can a wide mech walk from the start to every pad and every important find? (coarse flood fill; breakable cover counts as blocked)

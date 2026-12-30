@@ -71,7 +71,7 @@ const touch = (a, b, m) => a[0] < b[2] + m && a[2] > b[0] - m && a[1] < b[3] + m
 const rectOf = (r) => [r.minX, r.minZ, r.maxX, r.maxZ];
 const settle = (r) => { r.minX = r.cx - r.w / 2; r.maxX = r.cx + r.w / 2; r.minZ = r.cz - r.d / 2; r.maxZ = r.cz + r.d / 2; };
 function planFor(r, arch, R, last) {
-  const t = r.type, need = r.spec.length || t === 'exit' || t === 'start', side = t === 'loot' || t === 'rest';
+  if (r.plan0) return r.plan0; const t = r.type, need = r.spec.length || t === 'exit' || t === 'start', side = t === 'loot' || t === 'rest';
   if (t === 'boss') return r.bossKind === 'phantom' ? (R() < 0.5 && !arch.soft ? 'cloister' : 'yard') : 'arena';
   if (r.vault) return arch.soft ? 'spiral' : 'cell'; if (t === 'rest' || (t === 'start' && R() < 0.5)) return 'cell'; if (t === 'loot' && !r.spec.length) return R() < 0.5 ? 'cell' : arch.soft ? 'cave' : arch.temple ? 'rotunda' : 'hall';
   let L = arch.plans.filter(p => p !== last && (!need || PLANS[p].open)); if (!L.length) L = [arch.soft ? 'cave' : 'hall']; return R.pick(L);
@@ -80,11 +80,11 @@ function placeRooms(rooms, edges, arch, R, sizeK) {
   const done = [], links = []; let last = null, prev = null;
   for (const r of rooms) {
     r.plan = planFor(r, arch, R, last === prev ? last : last); prev = last; last = r.plan; const Z = PLANS[r.plan].size; let k = r.type === 'boss' || r.plan === 'cell' ? 1 : sizeK; if ((r.type === 'loot' || r.type === 'start' || r.type === 'exit') && r.plan !== 'cell') k *= 0.82; if (r.spec.length) k = max(k, 0.9);
-    let w = round(R.range(Z[0], Z[1]) * k), d = round(R.range(Z[2], Z[3]) * k); if (PLANS[r.plan].turn && R() < 0.5) [w, d] = [d, w]; r.w = w; r.d = d;
+    let w = round(R.range(Z[0], Z[1]) * k), d = round(R.range(Z[2], Z[3]) * k); if (r.size0) [w, d] = r.size0; if (PLANS[r.plan].turn && !r.size0 && R() < 0.5) [w, d] = [d, w]; r.w = w; r.d = d;
     if (r.parent === undefined) { r.cx = r.cz = 0; settle(r); done.push(r); continue; }
     const p = rooms[r.parent], d0 = [Math.sign(r.gx - p.gx), Math.sign(r.gz - p.gz)], dirs = [d0, [d0[1], d0[0]], [-d0[1], -d0[0]]], boss = r.type === 'boss' || p.type === 'boss'; let ok = false;
     for (let di = 0; di < 3 && !ok; di++) {
-      const [ux, uz] = dirs[di]; if (p.used && p.used.some(q => q[0] === ux && q[1] === uz)) continue; if (PLANS[r.plan].turn && (ux !== 0) !== (r.w >= r.d) && R() < 0.75) { [r.w, r.d] = [r.d, r.w]; }
+      const [ux, uz] = dirs[di]; if (p.used && p.used.some(q => q[0] === ux && q[1] === uz)) continue; if ((PLANS[r.plan].turn && R() < 0.75 || r.size0) && (ux !== 0) !== (r.w >= r.d)) { [r.w, r.d] = [r.d, r.w]; }
       const roll = R(), T = arch.links, kind = boss ? 'hall' : r.nbrs.length === 1 && (r.type === 'loot' || r.type === 'rest') ? (T[0] > 0.5 ? 'tunnel' : 'hall') : roll < T[0] ? 'tunnel' : roll < T[0] + T[1] ? 'hall' : 'wide';
       const g0 = kind === 'wide' ? R.range(6, 9) : kind === 'hall' ? R.range(12, 24) : R.range(20, 36), wd = kind === 'wide' ? R.range(20, 30) : kind === 'hall' ? R.range(12, 15) : R.range(11, 14);
       const pl = ux ? p.d : p.w, rl = ux ? r.d : r.w, slack = max(0, (pl + rl) / 2 - wd - 16), lat0 = R.range(-1, 1) * slack * (kind === 'tunnel' ? 0.8 : 0.5);

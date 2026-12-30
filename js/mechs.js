@@ -14,6 +14,10 @@ const PAL = {
   wraith:  { main: 0x35323f, alt: 0x565064, trim: 0x6c6878, cloth: 0x1c1922, glow: 0xa070ff, eye: 0xd0a8ff },
   jackal:  { main: 0x6f4630, alt: 0x4a443e, trim: 0xb9aa88, cloth: 0x5a2418, glow: 0xff8a28, eye: 0xffc83a },
   mender:  { main: 0x44564a, alt: 0x8d8877, trim: 0xc9c2ac, cloth: 0x7a7058, glow: 0x5fe8a0, eye: 0xb8ffd8 },
+  hornet:  { main: 0x8a6f20, alt: 0x2f2c2a, trim: 0xb9aa88, cloth: 0x2a2418, glow: 0xffb030, eye: 0xffe890 },
+  kestrel: { main: 0x5c6e76, alt: 0xa09078, trim: 0xb0b4b4, cloth: 0x26343a, glow: 0x60d0ff, eye: 0xc8f4ff },
+  brand:   { main: 0x6e2c1e, alt: 0x3c3633, trim: 0x9a6a34, cloth: 0x2a1812, glow: 0xff6a20, eye: 0xffc860 },
+  anvil:   { main: 0x3a5a5c, alt: 0xa86e24, trim: 0x8d8877, cloth: 0x20302f, glow: 0xffb050, eye: 0xffe0a0 },
   tempest: { main: 0x405468, alt: 0x7f8a96, trim: 0x9c8550, cloth: 0x243a5c, glow: 0x6fdcff, eye: 0xdffcff },
   veil:    { main: 0x332b4c, alt: 0x4d4468, trim: 0x9a90ac, cloth: 0x281d46, glow: 0xa860ff, eye: 0xe6c8ff },
   nova:    { main: 0x5a2a25, alt: 0x37302f, trim: 0x94692f, cloth: 0x521a24, glow: 0xff8a2c, eye: 0xffe090 },
@@ -133,9 +137,10 @@ function legs(id, o, M, legsG, H) {
 // Two-bone leg solve: feet stay planted on the ground while the hips move over them. ph = walk phase, amt = 0 standing .. 1 full stride, bob = hip height change.
 // g = the stride in progress (stride() below): { A half the length of a step, duty share of the cycle a foot is down, x, z direction of travel seen from the hips }.
 // A foot on the ground moves back at exactly the speed the body moves forward, so it stays where it was put.
+const BACK = 0.15;   // a foot lands this much closer than it leaves (share of A): the trailing leg pushes off the toes, which reaches further
 export function stride(md, v, top) {   // v = ground speed, top = full speed. -> the g above plus `rate`: phase per second
-  const R = md.P.L1 + md.P.L2, run = min(1, v / max(1, top)), k = min(1, v / 2), A = R * (0.16 + 0.29 * run) * (0.35 + 0.65 * k), duty = 0.6 - 0.18 * run;
-  return { A, duty, run, x: 0, z: 1, rate: TAU * duty * v / (2 * A * md.scale), sink: max(0, md.H - md.P.A - Math.sqrt((R * 0.985) ** 2 - A * A)) };
+  const R = md.P.L1 + md.P.L2, run = min(1, v / max(1, top)), k = min(1, v / 2), A = R * (0.17 + 0.37 * run) * (0.35 + 0.65 * k), duty = 0.6 - 0.24 * run;
+  return { A, duty, run, x: 0, z: 1, rate: TAU * duty * v / (2 * A * md.scale), sink: max(0, md.H - md.P.A - Math.sqrt((R * 0.985) ** 2 - (A * (1 - BACK)) ** 2)) };
 }
 const turnTo = (a, b, r) => { let d = (b - a) % TAU; if (d > Math.PI) d -= TAU; else if (d < -Math.PI) d += TAU; return [d, a + max(-r, min(r, d))]; };
 // hips swing toward the way it is going. Going the way it is not looking, they stay under the torso and it steps backward
@@ -145,25 +150,27 @@ export function turnHips(w, yaw, vx, vz, rate, dt) { if (vx * vx + vz * vz < 0.3
 export function walkSuit(md, w, x, z, dt, top, sag = 0) {
   let gx = x - (w._gx === undefined ? x : w._gx), gz = z - (w._gz === undefined ? z : w._gz); w._gx = x; w._gz = z; if (gx * gx + gz * gz > 25) for (const L of md.legs) L.gx = undefined; if (gx * gx + gz * gz > 25 || !(dt > 0)) gx = gz = 0;
   const v = dt > 0 ? Math.hypot(gx, gz) / dt : 0, on = v > 0.4; w._ga = (w._ga || 0) + ((on ? 1 : 0) - (w._ga || 0)) * min(1, dt * 12); if (w._ga < 0.01) w._ga = 0;
-  if (on) { w._gv = v; const a = Math.atan2(gx, gz) - w.legYaw; w._sx = sin(a); w._sz = cos(a); }
-  const g = stride(md, on ? v : w._gv || 0, top), amt = w._ga, ph = w.walk += on ? g.rate * dt : 0, k = Math.floor(ph / Math.PI); g.x = w._sx || 0; g.z = w._sz === undefined ? 1 : w._sz; g.A *= amt; g.wx = x; g.wz = z; g.yaw = w.legYaw;
+  if (on) { w._gv = v; w._sa = Math.atan2(gx, gz); }
+  const g = stride(md, on ? v : w._gv || 0, top), amt = w._ga, ph = w.walk += on ? g.rate * dt : 0, k = Math.floor(ph / Math.PI); g.A *= amt; g.wx = x; g.wz = z;
+  { const a0 = w._sa === undefined ? 0 : w._sa - w.legYaw; g.yaw = w.legYaw - cos(ph) * 0.17 * amt * (0.4 + 0.6 * g.run) * cos(a0); const a = w._sa === undefined ? 0 : w._sa - g.yaw; g.x = sin(a); g.z = cos(a); }   // the pelvis swings the hip along with its leg
   g.planted = 0; if (k !== w._stepK) { if (w._stepK !== undefined && v > 0.6) g.planted = k & 1 ? -1 : 1; w._stepK = k; }
-  g.bob = -(g.sink + (0.5 + 0.5 * cos(ph * 2 - g.duty * TAU + 0.9)) * 0.04 * md.H) * amt - sag; poseLegs(md, ph, amt, g.bob, g);   // the weight drops onto each foot as it lands
-  md.legsG.rotation.y = w.legYaw; md.torso.position.y = md.H + 0.45 + g.bob; md.legsG.position.y = g.bob; return g;
+  g.bob = -(g.sink + (0.5 + 0.5 * cos(ph * 2 - g.duty * TAU + 0.9)) * (0.035 + 0.02 * g.run) * md.H) * amt - sag; poseLegs(md, ph, amt, g.bob, g);   // the weight drops onto each foot as it lands
+  md.legsG.rotation.y = g.yaw; md.torso.position.y = md.H + 0.45 + g.bob; md.legsG.position.y = g.bob; return g;
 }
 export function poseLegs(md, ph, amt, bob = 0, g = null) {
   const { L1, L2, A, splay, lead } = md.P, R = L1 + L2;
   for (const L of md.legs) {
-    let c = 0, s = 0, ox = 0, z = -L.side * lead * (1 - amt);
-    if (g) { let u = ph / TAU + (L.side > 0 ? 0 : 0.5); u -= Math.floor(u); const dn = u < g.duty, w = (u - g.duty) / (1 - g.duty); s = (dn ? 1 - 2 * u / g.duty : 1) * g.A; c = dn ? 0 : sin(w * Math.PI) * amt;
+    let c = 0, s = 0, ox = 0, z = -L.side * lead * (1 - amt), pt = 0;
+    if (g) { let u = ph / TAU + (L.side > 0 ? 0 : 0.5); u -= Math.floor(u); const dn = u < g.duty, w = (u - g.duty) / (1 - g.duty); const f = dn ? 1 - 2 * u / g.duty : 1; s = (f - BACK) * g.A; c = dn ? 0 : sin(w * Math.PI) * amt;
+      pt = (dn ? 0.62 * max(0, (-0.25 - f) / 0.75) ** 1.5 - 0.26 * max(0, (f - 0.5) * 2) : 0.62 * max(0, 1 - w * 2.2) - 0.26 * max(0, w * 2 - 1)) * amt * (0.3 + 0.7 * g.run) * g.z;   // rolls off the toes, lands on the heel
       const cy = cos(g.yaw), sy = sin(g.yaw), k = md.scale, hx = L.side * md.P.hip; let tx = s * g.x, tz = z + s * g.z, fx, fz;   // where the foot belongs, seen from its hip; L.gx, L.gz = the spot on the ground it stands on
       if (L.gx !== undefined) { const ax = (L.gx - g.wx) / k, az = (L.gz - g.wz) / k; fx = ax * cy - az * sy - hx; fz = ax * sy + az * cy; const d = Math.hypot(fx - tx, fz - tz), m = R * 0.4; if (d > m && dn) { fx = tx + (fx - tx) * m / d; fz = tz + (fz - tz) * m / d; } } else { fx = tx; fz = tz; }
       if (dn) { if (!L.dn) { fx = tx; fz = tz; } const e = 1 - amt; fx += (tx - fx) * e; fz += (tz - fz) * e; L.gx = g.wx + ((fx + hx) * cy + fz * sy) * k; L.gz = g.wz + (-(fx + hx) * sy + fz * cy) * k; ox = fx; z = fz; }
       else { const e = max(w * w * (3 - 2 * w), 1 - amt); ox = fx + (tx - fx) * e; z = fz + (tz - fz) * e; }
       L.dn = dn; s = max(-1, min(1, z / (R * 0.45))); }
-    const hy = md.H + bob - A - c * R * 0.17, tl = Math.tan(L.side * splay) + ox / hy, fi = Math.atan(tl), y = hy / cos(fi), D = min(Math.hypot(y, z), R * 0.998);
+    const hy = md.H + bob - A - c * R * (g ? 0.15 + 0.07 * g.run : 0.17) - max(0, sin(pt)) * md.P.w * 1.05, tl = Math.tan(L.side * splay) + ox / hy, fi = Math.atan(tl), y = hy / cos(fi), D = min(Math.hypot(y, z), R * 0.998);
     const kA = Math.acos(max(-1, min(1, (D * D - L1 * L1 - L2 * L2) / (2 * L1 * L2)))), hA = Math.acos(max(-1, min(1, (L1 * L1 + D * D - L2 * L2) / (2 * L1 * D)))), q = Math.atan2(z, y);
-    L.hip.rotation.set(-(q + hA), 0, fi); L.knee.rotation.x = kA; L.foot.rotation.set(q + hA - kA - s * c * 0.45, L.side * 0.16, -fi);
+    L.hip.rotation.set(-(q + hA), 0, fi); L.knee.rotation.x = kA; L.foot.rotation.set(q + hA - kA - s * c * 0.3 + pt, L.side * 0.16, -fi);
   }
 }
 
@@ -309,6 +316,53 @@ const SUITS = {
       });
       b.a(drum(0.17, 0.3), p.S, 0.9, th * 1.12, -d - 0.1, 0, 0, Q); b.a(box(0.16, 0.95, 0.2), p.M, 0.9, th * 1.12 + 0.42, -d + 0.02, 0.25); b.a(drum(0.13, 0.26), p.S, 0.9, th * 1.12 + 0.86, -d + 0.14, 0, 0, Q); b.a(box(0.12, 0.7, 0.14), p.A, 0.9, th * 1.12 + 0.62, -d + 0.34, -0.5); b.a(horn([[0, 0, 0], [0.03, -0.15, 0.1], [0, -0.32, 0.05]], 0.07, 5), p.S, 0.9, th * 1.12 + 0.34, -d + 0.5);
     } },
+  // Jump harrier: a short-winged body slung under four big jump nozzles, spring-hock legs, beaked helm.
+  hornet: { L1: 1.2, L2: 1.6, hip: 0.68, w: 0.56, dig: 1, splay: 0.14, lead: 0.34, lean: 0.12, tw: 1.8, th: 1.25, td: 1.5, hw: 0.3, arm: 0.28, ws: 1.1,
+    torso(b, p, P) {
+      const { tw, th, td } = P, d = td / 2; body(b, p, P, { pec: p.A }); pack(b, p, P, { w: 0.44, d: 0.3 });
+      const h = helm(b, p, P, { y: 0.3, z: 0.3, top: 0.3, brow: p.A, jaw: p.I }); b.a(along([[0, 0.2, 0.12, 0, 0.3], [0.34, 0.12, 0.09, -0.04, 0.3], [0.62, 0.03, 0.03, -0.12, 0.3]]), p.M, 0, h.y + 0.04, h.z + 0.2, Q);   // beak
+      for (let i = 0; i < 3; i++) b.a(box(tw * (0.66 - i * 0.12), 0.09, 0.08), i & 1 ? p.M : p.D, 0, th * (0.52 - i * 0.13), d * 0.95 + 0.22 - i * 0.05, 0.2);   // abdomen stripes
+      b.both(() => {
+        arm(b, p, P); const sx = tw / 2 + 0.34, sy = th * 0.96; pauldron(b, p, sx, sy, 0.78, 0.6, 1.0, { slope: 0.3 });
+        for (const [x, y, r] of [[0.52, th * 0.86, 0.36], [1.12, th * 0.62, 0.3]]) { b.a(lathe([[0, 0.72], [r * 0.6, 0.66], [r, 0.42, 1], [r * 1.05, -0.1], [r * 0.82, -0.36, 1]], 10, 28), x > 1 ? p.A : p.M, x, y, -d - 0.42, 0.42); nozzle(b, p, x, y - 0.42, -d - 0.62, r * 0.95, 0.42); b.a(ring(r * 1.04, 0.05, 12, 4), p.T, x, y + 0.12, -d - 0.36, 0.42 + Q); }
+        b.a(rod([0.5, th * 0.8, -d - 0.3], [1.15, th * 0.62, -d - 0.4], 0.12), p.I);
+        for (let i = 0; i < 2; i++) b.a(plate([[-0.5, 0], [0.42, 0.04], [0.2, 0.3], [-1.35 + i * 0.35, 0.92 - i * 0.24], [-1.1 + i * 0.3, 0.4]], 0.06, 0.025), i ? p.A : p.M, 0.86 + i * 0.42, th * 1.0 - i * 0.24, -d - 0.3, 0, -Q - 0.42, -0.3 - i * 0.2);   // folded wings
+      });
+    } },
+  // Scout: a small pod on very long legs. A dish on one shoulder, a mast on the other, four eyes and no neck.
+  kestrel: { L1: 1.42, L2: 1.95, hip: 0.56, w: 0.46, dig: 1, splay: 0.13, lead: 0.4, lean: 0.08, tw: 1.5, th: 1.12, td: 1.5, hw: 0.32, arm: 0.23, ws: 1.05,
+    torso(b, p, P) {
+      const { tw, th, td } = P, d = td / 2; body(b, p, P, { vents: 0, pec: p.A }); pack(b, p, P, { w: 0.6, d: 0.3, noz: 0.13 });
+      b.a(along([[0, 0.5, 0.36, 0, 0.35], [0.5, 0.52, 0.4, 0, 0.35], [0.95, 0.4, 0.3, -0.04, 0.35], [1.15, 0.22, 0.16, -0.08, 0.35]]), p.M, 0, th * 1.08, -0.12, Q);   // sensor pod
+      b.g(ball(0.17, 9), p.e, 0, th * 1.1, 1.0); b.a(ring(0.2, 0.045, 14, 5), p.S, 0, th * 1.1, 1.0); b.both(() => { b.g(ball(0.075, 6), p.e, 0.3, th * 1.2, 0.84); b.a(ring(0.09, 0.025, 9, 4), p.S, 0.3, th * 1.2, 0.86, 0, 0.35); b.a(plate([[-0.5, 0], [0.5, 0.02], [0.3, 0.16], [-0.62, 0.24]], 0.06, 0.02), p.A, 0.42, th * 1.2, 0.2, 0, -Q, 0.3); });
+      b.both(() => { arm(b, p, P); pauldron(b, p, tw / 2 + 0.26, th * 0.9, 0.62, 0.46, 0.86, { slope: 0.3, face: p.A }); });
+      const X0 = -0.72, Y0 = th * 1.5; b.a(rod([X0, th * 0.9, -d * 0.5], [X0, Y0 + 0.1, -d * 0.6], 0.09), p.I); b.a(drum(0.15, 0.3), p.S, X0, Y0 + 0.1, -d * 0.6, 0, 0, Q);
+      b.a(lathe([[0.02, 0.02], [0.3, 0.07], [0.56, 0.24], [0.72, 0.46], [0.76, 0.46, 1], [0.6, 0.18], [0.32, 0], [0.02, -0.06]], 16, 30), p.A, X0, Y0 + 0.34, -d * 0.5, 0.95); b.a(rod([X0, Y0 + 0.4, -d * 0.42], [X0, Y0 + 0.72, -d * 0.42 + 0.46], 0.03, 5), p.S); b.g(ball(0.075, 6), p.e, X0, Y0 + 0.74, -d * 0.42 + 0.48);   // dish
+      b.a(rod([0.66, th * 0.9, -d * 0.7], [0.72, th + 1.7, -d * 1.0], 0.04, 5), p.S); for (let i = 0; i < 3; i++) b.a(box(0.5 - i * 0.12, 0.04, 0.05), p.S, 0.71, th + 0.9 + i * 0.28, -d * 0.9); b.g(ball(0.05, 5), p.e, 0.72, th + 1.72, -d * 1.0);   // mast
+    } },
+  // Firestarter: a furnace on legs. Barrel chest with a glowing grate, welder's mask, two fuel bottles on the back and a scorched apron.
+  brand: { L1: 1.06, L2: 1.24, hip: 0.8, w: 0.7, splay: 0.17, lead: 0.3, lean: 0.1, calf: 1.1, tw: 2.1, th: 1.4, td: 1.75, hw: 0.36, arm: 0.36, ws: 1.2,
+    torso(b, p, P) {
+      const { tw, th, td } = P, d = td / 2; body(b, p, P, { vents: 0, low: p.M }); pack(b, p, P, { w: 0.4, d: 0.26 });
+      b.g(box(0.86, 0.5, 0.06), p.g, 0, th * 0.62, d * 0.95 + 0.14, -0.12); for (let i = 0; i < 5; i++) b.a(box(0.09, 0.62, 0.12), p.I, -0.36 + i * 0.18, th * 0.62, d * 0.95 + 0.2, -0.12); b.a(ring(0.56, 0.08, 18, 5), p.S, 0, th * 0.62, d * 0.95 + 0.16, -0.12);   // furnace grate
+      const h = helm(b, p, P, { y: 0.32, z: 0.2, top: 0.34, noEye: 1, brow: p.A, jaw: p.M, cheek: p.M }); b.a(plate([[-0.3, 0.24], [0.3, 0.24], [0.34, -0.1], [0.2, -0.46], [-0.2, -0.46], [-0.34, -0.1]], 0.08, 0.03), p.S, 0, h.y, h.z + h.w + 0.1, 0.06); b.g(box(0.42, 0.1, 0.05), p.e, 0, h.y + 0.04, h.z + h.w + 0.16, 0.06);   // welding mask
+      b.both(() => {
+        arm(b, p, P, { pal: p.S }); const sx = tw / 2 + 0.4, sy = th * 0.95; pauldron(b, p, sx, sy, 0.96, 0.8, 1.24, { slope: 0.2, face: p.S });
+        const cx = 0.56, cz = -d - 0.62; b.a(lathe([[0, th * 0.1], [0.3, th * 0.14, 1], [0.42, th * 0.3], [0.42, th * 0.98, 1], [0.3, th * 1.18], [0.12, th * 1.24, 1], [0.12, th * 1.36], [0, th * 1.36]], 12, 28), p.T, cx, 0, cz); for (const y of [0.36, 0.9]) b.a(ring(0.43, 0.05, 14, 4), p.I, cx, th * y, cz, Q); b.g(box(0.05, 0.34, 0.05), p.g, cx + 0.26, th * 0.64, cz - 0.34);
+        b.a(tube([[cx, th * 1.32, cz, 0.08], [cx + 0.5, th * 1.42, cz + 0.4, 0.08], [sx, sy + 0.3, 0.1, 0.08], [P.mount.x, P.mount.y + 0.5, 0.2, 0.07]], 7), p.I);   // hoses to the hands
+        b.a(lathe([[0.13, 0], [0.14, 0.5], [0.2, 0.56, 1], [0.2, 0.72, 1], [0.13, 0.72, 2], [0, 0.4, 2]], 8, 25), p.I, 0.98, th * 0.98, -d * 0.6, -0.3); b.g(lathe([[0, 0.46], [0.11, 0.46]], 8), p.g, 0.98, th * 0.98, -d * 0.6, -0.3);
+      });
+    } },
+  // Field engineer: hard-hat brow, a dozer blade across the waist, a jib crane over one shoulder and crates of parts on the back.
+  anvil: { L1: 1.1, L2: 1.28, hip: 0.9, w: 0.76, splay: 0.15, lead: 0.28, lean: 0.06, tw: 2.45, th: 1.5, td: 1.8, hw: 0.36, arm: 0.38, ws: 1.25,
+    torso(b, p, P) {
+      const { tw, th, td } = P, d = td / 2; body(b, p, P, { low: p.A }); pack(b, p, P, { w: 0.5, d: 0.4 });
+      const h = helm(b, p, P, { y: 0.34, top: 0.32, pal: p.A, brow: p.A, jaw: p.I }); b.a(hull([[0, h.w * 1.3, 0.1, h.w * 0.5, 0.3, 0.06], [0.08, h.w * 1.24, 0.1, h.w * 0.46, 0.3, 0.06]]), p.A, 0, h.y + 0.16, h.z + 0.2); b.g(box(0.18, 0.12, 0.1), p.g, 0, h.y + 0.36, h.z + h.w * 0.9);   // hard hat with a lamp
+      b.a(hull([[-0.78, 1.36, 0.1, 0.34, 0.2, 0.1], [-0.5, 1.42, 0.12, 0.16, 0.2, 0.1], [-0.08, 1.38, 0.12, 0.2, 0.2, 0.1]]), p.S, 0, 0.14, d + 0.42); for (let i = 0; i < 6; i++) b.a(plate([[-0.12, 0.13], [0.06, 0.13], [0.16, -0.13], [-0.02, -0.13]], 0.04, 0.01), i & 1 ? p.D : p.A, -1.0 + i * 0.4, 0.0, d + 0.74, 0.05); b.both(() => piston(b, p, [0.7, th * 0.4, d * 0.7], [0.9, -0.1, d + 0.4], 0.11));   // dozer blade
+      b.both(() => { arm(b, p, P, { pal: p.A }); pauldron(b, p, tw / 2 + 0.44, th * 0.95, 1.02, 0.78, 1.32, { slope: 0.18, face: p.A }); });
+      b.a(box(0.86, 0.66, 0.6), p.A, -0.52, th * 0.62, -d - 1.0); b.a(box(0.9, 0.1, 0.64), p.I, -0.52, th * 0.62 + 0.36, -d - 1.0); b.a(box(0.66, 0.5, 0.54), p.T, -0.46, th * 0.62 + 0.7, -d - 0.98); b.a(box(0.5, 0.94, 0.5), p.M, 0.56, th * 0.6, -d - 0.9);   // crates
+      const bx = 0.86, by = th * 1.0, bz = -d - 0.35; b.a(drum(0.3, 0.36), p.I, bx, by, bz); b.a(box(0.26, 1.35, 0.3), p.A, bx, by + 0.72, bz + 0.1, 0.16); b.a(drum(0.19, 0.4), p.S, bx, by + 1.4, bz + 0.2, 0, 0, Q); b.a(along([[0, 0.12, 0.15], [1.7, 0.07, 0.09]]), p.A, bx, by + 1.4, bz + 0.1, Q - 0.35); piston(b, p, [bx, by + 0.5, bz + 0.3], [bx, by + 1.7, bz + 0.95], 0.09); b.a(rod([bx, by + 1.96, bz + 1.72], [bx, by + 1.36, bz + 1.72], 0.022, 4), p.I); b.a(horn([[0, 0, 0], [0.02, -0.18, 0.1], [0, -0.36, 0.02], [0, -0.3, -0.12]], 0.075, 5), p.S, bx, by + 1.38, bz + 1.72);   // jib crane
+    } },
   // Hunter-killer: a prowling gun platform. Long armoured prow with a slit canopy instead of a helm, reverse-hock legs, flared stub wings.
   talon: { L1: 1.14, L2: 1.6, hip: 0.84, w: 0.68, dig: 1, splay: 0.15, lead: 0.32, lean: 0.1, tw: 2.15, th: 1.3, td: 1.9, hw: 0.34, arm: 0.34, ws: 1.2,
     torso(b, p, P) {
@@ -349,7 +403,7 @@ export function buildSuit(id, ch, isAlly, wl) {
   if (!SUITS[id]) id = 'bulwark'; const base = id, rar = rarOf(ch.rarity), P = SUITS[id], p = palFor(id, rar); id = vid(id, rar); const M = materials(ch), { tw, th, td, H } = P;
   const root = new THREE.Group(), legsG = new THREE.Group(), torso = new THREE.Group(); torso.position.y = H + 0.5; torso.rotation.order = 'YXZ'; root.add(legsG, torso);
   let ringM = null; if (isAlly) { ringM = new THREE.Mesh(new THREE.RingGeometry(1.7, 2.1, 20).rotateX(-Q), new THREE.MeshBasicMaterial({ color: ch.accent, transparent: true, opacity: 0.7, depthWrite: false })); ringM.position.y = 0.08; root.add(ringM); }
-  const scale = ch.scale * (isAlly ? 0.82 : 1); root.scale.setScalar(scale); const m = { root, legsG, torso, ring: ringM, scale, H, P, tw, th, td, lean: P.lean };
+  const scale = ch.scale * (isAlly === true ? 0.82 : 1); root.scale.setScalar(scale); const m = { root, legsG, torso, ring: ringM, scale, H, P, tw, th, td, lean: P.lean };
   m.legs = legs(id, P, M, legsG, H); poseLegs(m, 0, 0);
   part(id + 'hips', legsG, M, (b) => hips(b, p, P, H));
   const at3 = ch.weapons.length > 2, t = { x: -(tw / 2 + 0.16), y: th + 0.6, z: -0.5 };   // third gun: cradled on the shoulder, beside the helm
