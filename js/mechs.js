@@ -131,12 +131,39 @@ function legs(id, o, M, legsG, H) {
   return out;
 }
 // Two-bone leg solve: feet stay planted on the ground while the hips move over them. ph = walk phase, amt = 0 standing .. 1 full stride, bob = hip height change.
-export function poseLegs(md, ph, amt, bob = 0) {
+// g = the stride in progress (stride() below): { A half the length of a step, duty share of the cycle a foot is down, x, z direction of travel seen from the hips }.
+// A foot on the ground moves back at exactly the speed the body moves forward, so it stays where it was put.
+export function stride(md, v, top) {   // v = ground speed, top = full speed. -> the g above plus `rate`: phase per second
+  const R = md.P.L1 + md.P.L2, run = min(1, v / max(1, top)), k = min(1, v / 2), A = R * (0.16 + 0.29 * run) * (0.35 + 0.65 * k), duty = 0.6 - 0.18 * run;
+  return { A, duty, run, x: 0, z: 1, rate: TAU * duty * v / (2 * A * md.scale), sink: max(0, md.H - md.P.A - Math.sqrt((R * 0.985) ** 2 - A * A)) };
+}
+const turnTo = (a, b, r) => { let d = (b - a) % TAU; if (d > Math.PI) d -= TAU; else if (d < -Math.PI) d += TAU; return [d, a + max(-r, min(r, d))]; };
+// hips swing toward the way it is going. Going the way it is not looking, they stay under the torso and it steps backward
+export function turnHips(w, yaw, vx, vz, rate, dt) { if (vx * vx + vz * vz < 0.36) return; let a = Math.atan2(vx, vz); w.legBack = abs(turnTo(yaw, a, 0)[0]) > (w.legBack ? 1.75 : 2.15); if (w.legBack) a += Math.PI; w.legYaw = turnTo(w.legYaw, a, rate * dt)[1]; }
+// one frame of walking for a suit at x, z. The stride follows the ground really covered since the last frame, whatever moved the mech, so planted feet do not slide.
+// w keeps the walk between frames { walk, legYaw }. -> { planted: side of the foot that just landed or 0, bob }
+export function walkSuit(md, w, x, z, dt, top, sag = 0) {
+  let gx = x - (w._gx === undefined ? x : w._gx), gz = z - (w._gz === undefined ? z : w._gz); w._gx = x; w._gz = z; if (gx * gx + gz * gz > 25) for (const L of md.legs) L.gx = undefined; if (gx * gx + gz * gz > 25 || !(dt > 0)) gx = gz = 0;
+  const v = dt > 0 ? Math.hypot(gx, gz) / dt : 0, on = v > 0.4; w._ga = (w._ga || 0) + ((on ? 1 : 0) - (w._ga || 0)) * min(1, dt * 12); if (w._ga < 0.01) w._ga = 0;
+  if (on) { w._gv = v; const a = Math.atan2(gx, gz) - w.legYaw; w._sx = sin(a); w._sz = cos(a); }
+  const g = stride(md, on ? v : w._gv || 0, top), amt = w._ga, ph = w.walk += on ? g.rate * dt : 0, k = Math.floor(ph / Math.PI); g.x = w._sx || 0; g.z = w._sz === undefined ? 1 : w._sz; g.A *= amt; g.wx = x; g.wz = z; g.yaw = w.legYaw;
+  g.planted = 0; if (k !== w._stepK) { if (w._stepK !== undefined && v > 0.6) g.planted = k & 1 ? -1 : 1; w._stepK = k; }
+  g.bob = -(g.sink + (0.5 + 0.5 * cos(ph * 2 - g.duty * TAU + 0.9)) * 0.04 * md.H) * amt - sag; poseLegs(md, ph, amt, g.bob, g);   // the weight drops onto each foot as it lands
+  md.legsG.rotation.y = w.legYaw; md.torso.position.y = md.H + 0.45 + g.bob; md.legsG.position.y = g.bob; return g;
+}
+export function poseLegs(md, ph, amt, bob = 0, g = null) {
   const { L1, L2, A, splay, lead } = md.P, R = L1 + L2;
   for (const L of md.legs) {
-    const a = ph + (L.side > 0 ? 0 : Math.PI), s = sin(a), c = max(0, cos(a)) * amt, z = -L.side * lead * (1 - amt) + s * R * 0.27 * amt, y = (md.H + bob - A - c * R * 0.13) / cos(splay), D = min(Math.hypot(y, z), R * 0.998);
-    const kA = Math.acos(max(-1, min(1, (D * D - L1 * L1 - L2 * L2) / (2 * L1 * L2)))), hA = Math.acos(max(-1, min(1, (L1 * L1 + D * D - L2 * L2) / (2 * L1 * D)))), g = Math.atan2(z, y);
-    L.hip.rotation.set(-(g + hA), 0, L.side * splay); L.knee.rotation.x = kA; L.foot.rotation.set(g + hA - kA - s * c * 0.45, L.side * 0.16, -L.side * splay);
+    let c = 0, s = 0, ox = 0, z = -L.side * lead * (1 - amt);
+    if (g) { let u = ph / TAU + (L.side > 0 ? 0 : 0.5); u -= Math.floor(u); const dn = u < g.duty, w = (u - g.duty) / (1 - g.duty); s = (dn ? 1 - 2 * u / g.duty : 1) * g.A; c = dn ? 0 : sin(w * Math.PI) * amt;
+      const cy = cos(g.yaw), sy = sin(g.yaw), k = md.scale, hx = L.side * md.P.hip; let tx = s * g.x, tz = z + s * g.z, fx, fz;   // where the foot belongs, seen from its hip; L.gx, L.gz = the spot on the ground it stands on
+      if (L.gx !== undefined) { const ax = (L.gx - g.wx) / k, az = (L.gz - g.wz) / k; fx = ax * cy - az * sy - hx; fz = ax * sy + az * cy; const d = Math.hypot(fx - tx, fz - tz), m = R * 0.4; if (d > m && dn) { fx = tx + (fx - tx) * m / d; fz = tz + (fz - tz) * m / d; } } else { fx = tx; fz = tz; }
+      if (dn) { if (!L.dn) { fx = tx; fz = tz; } const e = 1 - amt; fx += (tx - fx) * e; fz += (tz - fz) * e; L.gx = g.wx + ((fx + hx) * cy + fz * sy) * k; L.gz = g.wz + (-(fx + hx) * sy + fz * cy) * k; ox = fx; z = fz; }
+      else { const e = max(w * w * (3 - 2 * w), 1 - amt); ox = fx + (tx - fx) * e; z = fz + (tz - fz) * e; }
+      L.dn = dn; s = max(-1, min(1, z / (R * 0.45))); }
+    const hy = md.H + bob - A - c * R * 0.17, tl = Math.tan(L.side * splay) + ox / hy, fi = Math.atan(tl), y = hy / cos(fi), D = min(Math.hypot(y, z), R * 0.998);
+    const kA = Math.acos(max(-1, min(1, (D * D - L1 * L1 - L2 * L2) / (2 * L1 * L2)))), hA = Math.acos(max(-1, min(1, (L1 * L1 + D * D - L2 * L2) / (2 * L1 * D)))), q = Math.atan2(z, y);
+    L.hip.rotation.set(-(q + hA), 0, fi); L.knee.rotation.x = kA; L.foot.rotation.set(q + hA - kA - s * c * 0.45, L.side * 0.16, -fi);
   }
 }
 

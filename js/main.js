@@ -220,7 +220,7 @@ function startRun(chassisId, dungeonId, mission) {
   const seed = mission ? mission.seed : (def.seed * 7919 + Math.floor(Math.random() * 100000)) >>> 0;
   const rng = makeRng(seed ^ 0x9e3779b9);
   const dungeon = createDungeon(scene, mission || dungeonId, seed);
-  prewarmFoes(true); if (mission && mission.boss) prewarmEnemy(mission.boss);   // build the boss now, not mid-fight
+  prewarmFoes(true); if (mission && mission.boss) prewarmEnemy(mission.boss); for (const x of dungeon.rooms) if (x.fight) for (const W of x.fight.waves) for (const u of W) if (MECH_WT[u.kind]) prewarmEnemy(u.kind);   // build the boss now, not mid-fight
   const others = Object.keys(CHASSIS).filter(k => k !== chassisId);
   const allyIds = others.sort(() => rng() - 0.5).slice(0, Math.max(0, Math.min(2, settings.allies | 0)));   // no allies unless the debug setting asks for them
   const items = enabledItems(profile, chassisId);
@@ -256,6 +256,7 @@ function endRun(type) {
   const r = run, won = type === 'extracted', camp = rogue && profile.camp, m = r.mission;
   const info = { type, loot: [], scrap: 0, kills: r.kills | 0, dungeonName: r.def.name, rogue: !!rogue, fuel: 0, mech: null, lostMech: null, ejectRoll: false, runOver: false, camp };
   if (won) {
+    for (const k of r.combat.pickups) if (k.item && !k.got) r.loot.push(k.item);   // parts still on the ground are picked up on the way out
     info.scrap = r.scrap; info.loot = r.loot; for (const it of r.loot) it.isNew = true; profile.stash.push(...r.loot); profile.extractions++;
     if (camp && m) {
       const before = camp.fuel; completeNode(camp, m.id, r.fuel); info.fuel = camp.fuel - before;
@@ -287,7 +288,7 @@ function spawnAmbush(r, P, extra) {
   const cap = ms ? 5 + Math.round(ms.difficulty * 0.1) : 10 + Math.min(8, Math.floor(t / 90));
   if (alive >= cap) return false;
   let budget = (ms ? 3 + ms.difficulty * 0.13 + Math.min(6, t / 90) + (extra || 0) : 3 + t / 40 + (extra || 0)) * (r.ambushN < 3 ? 2 / 3 : 1);   // first hunting waves are 2/3 size
-  const kinds = Object.keys(ENEMY_KINDS).filter(k => k !== 'boss' && k !== 'titan' && k !== 'seer' && !ENEMY_KINDS[k].fixed && ENEMY_KINDS[k].minDepth <= depth + (ms ? 0 : 1) && (ENEMY_KINDS[k].faction === dungeon.faction || r.rng() < 0.05) && !(ms && MECH_WT[k]));   // on the star map every mech is counted, so hunting parties are the small stuff
+  const kinds = Object.keys(ENEMY_KINDS).filter(k => k !== 'boss' && k !== 'titan' && k !== 'seer' && !ENEMY_KINDS[k].fixed && ENEMY_KINDS[k].minDepth <= depth + (ms ? 0 : 1) && (ENEMY_KINDS[k].faction === dungeon.faction || r.rng() < 0.05));   // enemy mechs (minDepth 99) never roam: the star map counts them
   if (!kinds.length) kinds.push(dungeon.faction === 'beast' ? 'ravager' : ms ? 'drone' : 'trooper');
   const picks = [];
   while (budget > 0 && picks.length < Math.min(cap - alive, r.pool)) {
@@ -332,6 +333,7 @@ function stageRoom(room, r) {
   const held = (s) => isGun(s.kind) && room.fight.guns !== 'up';   // a room's guns come once: standing there, rising as you enter, or sprung on you mid-fight
   room._guns = list.filter(held); room._gunT = room.fight.guns === 'trap' ? 5 + r.rng() * 6 : 0;
   r.combat.spawnEnemies(list.filter(s => !held(s)), room.id, tier);
+  if (room.fight.lurk) for (const e of r.combat.enemies) if (e.roomId === room.id) { e.lurk = true; e.yaw = Math.atan2(room.entry.x - e.pos.x, room.entry.z - e.pos.z); }
 }
 // small units that blow out of the room's wall to reveal a closet / hall
 function wallBursts(room, P, r, small) {
@@ -373,7 +375,7 @@ function updateRepairBays(r, P, dt, moveIntent) {
     const dx = n.x - P.pos.x, dz = n.z - P.pos.z, d = Math.hypot(dx, dz);
     if (!n.armed && d > BAY_R * 1.8) n.armed = true; // must step off before re-entering
     if (n.phase === 0) {
-      const need = P.hp < P.maxHp * 0.995 || P.heat > 15 || P.armorWorn || P.missilesSpent;
+      const need = P.hp < P.maxHp * 0.995 || P.heat > P.shieldClaim + 15 || P.armorWorn || P.missilesSpent;
       if (n.armed && need && P.alive && d < BAY_R && !moveIntent) {
         n.idleT += dt;
         if (n.idleT > 0.3) { n.phase = 1; n.prog = 0; n.armed = false; r.bay = n; ui.toast('Repair bay powering up…', 'good', 2200); sfx('vent', 0.5); }
@@ -389,12 +391,12 @@ function updateRepairBays(r, P, dt, moveIntent) {
       if (wantsOut && n.prog < 1) { n.phase = 3; n.prog = n.prog; }
       else if (n.prog >= 1) { n.phase = 2; sfx('heal', 0.6); }
     } else if (n.phase === 2) {
-      const amt = P.hp < P.maxHp * 0.999 || P.heat >= 2 || P.armorWorn ? Math.min(BAY_RATE * dt, n.pool) : 0;   // only missiles left to load: no hull charge spent
+      const amt = P.hp < P.maxHp * 0.999 || P.heat >= P.shieldClaim + 2 || P.armorWorn ? Math.min(BAY_RATE * dt, n.pool) : 0;   // only missiles left to load: no hull charge spent
       P.hp = Math.min(P.maxHp, P.hp + amt * P.maxHp); n.pool -= amt; P.mendArmor(amt * 2.5);
       if (n.pool > 0) n.pool = Math.max(0, n.pool - 0.12 * combat.restock(P, dt));   // missiles come out of the same charge
-      combat.coolPlayer(0); P.heat = Math.max(0, P.heat - 40 * dt);
+      combat.coolPlayer(0); P.heat = Math.max(Math.min(P.heat, P.shieldClaim), P.heat - 40 * dt);
       n.fxT = (n.fxT || 0) - dt; if (n.fxT <= 0) { n.fxT = 0.35; combat.spawnFx('heal', P.pos.x, P.pos.z, { count: 3 }); }
-      if (wantsOut || n.pool <= 0.0001 || (P.hp >= P.maxHp * 0.999 && P.heat < 2 && !P.armorWorn && !P.missilesSpent)) { n.phase = 3; n.prog = 1; ui.toast(n.pool <= 0.0001 ? 'Repair bay depleted' : 'Powering down…', 'warn', 1500); }
+      if (wantsOut || n.pool <= 0.0001 || (P.hp >= P.maxHp * 0.999 && P.heat < P.shieldClaim + 2 && !P.armorWorn && !P.missilesSpent)) { n.phase = 3; n.prog = 1; ui.toast(n.pool <= 0.0001 ? 'Repair bay depleted' : 'Powering down…', 'warn', 1500); }
     }
     if (n.phase === 3) {
       n.prog = Math.max(0, n.prog - dt / BAY_DOWN);
@@ -417,6 +419,7 @@ function scaleBoss(r, list) {
 
 // a fallen or fleeing boss takes its remaining guards with it, so no hidden straggler keeps the room (and the pad) locked
 function bossDown(r, b) {
+  { const q = b && b.roomId < 900 && r.dungeon.rooms[b.roomId]; if (q && q.type === 'boss' && (b.boss || b.kind === q.bossKind)) q.lootAt = { x: b.pos.x, z: b.pos.z }; }   // its vault appears where it fell
   if (!r.mission || !b || b.roomId >= 900) return; const rm = r.dungeon.rooms[b.roomId]; if (!rm || rm.type !== 'boss' || b.kind !== rm.bossKind) return;
   for (const e of r.combat.enemies) if (e !== b && e.alive && e.roomId === b.roomId) { e.shield = 0; e.takeDamage(e.maxHp * 10, null); }
 }
@@ -445,19 +448,19 @@ function updateRun(dt) {
   for (const ev of events) {
     if (ev.type === 'enemyKilled' || ev.type === 'enemyEscaped') bossDown(r, ev.enemy);
     if (ev.type === 'enemyKilled') {
-      if (ev.enemy && ev.enemy.champ) { const it = rollLoot(r.def.lootTierBase + 1, r.rng, { minRarity: r.mission && r.mission.difficulty >= 45 ? 2 : 1 }); r.loot.push(it); ui.toast('CHAMPION SLAIN', 'good', 1600); ui.lootToast(it); sfx('loot', 0.8); }
+      if (ev.enemy && ev.enemy.champ) { const it = rollLoot(r.def.lootTierBase + 1, r.rng, { minRarity: r.mission && r.mission.difficulty >= 45 ? 2 : 1 }); combat.addPickup('part', 1, ev.enemy.pos.x, ev.enemy.pos.z, it); ui.toast('CHAMPION SLAIN', 'good', 1600); }
       r.kills++; if (!(ev.enemy && ev.enemy.summoned)) { r.down++; if (ev.enemy && MECH_WT[ev.enemy.kind] && !(r.mission && r.mission.boss === ev.enemy.kind)) r.mechsLeft--; } if (ev.enemy && (ev.enemy.boss || ev.enemy.radius > 2.2)) buzz([20, 30, 45]); else buzz(9);
       { // rare salvage: small enemies are the likeliest to carry a part
         const cost = (ENEMY_KINDS[ev.enemy && ev.enemy.kind] || {}).cost || 3;
-        if (!(ev.enemy && (ev.enemy.boss || ev.enemy.summoned)) && r.rng() < (cost <= 2 ? 0.035 : cost <= 4 ? 0.02 : 0.01)) {
-          const item = rollLoot(r.def.lootTierBase, r.rng); r.loot.push(item);
-          ui.lootToast(item); sfx('loot', 0.5);
+        if (!(ev.enemy && (ev.enemy.boss || ev.enemy.summoned)) && r.rng() < (ev.enemy && ev.enemy.mech ? 0.5 : cost <= 2 ? 0.035 : cost <= 4 ? 0.02 : 0.01)) {
+          combat.addPickup('part', 1, ev.enemy.pos.x, ev.enemy.pos.z, rollLoot(r.def.lootTierBase, r.rng));
         }
       }
     } else if (ev.type === 'enemyEscaped') {
       r.down++; ui.toast('It escaped. Follow it!', 'warn', 2400); sfx('door'); buzz([30, 40, 30]);
     } else if (ev.type === 'pickup') {
       if (ev.kind === 'scrap') r.scrap += ev.amount;
+      else if (ev.item) { r.loot.push(ev.item); ui.lootToast(ev.item); sfx('loot', 0.7); buzz([12, 40, 24]); }
     } else if (ev.type === 'playerDied') {
       ui.toast('MECH DESTROYED', 'bad', 2000);
       endRun('dead');
@@ -484,12 +487,13 @@ function updateRun(dt) {
       if (ev.room.type === 'boss') { const list = dungeon.nextWave(ev.room); if (list) combat.spawnEnemies(scaleBoss(r, list), ev.room.id, tier); }
       else {
         stageRoom(ev.room, r); ev.room._wt = 0;
+        if (w.lurk) for (const e of combat.enemies) if (e.roomId === ev.room.id && e.alive) { e.lurk = false; e.alert(P.pos.x, P.pos.z); }   // the trap closes
       }
       if (ev.room.type === 'boss') ui.toast(bossName(ev.room.bossKind || 'boss'), 'warn', 1800);
       ev.room._waveToast = w ? w.waves.length : 1;
     }
   }
-  for (const rm of dungeon.rooms) if (rm.type === 'combat' && !rm._staged && Math.hypot(P.pos.x - rm.cx, P.pos.z - rm.cz) < 105) stageRoom(rm, r);
+  for (const rm of dungeon.rooms) if (rm.fight && rm.type !== 'boss' && !rm._staged && Math.hypot(P.pos.x - rm.cx, P.pos.z - rm.cz) < 105) stageRoom(rm, r);
   // a fight that has gone quiet: whoever is left comes looking for you, and after a while turns up close by. Nothing can hide and hold a level up
   combat.quiet += dt;
   if (combat.quiet > 25 && r.fights.size && !r.bay) {
@@ -585,7 +589,7 @@ function updateRun(dt) {
     if (!e.alive || !(e.boss || (dungeon.rooms[e.roomId] && dungeon.rooms[e.roomId].bossKind === e.kind))) continue;
     if (!boss || e.maxHp > boss.max) boss = { hp: e.hp, max: e.maxHp, name: e.barName || bossName(e.kind) };
   }
-  if (!boss) { let bd = 40; for (const e of combat.enemies) if (e.champ && e.alive && e.alerted) { const d = Math.hypot(e.pos.x - P.pos.x, e.pos.z - P.pos.z); if (d < bd) { bd = d; boss = { hp: e.hp, max: e.maxHp, name: e.barName }; } } }
+  if (!boss) { let bd = 40; for (const e of combat.enemies) if ((e.champ || e.mech) && e.alive && e.alerted) { const d = Math.hypot(e.pos.x - P.pos.x, e.pos.z - P.pos.z); if (d < bd) { bd = d; boss = { hp: e.hp, max: e.maxHp, name: e.barName }; } } }
   const hud = combat.getHud();
   ui.updateHud(hud, { dungeonName: r.def.name, 
     scrap: r.scrap, lootCount: r.loot.length, extractFrac: Math.min(1, r.extract / 2.2), boss,

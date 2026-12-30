@@ -98,7 +98,7 @@ function pickSpot(e, ctx, a, d, out) {
 }
 function shoot(e, ctx, x, z, ang, speed, dmg, kind, size, o = 0, col, aoe = 0) {
   const sx = sin(ang), cz = cos(ang);
-  ctx.fireProjectile({ team: 'enemy', x: x + sx * o, z: z + cz * o, dx: sx, dz: cz, speed, damage: dmg * e.dmgMul, radius: 0.34 + size * 0.14, life: 46 / speed, color: col || e.def.glow, kind, size, homing: null, aoe, pierce: 0, y: e.shotY || 3 });
+  ctx.fireProjectile({ team: 'enemy', x: x + sx * o, z: z + cz * o, dx: sx, dz: cz, speed, damage: dmg * e.dmgMul, radius: 0.34 + size * 0.14, life: 46 / speed, color: col || e.def.glow, kind, size, homing: null, aoe, pierce: 0, y: e.shotY || 3, from: { x, z } });
   e.recoil = 1;
 }
 // ring of shots with openings to slip through
@@ -423,8 +423,8 @@ const COLOSSUS = {
   anim(e, dt) {
     const p = e.parts, R = e.act === 'trample' && e.run; updChunks(e, dt); e.kick = max(0, e.kick - dt * 3);
     if (e.form < 2 && p.outer.visible) {
-      e.wk += dt * (R ? 9 : 2.6 * e.mv); const amt = R ? 1 : min(1, e.mv), kn = e.form === 1 ? min(1, e.at / 0.9) : 0, cr = e.act === 'trample' && !R ? min(1, e.at) * 0.5 : 0, bob = abs(sin(e.wk)) * 0.05 * amt - kn * 0.42 - cr * 0.2 - (e.act === 'barrage' ? 0.12 : 0) - e.kick * 0.04;
-      p.legs[1].lift = e.lift * 0.62; poseLegs(p.legs, e.wk, amt, 0.18, bob); p.pelvis.position.y = 1.78 + bob; p.torso.position.y = 2.12 + bob; p.pelvis.rotation.z = p.torso.rotation.z = sin(e.wk) * 0.05 * amt + e.lift * 0.09 + (kn ? sin(e.at * 38) * 0.02 : 0);
+      e.wk += dt * min(15, PI * e.gv / (2 * 0.33 * 1.58 * 2.4)); const amt = R ? 1 : min(1, e.mv), kn = e.form === 1 ? min(1, e.at / 0.9) : 0, cr = e.act === 'trample' && !R ? min(1, e.at) * 0.5 : 0, bob = abs(sin(e.wk)) * 0.05 * amt - kn * 0.42 - cr * 0.2 - (e.act === 'barrage' ? 0.12 : 0) - e.kick * 0.04;
+      p.legs[1].lift = e.lift * 0.62; poseLegs(p.legs, e.wk, amt, 0.18, bob, 0.33); p.pelvis.position.y = 1.78 + bob; p.torso.position.y = 2.12 + bob; p.pelvis.rotation.z = p.torso.rotation.z = sin(e.wk) * 0.05 * amt + e.lift * 0.09 + (kn ? sin(e.at * 38) * 0.02 : 0);
       p.torso.rotation.x = (R ? 0.24 : 0) + cr * 0.3 - e.kick * 0.05 + kn * 0.16; p.torso.rotation.y = e.ram * -0.3 + sin(e.t * 0.7) * 0.03;
       const op = max(0, e.open); p.half[0].rotation.y = -op * 0.62; p.half[1].rotation.y = op * 0.62; p.half[0].position.x = -op * 0.42; p.half[1].position.x = op * 0.42; p.half[0].rotation.z = op * 0.1; p.half[1].rotation.z = -op * 0.1;
       const up = e.act === 'barrage' ? min(1, e.at * 1.6) : 0; for (let i = 0; i < 2; i++) { const c = p.can[i]; c.rotation.x = ease(c.rotation.x, up ? -1.0 : 0.05, dt, 5); c.position.z = -0.2 - e.kick * 0.28 * (up ? 0.5 : 1); }
@@ -432,7 +432,7 @@ const COLOSSUS = {
       p.head.rotation.y = K.clamp(K.wrapAng(e.tyaw - e.yaw), -0.8, 0.8) * 0.7; p.head.rotation.x = kn * 0.35;
       return;
     }
-    e.wk += dt * 9 * e.mv; const amt = min(1, e.mv), air = e.air > 0.2 ? 1 : 0, ds = e.act === 'dash' && e.run ? 1 : 0, bob = abs(sin(e.wk)) * 0.07 * amt - e.rest * 0.34 - ds * 0.3 - (e.act === 'dash' && !ds && !e.rest ? 0.3 : 0); e.bobS = ease(e.bobS || 0, bob, dt, 12);
+    e.wk += dt * min(18, PI * e.gv / (2 * 0.36 * 1.8 * 2.4 * 0.56)); const amt = min(1, e.mv), air = e.air > 0.2 ? 1 : 0, ds = e.act === 'dash' && e.run ? 1 : 0, bob = abs(sin(e.wk)) * 0.07 * amt - e.rest * 0.34 - ds * 0.3 - (e.act === 'dash' && !ds && !e.rest ? 0.3 : 0); e.bobS = ease(e.bobS || 0, bob, dt, 12);
     p.iLegs[0].lift = p.iLegs[1].lift = air * 0.35; poseLegs(p.iLegs, e.wk, ds || air ? 0 : amt, ds ? 0.75 : 0.24, e.bobS, 0.36); e.body.position.y += e.air; p.iTorso.position.y = 2.1 + e.bobS; p.iTorso.rotation.x = ease(p.iTorso.rotation.x, ds ? 0.75 : e.rest ? 0.5 : 0.12 + amt * 0.12, dt, 12); p.iTorso.rotation.y = e.whirl ? 0 : ease(p.iTorso.rotation.y, e.slash * 0.35, dt, 16);
     for (let i = 0; i < 2; i++) { const s = i ? 1 : -1, a = p.iArm[i]; a.rotation.x = ease(a.rotation.x, e.whirl ? -0.5 : e.slash < 0 ? -1.5 : e.slash > 0 ? 0.35 : e.act === 'guns' ? -0.15 : -0.2 + s * sin(e.wk) * 0.4 * amt, dt, 18); a.rotation.z = ease(a.rotation.z, s * (e.whirl ? 1.2 : e.slash ? 0.5 : 0.14), dt, 14); a.rotation.y = ease(a.rotation.y, e.slash > 0 ? -s * 0.7 : e.slash < 0 ? s * 0.6 : 0, dt, 18); }
   },

@@ -43,7 +43,7 @@ export class UI {
     this.root = root; this.h = handlers;
     const $ = (id) => root.querySelector('#' + id);
     this.el = {};
-    for (const id of ['hud', 'hpFill', 'shFill', 'hpBar', 'hpTxt', 'heatBar', 'heatFill', 'heatOver', 'heatTxt', 'heatLbl', 'dName', 'dScrap', 'dLoot',
+    for (const id of ['hud', 'hpFill', 'shFill', 'hpBar', 'hpTxt', 'heatBar', 'heatFill', 'heatClaim', 'heatOver', 'heatTxt', 'heatLbl', 'dName', 'dScrap', 'dLoot',
       'bossBar', 'bossFill', 'bossName', 'bossTxt', 'toasts', 'extract', 'extractRing', 'minimap', 'vignette', 'lowhp', 'menu', 'result',
       'btnUtility', 'menuBtn', 'pause', 'dLeft', 'dFuel', 'dPort', 'padLock']) this.el[id] = $(id);
     this.cache = {};
@@ -110,6 +110,7 @@ export class UI {
     // past the limit (Bioids only) the whole bar is squeezed to the left to make room for the part that burns
     const heatR = hud.maxHeat > 0 ? Math.max(0, hud.heat / hud.maxHeat) : 0, heatF = Math.min(1, heatR), sq = hud.burning ? 1 / heatR : 1;
     set('ht', Math.round(heatF * sq * 400), () => { E.heatFill.style.transform = `scaleX(${heatF * sq})`; E.heatOver.style.transform = `scaleX(${1 - sq})`; });
+    { const cl = hud.heatClaim > 0 ? Math.min(1, hud.heatClaim / hud.maxHeat) * sq : 0; set('hcl', Math.round(cl * 200), () => { E.heatClaim.style.transform = `scaleX(${cl})`; }); }   // the part a raised shield holds
     set('burn', !!hud.burning, (v) => { E.heatBar.classList.toggle('burn', v); });
     set('htt', hud.burning ? 'b' + Math.round(heatR * 100) : Math.round(heatF * 100) + (hud.overheated ? 'o' : ''), () => { E.heatTxt.textContent = hud.overheated ? 'VENTING' : Math.round((hud.burning ? heatR : heatF) * 100) + '%'; });
     set('hot', heatF > 0.8 && !hud.overheated, (v) => E.heatBar.classList.toggle('hot', v));
@@ -268,7 +269,7 @@ export class UI {
     if (dungeon.mechPort && !dungeon.mechPort.taken && dungeon.seen(dungeon.mechPort.x, dungeon.mechPort.z)) mark(dungeon.mechPort.x, dungeon.mechPort.z, 'mechport', '#5fe0c0');
     for (const n of dungeon.repairNodes || []) if (!n.used && dungeon.seen(n.x, n.z)) { c.fillStyle = '#5fe07a'; c.fillRect(X(n.x) - u, Z(n.z) - u * 0.35, u * 2, u * 0.7); c.fillRect(X(n.x) - u * 0.35, Z(n.z) - u, u * 0.7, u * 2); }
     if (ents) {
-      for (const p of ents.pickups || []) dot(p.x, p.z, u * 0.5, '#a0ffd0');
+      for (const p of ents.pickups || []) dot(p.x, p.z, u * (p.col ? 1 : 0.5), p.col || '#a0ffd0');
       for (const a of ents.allies || []) dot(a.x, a.z, u * 1.1, '#6ab8ff');
       for (const e of ents.enemies || []) {
         if (!big && Math.hypot(e.x - ox, e.z - oz) > 48) continue;
@@ -786,10 +787,10 @@ export class UI {
     const wHeat = (w) => { const d = w.d, r = d.rate * w.rm * wMul, h = d.heat * hMul * w.hm; return d.uses ? h * w.rm / d.reloadT : d.ammo ? h * d.ammo / (d.ammo / r + d.reloadT) : h * r; };
     for (const it of items) if (it.ws) it.heat = it.ws.reduce((a, d) => a + wHeat(d), 0);
     for (const it of items) it.v = it.kind === 'move' ? cool0 * 0.5 : (it.heat || 0) * (it.kind === 'weapon' ? 1 : hMul);
-    const act = items.filter(i => isOn(i) && i.v > 0), total = act.reduce((a, i) => a + i.v, 0), net = total - cooling, scale = Math.max(total, cooling) * 1.08 || 1;
+    const act = items.filter(i => isOn(i) && i.v > 0), total = act.reduce((a, i) => a + i.v, 0), net = total - cooling, held = isOn({ k: ch.utility === 'shield' ? 'ashield' : 'sh', def: ch.utility !== 'shield' }) ? stc.sh.claim || 0 : 0, scale = Math.max(total, cooling) * 1.08 || 1;
     const box = document.createElement('div'); box.className = 'heatbox';
-    const verdict = net <= 0 ? '<span class="ok">STABLE</span>' : `<span class="bad">OVERHEAT ${Math.max(1, Math.round(cap / net))}s <small>NONSTOP FIRE</small></span>`;
-    box.innerHTML = `<div class="hh"><span>HEAT <b>+${total.toFixed(1)}</b></span><span>COOL <b>\u2212${cooling.toFixed(1)}</b></span><span>NET <b class="${net > 0 ? 'bad' : 'ok'}">${net > 0 ? '+' : ''}${net.toFixed(1)}/s</b></span>${verdict}</div>`;
+    const verdict = net <= 0 ? '<span class="ok">STABLE</span>' : `<span class="bad">OVERHEAT ${Math.max(1, Math.round((cap - held) / net))}s <small>NONSTOP FIRE</small></span>`, claim = held ? `<div class="hclaim">Shield holds <b>${Math.round(held)}</b> of ${Math.round(cap)} heat. Overheat and it drops.</div>` : '';
+    box.innerHTML = `<div class="hh"><span>HEAT <b>+${total.toFixed(1)}</b></span><span>COOL <b>\u2212${cooling.toFixed(1)}</b></span><span>NET <b class="${net > 0 ? 'bad' : 'ok'}">${net > 0 ? '+' : ''}${net.toFixed(1)}/s</b></span>${verdict}</div>${claim}`;
     const bar = document.createElement('div'); bar.className = 'hbar';
     for (const it of act) { const s = document.createElement('i'); s.style.width = (it.v / scale * 100) + '%'; s.style.background = it.col; s.title = it.label + ' +' + it.v.toFixed(1); bar.appendChild(s); }
     const mk = document.createElement('u'); mk.style.left = (cooling / scale * 100) + '%'; bar.appendChild(mk);

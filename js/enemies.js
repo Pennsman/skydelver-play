@@ -6,10 +6,11 @@ import { mergeParts } from './meshopt.js';
 import * as THREE from 'three';
 import { installBosses, prewarmBosses } from './bosses.js';
 import { FOE, FOE_KINDS } from './foes.js';
+import { installRivals } from './rivals.js';
 import { installLegion, LEGION_KINDS, LEGION_BOSSES } from './legion.js';
 import { Rig, fleshMat } from './rig.js';
 import { asBody, addForm, ascPal, formOf, PALS, frameMat, energyMat } from './ascend.js';
-import { ENEMY_KINDS, RARITY, COMP_ORDER, COMP_DROP, MODELS, SUPER_MODELS, makeComponent, makeSuper, SHOCK_MULT, RAW_MULT, dmgType } from './data.js';
+import { ENEMY_KINDS, MECH_WT, RARITY, COMP_ORDER, COMP_DROP, MODELS, SUPER_MODELS, makeComponent, makeSuper, SHOCK_MULT, RAW_MULT, dmgType } from './data.js';
 import { TRAITS, champDef, champBuild } from './champions.js';
 
 const PI = Math.PI, TAU = PI * 2;
@@ -93,7 +94,7 @@ function fire(e, ctx, ang, speed, dmg, o, color) {
   ctx.fireProjectile({
     team: 'enemy', x: e.pos.x + sx * m, z: e.pos.z + cz * m, dx: sx, dz: cz, speed, damage: dmg * e.dmgMul,
     radius: o.radius, life: o.life || 46 / speed, color: color || e.def.glow, kind: o.kind, size: o.size, el: o.el || null,
-    homing: null, aoe: o.aoe || 0, pierce: 0, y: o.y,
+    homing: null, aoe: o.aoe || 0, pierce: 0, y: o.y, from: e.pos,
   });
   e.recoil = 1;
 }
@@ -189,6 +190,7 @@ class Enemy {
     this._autoAl = (opts.roomId === undefined ? -1 : opts.roomId) < 900; this._init = false; this.home = { x, z };
     this._wp = { x, z }; this._wpT = 0; this._sb = { mult: 1, x: 0, z: 0, partialId: -1 }; this._wt = null; this._idleT = 0.5 + Math.random() * 2;
     this._eyaw = opts.eyaw; this.ent = opts.entr ? { type: opts.entr, t: 0, done: false } : null; this._eY = 0; this._eVis = true; this._eSk = 1; this._door = null; this._doorT = 0; this._crate = null;
+    this.gv = 0; this.wp = Math.random() * 6; this.wm = 0; this.wt = 0; this.ws = 0; this.wq = 0; this.wl = 0; this.wr = 0; this.wb = false;   // walk: ground speed, phase, amount, leg heading, swing, lift left / right
     this.trav = 0; this.dvx = 0; this.dvz = 1; this.tick = 0; this.recov = 0;
     // damage stages (1 healthy .. 5 fire; 6 = dead)
     this.stage = 1; this.spdMul = 1; this.hgt = (HGT[kind] || def.radius * 2.4) * (def.champK || 1);
@@ -295,7 +297,7 @@ class Enemy {
   _share(ctx, x, z) {
     for (let i = 0; i < LIVE.length; i++) {
       const o = LIVE[i];
-      if (o === this || !o.alive || o.removeMe || o.alerted || o.boss || o._seen < this._seen - 0.3) continue;
+      if (o === this || !o.alive || o.removeMe || o.alerted || o.lurk || o.boss || o._seen < this._seen - 0.3) continue;
       const dx = o.pos.x - this.pos.x, dz = o.pos.z - this.pos.z;
       if (dx * dx + dz * dz < 324) o.alert(x, z, true);
     }
@@ -373,7 +375,7 @@ class Enemy {
     if (!this.alive) { this._deathUpdate(dt, ctx); return; }
     if (!this._init) {
       this._init = true;
-      if (!this.alerted && this._autoAl && ctx.player) {
+      if (!this.alerted && !this.lurk && this._autoAl && ctx.player) {
         const dx = ctx.player.pos.x - this.pos.x, dz = ctx.player.pos.z - this.pos.z;
         if (dx * dx + dz * dz < 2025) this.alert(ctx.player.pos.x, ctx.player.pos.z);
       }
@@ -632,7 +634,7 @@ class Enemy {
     } else {
       this.sees = false;
       const pl = ctx.player;
-      if (!this.alerted && ctx.noiseAt && pl && pl.alive && !pl.scrNoise && ctx.noiseAt(this.pos.x, this.pos.z)) this.alert(pl.pos.x, pl.pos.z);
+      if (!this.alerted && !this.lurk && ctx.noiseAt && pl && pl.alive && !pl.scrNoise && ctx.noiseAt(this.pos.x, this.pos.z)) this.alert(pl.pos.x, pl.pos.z);
       // scrambler (epic/legendary): the enemy's tracking of you decays once it has lost sight
       if (this.alerted && !this.boss && pl && pl.scrShed) { this._lostT = (this._lostT || 0) + 0.18; if (this._lostT >= pl.scrShed) { this._lostT = 0; this._calm(); } }
     }
@@ -650,6 +652,7 @@ class Enemy {
   // behaviour selection: idle (unalerted) / fight (def.think) / hunt (go to lastKnown, search, give up)
   _brain(dt, ctx) {
     if (this.boss) { this.def.think(this, dt, ctx); return; }
+    if (this.lurk) { if (!this.alerted) return; this.lurk = false; }   // pressed against the wall beside a door: silent until you are inside, or it is hit or sees you
     if (!this.alerted) { this._idle(dt, ctx); return; }
     if (this.tgt && (this.sees || this.loseT < 1 || this.state !== 0) && (this.sees || this.lastKnown)) { this.def.think(this, dt, ctx); return; }
     if (this.state !== 0) { this.state = 0; this.hideTel(); }
@@ -732,6 +735,11 @@ class Enemy {
     this.bumped = this._want > 0.05 && got < this._want * 0.4;
     this._chkW += this._want; this._chkG += got; this._chkT += dt;
     if (dt > 0) this.mv += (clamp(got / (dt * (def.speed || 1)), 0, 1.3) - this.mv) * mn(1, dt * 8);
+    if (dt > 0) this.gv += (mn(got / dt, 40) - this.gv) * mn(1, dt * 20);
+    if (def.gait) {   // hand-animated legs: they turn over as fast as the ground goes by, lift on the way forward and point where the body is going
+      const [L, amp, lift] = def.gait, v = this.gv, on = v > 0.3 ? mn(1, 0.45 + 0.55 * v / def.speed) : 0; this.wm += (on - this.wm) * mn(1, dt * 14); let a = got > 1e-4 ? wrapAng(atan2(mvx, mvz) - this.yaw) : this.wt; const back = abs(a) > (this.wb ? 1.4 : 1.8); if (got > 1e-4) this.wb = back; if (this.wb && got > 1e-4) a = wrapAng(a + PI);
+      if (got > 1e-4) this.wt = turnToward(this.wt, clamp(a, -1.5, 1.5), 11 * dt); this.wp += (this.wb ? -1 : 1) * mn(24, PI * v / (2 * L * def.scale * sin(amp * mx(0.45, this.wm)))) * dt; const H = sin(amp * this.wm), u = this.wp / TAU + 0.25; this.ws = gaitAt(u, H); this.wl = GA.up * lift * this.wm; this.wq = gaitAt(u + 0.5, H); this.wr = GA.up * lift * this.wm;
+    }
     this._want = 0;
     if (this.unstick > 0) this.unstick -= dt;
     if (this._chkT > 0.5) {
@@ -883,8 +891,15 @@ DEFS.drone = {
   },
 };
 
+// leg angle at phase u (turns), H = reach as a share of the leg. First half: on the ground, sliding back at a steady pace. Second half: swings forward, lifted (GA.up)
+const GA = { up: 0 };
+function gaitAt(u, H) { u -= Math.floor(u); let s; if (u < 0.5) { GA.up = 0; s = 4 * u - 1; } else { const w = 2 * u - 1; GA.up = sin(w * PI); s = 1 - 2 * w * w * (3 - 2 * w); } return Math.asin(s * H); }
+function leg(l, r, up, tw) { if (l._y === undefined) { l._y = l.position.y; l.rotation.order = 'YXZ'; } l.rotation.x = r; l.rotation.y = tw; l.position.y = l._y + up; }
+function biped(e, p) { leg(p.legL, e.ws, e.wl, e.wt); leg(p.legR, e.wq, e.wr, e.wt); }
+function quad(e, p) { const L = p.legs; leg(L[0], e.ws, e.wl, e.wt); leg(L[3], e.ws, e.wl, e.wt); leg(L[1], e.wq, e.wr, e.wt); leg(L[2], e.wq, e.wr, e.wt); }
 // ------------------------------------------------------------------ TROOPER
 DEFS.trooper = {
+  gait: [1.5, 0.8, 0.3],
   hp: 60, radius: 1.1, speed: 5, scale: 1, rise: 3, muzzle: 1.8, muzzleY: 2.6, glow: 0xffa030, death: 'collapse', deathDur: 1.1,
   build(e) {
     FOE.trooper(e);
@@ -917,9 +932,8 @@ DEFS.trooper = {
     }
   },
   anim(e, dt) {
-    const p = e.parts, s = sin(e.ph) * 0.8 * e.mv;
-    p.legL.rotation.x = s; p.legR.rotation.x = -s;
-    p.torso.position.y = 2.3 + abs(sin(e.ph)) * 0.1 * e.mv;
+    const p = e.parts; biped(e, p);
+    p.torso.position.y = 2.3 + abs(cos(e.wp)) * 0.1 * e.wm;
     p.torso.rotation.x = e.state === 1 ? -0.08 : 0;
     p.gun.position.z = 0.3 - e.recoil * 0.25;
     p.gun.rotation.x = e.state === 1 ? -0.12 * (e.k) : 0;
@@ -969,6 +983,7 @@ DEFS.turret = {
 // ------------------------------------------------------------------ CHARGER (Ram Hound)
 DEFS.charger = {
   armor: 0.35,
+  gait: [1.3, 0.8, 0.22],
   hp: 110, radius: 1.3, speed: 7, scale: 1, rise: 2, muzzle: 0, muzzleY: 1.5, glow: 0xff5020, death: 'collapse', deathDur: 1.0, stunResist: 0.5,
   build(e) {
     FOE.charger(e);
@@ -1013,9 +1028,7 @@ DEFS.charger = {
     }
   },
   anim(e, dt) {
-    const p = e.parts, gal = e.state === 2 ? 1 : e.mv;
-    const s = sin(e.ph * (e.state === 2 ? 1.6 : 1)) * 0.8 * gal;
-    p.legs[0].rotation.x = s; p.legs[3].rotation.x = s; p.legs[1].rotation.x = -s; p.legs[2].rotation.x = -s;
+    const p = e.parts; quad(e, p);
     p.torso.rotation.x = e.state === 1 ? 0.25 * e.k : (e.state === 2 ? -0.1 : 0);
     p.torso.position.y = 1.6 - (e.state === 1 ? 0.35 * e.k : 0) + (e.state === 3 ? -0.2 : 0);
     p.head.rotation.x = e.state === 3 ? 0.5 : (e.state === 1 ? 0.3 : 0);
@@ -1065,6 +1078,7 @@ DEFS.spitter = {
 
 // ------------------------------------------------------------------ SNIPER
 DEFS.sniper = {
+  gait: [2.5, 0.6, 0.4],
   hp: 70, radius: 1.1, speed: 4.5, scale: 1, rise: 3, muzzle: 3.6, muzzleY: 3.2, glow: 0xff2060, death: 'collapse', deathDur: 1.0,
   build(e) {
     FOE.sniper(e);
@@ -1112,9 +1126,8 @@ DEFS.sniper = {
     }
   },
   anim(e, dt) {
-    const p = e.parts, s = sin(e.ph) * 0.6 * e.mv;
-    p.legL.rotation.x = s; p.legR.rotation.x = -s;
-    p.torso.position.y = 3.1 + abs(sin(e.ph)) * 0.08 * e.mv;
+    const p = e.parts; biped(e, p);
+    p.torso.position.y = 3.1 + abs(cos(e.wp)) * 0.08 * e.wm;
     p.gun.position.z = 0.2 - e.recoil * 0.5;
     p.torso.rotation.x = e.state === 1 ? 0.06 : 0;
   },
@@ -1194,6 +1207,7 @@ DEFS.artillery = {
 // ------------------------------------------------------------------ HEAVY (Siege Heavy)
 DEFS.heavy = {
   armor: 0.5,
+  gait: [2.2, 0.5, 0.4],
   hp: 500, radius: 2.0, speed: 3.4, scale: 1, rise: 4, muzzle: 2.8, muzzleY: 3.4, glow: 0xff6a20, death: 'blow', deathDur: 1.4, stunResist: 0.3,
   build(e) {
     FOE.heavy(e); e.volleys = 0; e.slamCd = 4;
@@ -1238,9 +1252,8 @@ DEFS.heavy = {
     }
   },
   anim(e, dt) {
-    const p = e.parts, s = sin(e.ph * 0.8) * 0.5 * e.mv;
-    p.legL.rotation.x = s; p.legR.rotation.x = -s;
-    p.torso.position.y = 3.7 + abs(sin(e.ph * 0.8)) * 0.12 * e.mv - (e.state === 3 ? 0.4 * e.k : 0);
+    const p = e.parts; biped(e, p);
+    p.torso.position.y = 3.7 + abs(cos(e.wp)) * 0.12 * e.wm - (e.state === 3 ? 0.4 * e.k : 0);
     const up = e.state === 3 ? -1.1 * e.k : (e.state === 4 ? 0.3 : 0);
     p.armL.rotation.x = up; p.armR.rotation.x = up;
     p.armL.position.z = 0.2 - e.recoil * 0.2; p.armR.position.z = 0.2 - e.recoil * 0.2;
@@ -1293,6 +1306,7 @@ function bossNova(e, ctx, n, speed, offset) {
 
 DEFS.boss = {
   armor: 0.45,
+  gait: [3.6, 0.35, 0.5],
   hp: 4000, radius: 3.2, speed: 4, scale: 1, rise: 6, boss: true, muzzle: 3.4, muzzleY: 4, glow: 0xff3030, death: 'blow', deathDur: 3.2, stunResist: 0, static: false,
   build(e) {
     FOE.boss(e);   // mats() gives the enemy its own def copy: the glow colour changes by phase
@@ -1415,8 +1429,7 @@ DEFS.boss = {
     }
   },
   anim(e, dt) {
-    const p = e.parts, s = sin(e.ph * 0.7) * 0.35 * e.mv;
-    p.legs[0].rotation.x = s; p.legs[3].rotation.x = s; p.legs[1].rotation.x = -s; p.legs[2].rotation.x = -s;
+    const p = e.parts; quad(e, p);
     p.ring.rotation.y += dt * (1.5 + e.phase * 1.5 + (e.state === B_SPIN ? 3 : 0));
     p.ring.rotation.x = sin(e.t * 1.3) * 0.1;
     p.torso.position.y = 5.2 + sin(e.t * 2) * 0.1 + (e.state === B_SLAM_W ? -0.5 * e.k : 0);
@@ -2218,9 +2231,10 @@ DEFS.asc_nova = {
 installBosses(DEFS, HGT, { mats, part, pivot, fire, fx, terrain, aoeHit, contact, once, lineHit, targetsOf, wrapAng, turnToward, clamp, R });
 const gBeam = cached('beam', () => new THREE.BoxGeometry(1, 1, 1).translate(0, 0, 0.5));
 installLegion(DEFS, HGT, { fire, fx, terrain, aoeHit, contact, lineHit, clipLen, targetsOf, wrapAng, turnToward, R, LIVE, gSph, gBeam, rigBuild, rigPose, ascRig, makeShield, makeBolts, zap, updBolts, sporeBurst, veilSpot, EL_ACID, EL_LAVA, EL_SHOCK }, formOf('oracle'));
+installRivals(DEFS, HGT, { fx, terrain, aoeHit, clipLen, makeShield, wrapAng, clamp, R });   // enemy mechs (rivals.js)
 const ALL_KINDS = FOE_KINDS.concat(LEGION_KINDS);
 // bake a boss's geometry ahead of time (call while the map loads) so its entrance does not hitch
-export function prewarmEnemy(kind) { if (ALL_KINDS.includes(kind) || LEGION_BOSSES.includes(kind)) bakeKind(kind); else prewarmBosses(kind); }
+export function prewarmEnemy(kind) { if (ALL_KINDS.includes(kind) || LEGION_BOSSES.includes(kind) || MECH_WT[kind]) bakeKind(kind); else prewarmBosses(kind); }
 // regular enemies: bake one kind per idle moment while the menu is up; startRun finishes whatever is left
 const baked = new Set();
 function bakeKind(k) { if (baked.has(k)) return; baked.add(k); const e = new Enemy(k, 0, 0, {}); LIVE.splice(LIVE.indexOf(e), 1); e.dispose(); }

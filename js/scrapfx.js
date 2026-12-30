@@ -41,8 +41,13 @@ const SHAPES = [
     b.a(tube([[-0.5, 0, 0.3, 0.13], [-0.22, 0.02, 0.24, 0.16], [0.06, 0.05, 0.06, 0.12], [0.24, 0.03, -0.18, 0.165], [0.32, 0, -0.44, 0.15]], 8), BR); b.a(ring(0.17, 0.06, 10, 4), DK, 0.32, 0, -0.42, 0, 0.3); b.a(lathe([[0, 0, 2], [0.1, 0.001, 2]], 8), BR, 0.33, 0, -0.505, -Q);
   } },
   { h: 0.26, build: flask(0x1f7ae0) }, { h: 0.26, build: flask(0x46d070) },
+  { h: 0.3, build(b) {   // salvaged part: a strapped steel case. The rarity color comes from the chunk tint and the beam above it
+    const P = [[-0.5, -0.36], [0.5, -0.36], [0.5, 0.36], [-0.5, 0.36]], CASE = [[0xd8dce0, 0.7], [0xffffff, 1], [0x70767c, 0.3]];
+    b.a(plate(P, 0.52, 0.07), CASE, 0, 0, 0, -Q); for (const x of [-0.28, 0.28]) b.a(plate([[-0.06, -0.4], [0.06, -0.4], [0.06, 0.4], [-0.06, 0.4]], 0.6, 0.03), DK, x, 0, 0, -Q);
+    b.a(tube([[-0.16, 0.28, 0, 0.035], [-0.12, 0.4, 0, 0.035], [0.12, 0.4, 0, 0.035], [0.16, 0.28, 0, 0.035]], 5), ST);
+  } },
 ];
-const FLASK = 5, KIT = 6, CAP = [150, 150, 150, 150, 150, 72, 72], MAX = 560;
+const FLASK = 5, KIT = 6, PART = 7, CAP = [150, 150, 150, 150, 150, 72, 72, 40], MAX = 560;
 
 const NOISE = `float hh(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
 float vn3(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); vec2 e = vec2(1.0, 0.0);
@@ -107,16 +112,16 @@ export class ScrapFx {
   _shape(want) { if (want >= FLASK) return want; for (let i = 0; i < FLASK; i++) { const s = (want + i) % FLASK; if (this.used[s] < CAP[s]) return s; } return -1; }
   // throw the chunks of one logical pickup out of (k.x, y, k.z); they come to rest where the pickup itself drifts to
   drop(k, y = 2) {
-    const scrap = k.type === 'scrap', n = scrap ? max(2, min(7, Math.round(1.6 + k.amount / 8))) : 1, base = scrap ? min(1.75, 1.05 + k.amount * 0.013) : 1.5;
+    const scrap = k.type === 'scrap', n = scrap ? max(2, min(7, Math.round(1.6 + k.amount / 8), this.live.length > 380 ? 2 : 7)) : 1, base = scrap ? min(1.75, 1.05 + k.amount * 0.013) : k.item ? 1.8 : 1.5, tint = k.item ? new THREE.Color(k.color) : null;
     const cx = k.x + k.vx / 3.5, cz = k.z + k.vz / 3.5, a0 = random() * TAU, s0 = (random() * FLASK) | 0;
     for (let i = 0; i < n; i++) {
-      const sh = this._shape(scrap ? (s0 + i * 2) % FLASK : k.type === 'coolant' ? FLASK : KIT); if (sh < 0 || this.used[sh] >= CAP[sh]) break;
+      const sh = this._shape(scrap ? (s0 + i * 2) % FLASK : k.item ? PART : k.type === 'coolant' ? FLASK : KIT); if (sh < 0 || this.used[sh] >= CAP[sh]) break;
       let c = this.free.pop(); if (!c) { if (this.pool.length >= MAX) break; c = new Chunk(); this.pool.push(c); }
       c.on = true; c.own = k; c.sh = sh; this.used[sh]++; this.live.push(c); c.big = i === 0; c.k = 1; c.st = 0; c.hop = 0;
       c.sz = base * (scrap ? (i === 0 ? 1.12 : 0.72 + random() * 0.32) : 1);
       const r = scrap ? 0.62 * base * sqrt(i * 1.25) : 0, a = a0 + i * 2.4 + random() * 0.5; c.ox = cos(a) * r; c.oz = sin(a) * r;
       _p.x = cx + c.ox; _p.z = cz + c.oz; if (this.dungeon && this.dungeon.collide) this.dungeon.collide(_p, 0.7);   // never come to rest inside a wall or a prop
-      const t = 0.84 + random() * 0.3; c.r = t; c.g = t * (0.94 + random() * 0.09); c.b = t * (0.86 + random() * 0.24);
+      const t = 0.84 + random() * 0.3; c.r = t; c.g = t * (0.94 + random() * 0.09); c.b = t * (0.86 + random() * 0.24); if (tint) { c.r = tint.r * 1.5 + 0.1; c.g = tint.g * 1.5 + 0.1; c.b = tint.b * 1.5 + 0.1; }
       _e.set((random() - 0.5) * 0.3, random() * TAU, (random() - 0.5) * 0.3, 'YXZ'); c.qr.setFromEuler(_e); _e.set(random() * TAU, random() * TAU, 0, 'YXZ'); c.q.setFromEuler(_e);
       c.ax.set(random() - 0.5, (random() - 0.5) * 0.4, random() - 0.5).normalize(); c.spin = 7 + random() * 8;
       c.x = k.x; c.y = y + random() * 0.8; c.z = k.z; c.x1 = _p.x; c.z1 = _p.z; this._hop(c, 9.5 + random() * 5.5);

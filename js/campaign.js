@@ -1,6 +1,6 @@
 // Campaign: the roguelite star map. Three acts; each act is one place (planet, station, asteroid belt, twin moons...) crossed node by node.
 // Pure logic + data (no three.js, no DOM). State lives in profile.camp and is saved with the roguelite profile.
-import { makeRng, CHASSIS, MECH_BASE_RARITY, RARITY, ENEMY_KINDS, MECH_WT } from './data.js';
+import { makeRng, CHASSIS, MECH_BASE_RARITY, RARITY, ENEMY_KINDS } from './data.js';
 
 export const FUEL_NEED = 3;          // fuel cells to jump to the next act
 export const EJECT_CHANCE = 0.10;    // chance to escape a destroyed mech (only with another mech waiting)
@@ -136,11 +136,11 @@ export function draftUnits(fightRng, mission, n, d, small) { const FW = mission.
 }
 // a quarter of a site's force roams and hunts; the rest stands in its rooms
 export const missionPlaced = (m) => Math.max(1, Math.round((m.mechs || 6) * 0.75));
-// how many light, medium and heavy mechs are on a map. Fixed by the site's seed; world.js builds the level to match, and roaming parties never bring more
+// how many light, medium and heavy mechs are on a map. Real mechs only, like the player's: one is a duel, a few is a hard site. Fixed by the site's seed; world.js builds the level to match, and roaming parties never bring more
 export function mechRoster(m) {
-  const r = makeRng(((m.seed || 1) ^ 0x3c6ef35) >>> 0), P = missionPlaced(m), n = Math.max(1, Math.round(P / 5)), out = [0, 0, 0];
-  for (let i = 0, left = P; i < n; i++) { const c = Math.ceil(left / (n - i)); left -= c; for (const k of draftUnits(r, m, c, diffAt(m, n > 1 ? i / (n - 1) : 0.5))) if (MECH_WT[k]) out[MECH_WT[k] - 1]++; }
-  for (let over = out[0] + out[1] + out[2] - Math.floor(P * 0.7); over > 0; over--) out[out.indexOf(Math.max(...out))]--;   // leave room for guns, critters and buildings
+  const r = makeRng(((m.seed || 1) ^ 0x3c6ef35) >>> 0), d = m.difficulty, out = [0, 0, 0], n = Math.min(d < 8 ? 1 : 5, Math.max(1, Math.floor(missionPlaced(m) / 5)), Math.floor(0.55 + d * 0.034 + r() * 1.35));
+  const W = [1, Math.max(0, Math.min(1.1, (d - 8) / 26)), Math.max(0, Math.min(1.1, (d - 26) / 40))], t = W[0] + W[1] + W[2];
+  for (let i = 0; i < n; i++) { let q = r() * t, c = 0; while (c < 2 && (q -= W[c]) > 0) c++; out[c]++; }
   return out;
 }
 

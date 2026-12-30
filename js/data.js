@@ -10,8 +10,8 @@ export function makeRng(seed = 1) {
   return f;
 }
 
-// the enemies that count as mechs, by weight: 1 light, 2 medium, 3 heavy. Everything else is a drone, vehicle, gun, critter or building. Bosses are listed on their own
-export const MECH_WT = { trooper: 1, spitter: 2, sniper: 2, heavy: 3, asc_tempest: 1, asc_veil: 1, asc_nova: 2, sentinel: 3, bio_stalker: 1, bio_hulk: 3, gorger: 2, bonecaster: 2, brute: 3, titan: 3 };
+// enemy mechs (rivals.js), by weight: 1 light, 2 medium, 3 heavy. One per playable chassis, filled in below CHASSIS. The only foes the star map counts
+export const MECH_WT = {};
 export const isGun = (k) => { const K = ENEMY_KINDS[k]; return !!(K && K.fixed && !K.site); };
 
 export const FIRE_CONE_DEG = 75; // total cone, centred on facing (±37.5°)
@@ -303,6 +303,7 @@ export const viewEdges = (ch, slack = 0) => { const h = Math.min(Math.PI, (ch.vi
 export const viewText = (ch) => ch.viewFront ? `both sides, blind ${ch.viewFront}\u00B0 ahead and ${360 - ch.view}\u00B0 behind` : ch.view >= 360 ? 'all around' : ch.view + '\u00B0 ahead';
 
 // Roster order for menus: by type, then light to heavy. rosterOf(ids) -> [{ fac, label, ids }], empty types left out.
+for (const id in CHASSIS) { const c = CHASSIS[id], w = { light: 1, medium: 2, heavy: 3 }[c.size]; MECH_WT['mech_' + id] = w; ENEMY_KINDS['mech_' + id] = { cost: 6 + w * 3, minDepth: 99, faction: c.faction === 'mutant' ? 'bioid' : c.faction || 'machine', mech: id, label: c.name }; }
 export const SIZE_NAME = { light: 'Light', medium: 'Medium', heavy: 'Heavy' };
 const _SIZE = ['light', 'medium', 'heavy'];
 export const rosterOf = (ids) => [['machine', 'MECHS'], ['ascendant', 'ASCENDANTS'], ['mutant', 'BIOIDS']].map(([fac, label]) => ({ fac, label,
@@ -315,8 +316,8 @@ export const rosterOf = (ids) => [['machine', 'MECHS'], ['ascendant', 'ASCENDANT
 // stats keys: armor, cool (flat +cooling/s), shieldMax, shieldRegen, shieldHeat (flat) and additive fractions
 // hpMult, heatCapMult, coolMult, speedMult, rangeMult, cdrMult, dmgMult (0.06 = +6%).
 // =============================================================================================
-export const WEAPON_WEIGHT = { autocannon: 3, missiles: 3.5, railgun: 6, pulse: 2, scatter: 2.5, laser: 2, beamlaser: 4.5,
-  machinegun: 1.5, heavyac: 6.5, lbx: 4.5, heavylaser: 4, ppc: 5.5, flamer: 1.5, mortar: 4, srm: 3, lrm: 5, thunderbolt: 5, siege: 8,
+export const WEAPON_WEIGHT = { autocannon: 3, missiles: 5, railgun: 6, pulse: 2, scatter: 2.5, laser: 2, beamlaser: 4.5,
+  machinegun: 1.5, heavyac: 6.5, lbx: 4.5, heavylaser: 4, ppc: 5.5, flamer: 1.5, mortar: 4, srm: 5, lrm: 7.5, thunderbolt: 7.5, siege: 11,
   arc: 2, stormbolt: 2.5, needle: 1.5, voidlash: 2.5, starfire: 3, cinderlance: 3.5,
   claws: 1.5, maul: 4, sporepod: 3, bonespur: 2.5, acidspitter: 2.5 };
 // weapon CLASS: 'machine' = guns, 'ascendant' = arcane, 'mutant' = Bioid growths
@@ -357,6 +358,7 @@ export const DMG_TYPES = {
 };
 export const dmgType = (el) => (el && el.shock ? 'shock' : el && el.melt ? 'melt' : 'raw');
 export const SHIELD_LOCK = 10; // seconds offline after a shield breaks
+export const SHIELD_CLAIM = 0.28, CLAIM_MAX = 0.5;   // a raised shield holds this much heat per point of shield, up to half the heat bar
 
 export const COMP_TYPES = {
   plating:   { name: 'Armor Plating', icon: '\u{1F6E1}\uFE0F', max: 2, sec: [['hpMult', 0.03], ['speedMult', 0.02]] },
@@ -479,6 +481,9 @@ const _WPROF = [   // [stat, factor of magnitude]
   [['rangeMult', 1], ['dmgMult', 0.25], ['rateMult', -0.15]],   // long barrel: +range, slower
 ];
 const _WPROF_TOP = [[['dmgMult', 1], ['rateMult', 0.5], ['heatMult', -0.3]], [['dmgMult', 0.8], ['rangeMult', 0.6], ['heatMult', -0.4]], [['rateMult', 0.9], ['dmgMult', 0.6], ['heatMult', -0.2]]];
+// missile racks saved before they got heavier: rescaled once (mw marks the new weight)
+const OLD_MSL = { missiles: 3.5, srm: 3, lrm: 5, thunderbolt: 5, siege: 8 };
+const fixMissiles = (list) => { for (const it of list) if (it && it.type === 'weapon' && OLD_MSL[it.base] && !it.mw) { it.weight = Math.round(it.weight * WEAPON_WEIGHT[it.base] / OLD_MSL[it.base] * 10) / 10; it.mw = 1; } };
 export function makeWeapon(baseId, ri, tier, r, opts = {}) {
   r = r || Math.random; ri = Math.max(0, Math.min(RARITY.length - 1, ri | 0)); tier = Math.max(1, tier | 0 || 1);
   const list = MODELS.weapon, m = list.find(x => x.id === baseId) || list[0], vary = opts.vary === false ? () => 1 : () => 0.9 + r() * 0.2;
@@ -498,7 +503,7 @@ export function makeWeapon(baseId, ri, tier, r, opts = {}) {
   const pre = PREFIX[ri][Math.floor(r() * PREFIX[ri].length)];
   const name = (pre ? pre + ' ' : '') + m.name + ' Mk.' + ROMAN[Math.min(9, Math.max(0, tier - 1 + (ri >> 1)))];
   const value = Math.max(5, Math.round((4 + m.weight * 1.5) * [1, 1.8, 3, 5, 8][ri] * (1 + 0.1 * (tier - 1)) * (special ? 1.4 : 1)));
-  return { id: opts.id || ('w' + Date.now().toString(36) + '_' + (COMP_N++) + '_' + Math.floor(r() * 1e6).toString(36)), type: 'weapon', base: m.id, wclass: m.wclass, name, rarity: ri, weight: opts.vary === false ? m.weight : weight, stats, special, value };
+  return { id: opts.id || ('w' + Date.now().toString(36) + '_' + (COMP_N++) + '_' + Math.floor(r() * 1e6).toString(36)), type: 'weapon', base: m.id, wclass: m.wclass, name, rarity: ri, weight: opts.vary === false ? m.weight : weight, stats, special, value, ...(OLD_MSL[m.id] ? { mw: 1 } : {}) };
 }
 // Super (ultimate) item: stats are additive fractions: powerMult (damage / duration / area scaling), chargeMult (faster meter charge).
 export const SUPER_MODELS = Object.keys(ABILITY_CLASS).filter(id => id !== 'deadeye').map(id => ({ id, name: SUPER_NAMES[id], weight: SUPER_WEIGHT[id], wclass: ABILITY_CLASS[id] }));
@@ -591,7 +596,7 @@ export function computeStats(chassisId, items, wItems, sItem, mech) {
     if (it.special && it.special.id) sp[it.special.id] = Math.max(sp[it.special.id] || 0, it.special.v || 1);
   }
   const inn = ch.innateShield; if (inn) { sh.max += inn.max || 0; sh.regen += inn.regen || 0; sh.heat += inn.heat || 0; }
-  const mods = computeMods(used);
+  const mods = computeMods(used); sh.claim = Math.min(ch.heatCap * mods.heatCapMult * CLAIM_MAX, sh.max * SHIELD_CLAIM);
   const sys = used.filter(it => it.type === 'system').map(it => ({ id: it.base, power: (it.stats || {}).sysPower || 0, heatMul: 1 + ((it.stats || {}).sysHeat || 0), rarity: it.rarity }));
   let wpn = 0, weapons;
   if (Array.isArray(wItems)) { weapons = slotList(ch).map((_, i) => { const w = wItems[i]; if (!w) return null; wpn += w.weight || 0; return weaponEntry(w); }); }
@@ -659,7 +664,7 @@ export function fixPlates(items) {
 }
 export function ensureWeapons(p) {
   if (!p.loadouts) p.loadouts = {}; if (!Array.isArray(p.stash)) p.stash = [];
-  fixPlates(p.stash);
+  fixPlates(p.stash); fixMissiles(p.stash);
   if (p.systems !== undefined) delete p.systems;
   if (!p.rogue && !p.sysStarter) {   // systems are loot now: drop the old always-available list; one common Health Reader to start
     p.sysStarter = true;
