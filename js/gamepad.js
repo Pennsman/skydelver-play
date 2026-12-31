@@ -1,9 +1,9 @@
 // Controller support: twin sticks + buttons in a run, focus navigation in menus. Uses the standard Gamepad layout (Xbox, PlayStation, Switch Pro, most phone clips).
-//  run:  LS move  RS aim  RT LT RB LB weapon groups 1-4  A utility  X reload  Y map  D-pad up/down drive  START menu
+//  run:  LS move  RS aim  RT LT RB LB weapon groups 1-4  A utility  X reload  B emergency restart  Y map  D-pad up/down drive  START menu
 //  menu: D-pad/LS move  A select  B back  Y main action  LB/RB tabs  RS scroll  START menu
 const A = 0, B = 1, X = 2, Y = 3, LB = 4, RB = 5, LT = 6, RT = 7, VIEW = 8, START = 9, UP = 12, DOWN = 13, LEFT = 14, RIGHT = 15;
-const RUN_BTN = { [A]: 'utility', [X]: 'rlAll', [RT]: 'g1', [LT]: 'g2', [RB]: 'g3', [LB]: 'g4' };
-const NAMES = { xbox: { [A]: 'A', [X]: 'X', [Y]: 'Y', [RT]: 'RT', [LT]: 'LT', [RB]: 'RB', [LB]: 'LB' }, ps: { [A]: '\u2715', [X]: '\u25A1', [Y]: '\u25B3', [RT]: 'R2', [LT]: 'L2', [RB]: 'R1', [LB]: 'L1' } };
+const RUN_BTN = { [A]: 'utility', [X]: 'rlAll', [RT]: 'g1', [LT]: 'g2', [RB]: 'g3', [LB]: 'g4', [B]: 'restart' };
+const NAMES = { xbox: { [A]: 'A', [B]: 'B', [X]: 'X', [Y]: 'Y', [RT]: 'RT', [LT]: 'LT', [RB]: 'RB', [LB]: 'LB' }, ps: { [A]: '\u2715', [B]: '\u25CB', [X]: '\u25A1', [Y]: '\u25B3', [RT]: 'R2', [LT]: 'L2', [RB]: 'R1', [LB]: 'L1' } };
 const NAV = '[data-nav], select, input, .qm';
 const FIRST = ['.btn.solid', '.node.sel', '.node.reach', '.jumpb', '.chip.on', '.card.sel', '.dhead:not(.locked)', '.crow [data-nav]', '.scroll .price', '.scroll [data-nav]', '.deploy'];
 const shown = (el) => el && !el.classList.contains('hidden');

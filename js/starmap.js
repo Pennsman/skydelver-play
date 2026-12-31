@@ -1,9 +1,10 @@
 // Campaign screens: star map, store, garage, abort card and campaign results. `ui` is the UI instance (ui.js); state in ui.state, handlers in ui.h.
-import { CHASSIS, RARITY, computeStats, chassisFor, mechOf, mechRarity, MECH_UPS, MECH_UP_MAX, mechUpCost, GEAR_UP_MAX, gearUpCost, upgradeGear, statLines, enabledItems, enabledOn, weaponItems, superItem, weaponLoc, makeRng } from './data.js';
+import { CHASSIS, RARITY, mechOf, mechRarity, GEAR_UP_MAX, gearUpCost, upgradeGear, canUpgrade, statLines, enabledItems, enabledOn, weaponItems, superItem, weaponLoc, makeRng } from './data.js';
 import { FAC_NAME, forceOf, missionFor, condOf, ENVS, ACT_BOSSES, FUEL_NEED, curAct, nodeById, reachable, canJump, services, dockKey, buyPrice } from './campaign.js';
 import { icon, hasIcon } from './icons.js';
 import { sfx } from './audio.js';
 import { drawPlace } from './places.js';
+import { renderSkills, skillCount } from './skillui.js';
 import { holdGauge, cargoPanel, renderSiege } from './shuttleui.js';
 import { fortFor } from './fortress.js';
 
@@ -92,6 +93,7 @@ function dragScroll(sc) {   // mouse only: wheel and drag (touch scrolls nativel
 // store and garage: their own tabs, open only where the current site has one
 export function renderService(ui, M, id) {
   const W0 = el('smap svc'), here = services(ui.state.profile.camp)[id]; M.appendChild(W0);
+  if (!here && id === 'garage') { ui.state.garTab = 'mech'; renderGarage(ui, W0); return; }   // no garage here: the webs can still be read
   if (!here) { W0.appendChild(el('nosvc', `${icon(id)}<b>No ${id} at this site</b><small>Clear a site marked ${icon(id)} on the map.</small>`)); return; }
   const s = el('mstrip'); svcBar(ui, s, id === 'store' ? 'storeTab' : 'garTab', id === 'store' ? [['buy', 'BUY'], ['sell', 'SELL']] : [['mech', 'MECH'], ['gear', 'GEAR']]); W0.appendChild(s);
   if (id === 'store') renderStore(ui, W0); else renderGarage(ui, W0);
@@ -188,29 +190,17 @@ function renderStore(ui, W0) {
 }
 
 // ------------------------------------------------------------------ garage
-// the numbers a mech really has with everything it carries now
-function mechNums(p, cid, mech) {
-  const ch = chassisFor(cid, mech), st = computeStats(cid, enabledItems(p, cid), weaponItems(p, cid), superItem(p, cid), mech), m = st.mods;
-  return { hull: Math.round(ch.hp * m.hpMult), cool: +((ch.cool + st.coolAdd) * m.coolMult).toFixed(1), heat: Math.round(ch.heatCap * m.heatCapMult), limit: +st.maxWeight.toFixed(1), speed: +(ch.speed * st.spdMul * m.speedMult).toFixed(2), turn: +(ch.turn * st.turnMul).toFixed(2) };
-}
-const TRACK = { hull: [['hull', 'Hull']], cooling: [['cool', 'Cooling'], ['heat', 'Heat cap']], frame: [['limit', 'Weight limit', 't']], drive: [['speed', 'Speed'], ['turn', 'Turn']] };
 const pips = (n, max) => `<span class="pips">${Array.from({ length: max }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('')}</span>`;
 function renderGarage(ui, W0) {
   const S = ui.state, p = S.profile, cid = S.chassis;
   if (S.garTab === 'mech') {
-    const row = el('garm'), rail = el('scroll grail'), g = el('scroll gtracks'), mech = mechOf(p, cid) || { rarity: 0, up: {} }, now = mechNums(p, cid, mech);
-    for (const id of p.owned || Object.keys(CHASSIS)) { const b = el('gchip' + (id === cid ? ' on' : ''), mechTag(id, mechOf(p, id))); ui._on(b, () => { S.chassis = id; S.svcMsg = ''; ui._renderMenu(); }); rail.appendChild(b); }
-    for (const id of Object.keys(MECH_UPS)) {
-      const u = MECH_UPS[id], lv = (mech.up || {})[id] | 0, max = lv >= MECH_UP_MAX, cost = mechUpCost(mech, id), nx = max ? now : mechNums(p, cid, Object.assign({}, mech, { up: Object.assign({}, mech.up, { [id]: lv + 1 }) }));
-      const d = el('track', `${icon(id === 'hull' ? 'hull' : id === 'cooling' ? 'cooling' : id)}<div class="tb"><div class="tn"><b>${u.name}</b>${pips(lv, MECH_UP_MAX)}</div><div class="ba">${TRACK[id].map(([k, l, un = '']) => `<span><small>${l}</small> ${now[k]}${un}${max ? '' : ` <em>\u2192 ${nx[k]}${un}</em>`}</span>`).join('')}</div></div>`);
-      const b = max ? el('price no', '<b>MAX</b>') : priceBtn(cost, p.scrap, 'UPGRADE', cost <= p.scrap);
-      if (!max) ui._on(b, () => act(ui, cost > p.scrap ? { ok: false, reason: `${cost - p.scrap} scrap short` } : ui.h.onUpgradeMech && ui.h.onUpgradeMech(cid, id))); d.appendChild(b); g.appendChild(d);
-    }
-    row.append(rail, g); W0.appendChild(row); return;
+    const row = el('garm'), rail = el('scroll grail'), here = services(p.camp).garage;
+    for (const id of p.owned || Object.keys(CHASSIS)) { const b = el('gchip' + (id === cid ? ' on' : ''), mechTag(id, mechOf(p, id)) + skillCount(id, mechOf(p, id))); ui._on(b, () => { S.chassis = id; S.svcMsg = ''; ui._renderMenu(); }); rail.appendChild(b); }
+    row.append(rail, ...renderSkills(ui, cid, here ? (id) => act(ui, ui.h.onUpgradeMech && ui.h.onUpgradeMech(cid, id)) : null)); W0.appendChild(row); return;
   }
   const g = el('scroll sgrid'); W0.appendChild(g);
   const on = (it) => (it.type === 'weapon' ? (weaponLoc(p, it.id) || {}).cid : enabledOn(p, it.id)) || null, rank = (o) => (o === cid ? 0 : o ? 1 : 2);
-  const list = p.stash.map(it => [it, on(it)]).sort((a, b) => rank(a[1]) - rank(b[1]) || b[0].rarity - a[0].rarity);
+  const list = p.stash.filter(canUpgrade).map(it => [it, on(it)]).sort((a, b) => rank(a[1]) - rank(b[1]) || b[0].rarity - a[0].rarity);
   if (!list.length) g.appendChild(el('empty-note', 'No gear yet.'));
   for (const [it, own] of list) {
     const r = RARITY[it.rarity], lv = it.lvl | 0, max = lv >= GEAR_UP_MAX, cost = gearUpCost(it), cp = JSON.parse(JSON.stringify(it)); if (!max) upgradeGear(cp);
@@ -247,8 +237,8 @@ export function renderCampaignResult(ui, res) {
   const loot = (res.loot || []).slice().sort((a, b) => b.rarity - a.rarity), got = res.type === 'extracted' || win, list = got && loot.length > 0;
   R.classList.remove('hidden');
   const n = (i, v, l) => `<div>${icon(i)}<em data-n="${v | 0}">0</em><small>${l}</small></div>`;
-  const sub = { escaped: '1 in 10. You made it.', aborted: over ? 'No mech left.' : 'You live. The mech does not.', victory: res.unlocked ? `Difficulty ${ROMAN[res.unlocked - 1]} is open.` : 'The fortress has fallen.', dead: res.fort && !over ? 'The fortress still stands.' : res.ejectRoll ? 'Eject failed.' : '' }[res.type] || '';
-  const mechs = [res.mech && `<div class="mcard gain">${icon('mechport')}<small>CLAIMED</small>${mechTag(res.mech.cid, res.mech)}</div>`, ...(res.lostMechs || []).slice(0, 5).map(l => `<div class="mcard lost">${icon('mechs')}<small>LOST</small>${mechTag(l.cid, l)}</div>`)].filter(Boolean).join('');
+  const sub = { escaped: res.ejector ? 'Your ejection seat fired.' : '1 in 10. You made it.', aborted: over ? 'No mech left.' : 'You live. The mech does not.', victory: res.unlocked ? `Difficulty ${ROMAN[res.unlocked - 1]} is open.` : 'The fortress has fallen.', dead: res.fort && !over ? 'The fortress still stands.' : res.ejectRoll ? 'Eject failed.' : '' }[res.type] || '';
+  const mechs = [res.mech && `<div class="mcard gain">${icon('mechport')}<small>CLAIMED</small>${mechTag(res.mech.cid, res.mech)}${res.mech.sk ? `<span class="skn">+${res.mech.sk.length}<i> skills</i></span>` : ''}</div>`, ...(res.lostMechs || []).slice(0, 5).map(l => `<div class="mcard lost">${icon('mechs')}<small>LOST</small>${mechTag(l.cid, l)}</div>`)].filter(Boolean).join('');
   const done = camp.acts.reduce((a, x) => a + x.nodes.filter(q => q.done).length, 0);
   R.innerHTML = `<div class="cres ${cls}${list ? ' two' : ''}${over && !win ? ' over' : ''}"><div class="cmain"><div class="cic">${icon(ic)}</div><h2>${over && !win ? 'RUN OVER' : title}</h2>
     <div class="rs">${esc(res.dungeonName || '')}${sub ? `<b>${sub}</b>` : ''}</div>

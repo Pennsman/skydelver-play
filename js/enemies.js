@@ -131,7 +131,7 @@ function contact(e, ctx, dmg, reach) {
   for (let i = 0; i < L.length; i++) {
     const a = L[i]; if (!a || !a.alive) continue;
     const dx = a.pos.x - e.pos.x, dz = a.pos.z - e.pos.z, rr = e.radius + a.radius + reach;
-    if (dx * dx + dz * dz < rr * rr && once(e, a)) { a.takeDamage(dmg * e.dmgMul, e); hit = true; }
+    if (dx * dx + dz * dz < rr * rr && once(e, a)) { if (ctx.knock) ctx.knock(a, e, 6 + e.radius * 3.2 + dmg * 0.22); a.takeDamage(dmg * e.dmgMul, e); hit = true; }
   }
   return hit;
 }
@@ -652,6 +652,7 @@ class Enemy {
   _brain(dt, ctx) {
     if (this.boss) { this.def.think(this, dt, ctx); return; }
     if (this.lurk) { if (!this.alerted) return; this.lurk = false; }   // pressed against the wall beside a door: silent until you are inside, or it is hit or sees you
+    if (this.def.link && this.def.link(this, dt, ctx)) return;
     if (!this.alerted) { this._idle(dt, ctx); return; }
     if (this.tgt && (this.sees || this.loseT < 1 || this.state !== 0) && (this.sees || this.lastKnown)) { this.def.think(this, dt, ctx); return; }
     if (this.state !== 0) { this.state = 0; this.hideTel(); }
@@ -997,7 +998,7 @@ DEFS.charger = {
         e.move(e.tnx * fwd - e.tnz * e.dir * 0.8, e.tnz * fwd + e.tnx * e.dir * 0.8, 6.5, dt);
         e.face(6, dt);
         const reach = e.radius + e.tgt.radius + 0.7;
-        if (e.sees && e.td < reach && !(e.biteCd > 0)) { e.biteCd = 0.9; e.tgt.takeDamage(9 * e.dmgMul, e); fx(ctx, 'spark', e.pos.x + e.tnx * 1.5, e.pos.z + e.tnz * 1.5, { color: 0xff5020, y: 1.5 }); }
+        if (e.sees && e.td < reach && !(e.biteCd > 0)) { e.biteCd = 0.9; if (ctx.knock) ctx.knock(e.tgt, e, 6); e.tgt.takeDamage(9 * e.dmgMul, e); fx(ctx, 'spark', e.pos.x + e.tnx * 1.5, e.pos.z + e.tnz * 1.5, { color: 0xff5020, y: 1.5 }); }
         e.cd -= dt;
         if (e.cd <= 0 && e.td > 5 && e.td < 27 && e.los) { e.state = 1; e.st = 0.85; }
         break;
@@ -1467,6 +1468,12 @@ function clipLen(e, ctx, sx, sz, yaw, len) {
   const o = dg.shotBlock(sx, sz, sx + sin(yaw) * len, sz + cos(yaw) * len, e._sb) || e._sb;
   return o.mult <= 0.5 ? mn(len, sqrt((o.x - sx) * (o.x - sx) + (o.z - sz) * (o.z - sz))) : len;
 }
+// an open contraption in the way (the orrery) swallows a beam half of the time: where the beam ends right now
+function veilClip(e, ctx, sx, sz, yaw, len) {
+  const dg = ctx.dungeon; if (!dg || !dg.shotBlock) return len;
+  const o = dg.shotBlock(sx, sz, sx + sin(yaw) * len, sz + cos(yaw) * len, e._sb) || e._sb; if (!o.veil) return len;
+  const q = sin(Math.floor(e.t / 0.15) * 127.1 + e.id * 311.7) * 43758.5; return q - Math.floor(q) < 0.5 ? mn(len, sqrt((o.vx - sx) * (o.vx - sx) + (o.vz - sz) * (o.vz - sz)) + 1.5) : len;
+}
 // pooled zig-zag lightning (world endpoints, re-jittered every frame)
 function makeBolts(e, col, n) {
   const m = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending });
@@ -1541,7 +1548,7 @@ DEFS.ravager = {
         e.flipT = (e.flipT === undefined ? 1.5 : e.flipT) - dt; if (e.flipT <= 0) { e.dir = -e.dir; e.flipT = 1 + R(ctx) * 1.5; }
         e.move(e.tnx * fwd - e.tnz * e.dir * 0.9, e.tnz * fwd + e.tnx * e.dir * 0.9, e.def.speed, dt);
         e.face(7, dt);
-        if (e.sees && e.td < e.radius + e.tgt.radius + 0.9 && !(e.biteCd > 0)) { e.biteCd = 0.8; e.tgt.takeDamage(8 * e.dmgMul, e); fx(ctx, 'spark', e.pos.x + e.tnx * 1.5, e.pos.z + e.tnz * 1.5, { color: 0xc050ff, y: 1.2 }); }
+        if (e.sees && e.td < e.radius + e.tgt.radius + 0.9 && !(e.biteCd > 0)) { e.biteCd = 0.8; if (ctx.knock) ctx.knock(e.tgt, e, 5); e.tgt.takeDamage(8 * e.dmgMul, e); fx(ctx, 'spark', e.pos.x + e.tnx * 1.5, e.pos.z + e.tnz * 1.5, { color: 0xc050ff, y: 1.2 }); }
         e.cd -= dt;
         if (e.cd <= 0 && e.sees && e.los && e.td > 5 && e.td < 20) { e.state = 1; e.st = 0.75; }
         break;
@@ -1818,7 +1825,7 @@ DEFS.bio_pilot = {
   think(e, dt, ctx) {
     if (e.biteCd > 0) e.biteCd -= dt; if (!e.tgt) { e.yaw += dt; return; }
     const z = sin(e.t * 5 + e.seed) * 0.6; e.move(e.tnx - e.tnz * z, e.tnz + e.tnx * z, e.def.speed, dt); e.face(10, dt);
-    if (e.td < e.radius + e.tgt.radius + 0.7 && !(e.biteCd > 0)) { e.biteCd = 0.9; e.tgt.takeDamage(6 * e.dmgMul, e); fx(ctx, 'spark', e.pos.x + e.tnx, e.pos.z + e.tnz, { color: 0xffc070, y: 1 }); }
+    if (e.td < e.radius + e.tgt.radius + 0.7 && !(e.biteCd > 0)) { e.biteCd = 0.9; if (ctx.knock) ctx.knock(e.tgt, e, 4); e.tgt.takeDamage(6 * e.dmgMul, e); fx(ctx, 'spark', e.pos.x + e.tnx, e.pos.z + e.tnz, { color: 0xffc070, y: 1 }); }
   },
   anim(e, dt) { rigPose(e, dt, { open: e.biteCd > 0.6 ? 1 : 0.2 }); },
 };
@@ -1962,7 +1969,7 @@ DEFS.titan = {
 // =============================================================== ASCENDANTS (open-frame mages, energy shield, glass cannons)
 // ------------------------------------------------------------------ STORMCALLER: kites, chain lightning, calls lightning strikes
 function chainBolt(e, ctx, yaw) {
-  const dx = sin(yaw), dz = cos(yaw), sx = e.pos.x + dx * 1.4, sz = e.pos.z + dz * 1.4, len = clipLen(e, ctx, sx, sz, yaw, 28), hit = [];
+  const dx = sin(yaw), dz = cos(yaw), sx = e.pos.x + dx * 1.4, sz = e.pos.z + dz * 1.4, len = veilClip(e, ctx, sx, sz, yaw, clipLen(e, ctx, sx, sz, yaw, 28)), hit = [];
   lineHit(e, ctx, sx, sz, yaw, len, 1.6, 12, (a) => hit.push(a), EL_SHOCK);
   const f = hit[0];
   zap(e, sx, 3.4, sz, f ? f.pos.x : sx + dx * len, f ? 2.2 : 2.6, f ? f.pos.z : sz + dz * len, 0.3, 0.5);
@@ -2227,9 +2234,9 @@ DEFS.asc_nova = {
 };
 
 // ------------------------------------------------------------------ ACT BOSSES (bosses.js)
-installBosses(DEFS, HGT, { mats, part, pivot, fire, fx, terrain, aoeHit, contact, once, lineHit, targetsOf, wrapAng, turnToward, clamp, R });
+installBosses(DEFS, HGT, { mats, part, pivot, fire, fx, terrain, aoeHit, contact, once, lineHit, veilClip, targetsOf, wrapAng, turnToward, clamp, R });
 const gBeam = cached('beam', () => new THREE.BoxGeometry(1, 1, 1).translate(0, 0, 0.5));
-installLegion(DEFS, HGT, { fire, fx, terrain, aoeHit, contact, lineHit, clipLen, targetsOf, wrapAng, turnToward, R, LIVE, gSph, gBeam, rigBuild, rigPose, ascRig, makeShield, makeBolts, zap, updBolts, sporeBurst, veilSpot, EL_ACID, EL_LAVA, EL_SHOCK }, formOf('oracle'));
+installLegion(DEFS, HGT, { fire, fx, terrain, aoeHit, contact, lineHit, clipLen, veilClip, targetsOf, wrapAng, turnToward, R, LIVE, gSph, gBeam, rigBuild, rigPose, ascRig, makeShield, makeBolts, zap, updBolts, sporeBurst, veilSpot, EL_ACID, EL_LAVA, EL_SHOCK }, formOf('oracle'));
 installRivals(DEFS, HGT, { fx, terrain, aoeHit, clipLen, makeShield, wrapAng, clamp, R });   // enemy mechs (rivals.js)
 const ALL_KINDS = FOE_KINDS.concat(LEGION_KINDS);
 // bake a boss's geometry ahead of time (call while the map loads) so its entrance does not hitch
@@ -2259,7 +2266,7 @@ export function rollDrops(enemy, rng) {
     for (let i = 0; i < 5; i++) out.push({ type: 'coolant', amount: 45 });
     return out;
   }
-  if (enemy && enemy.summoned && info.brood) { if (r() < 0.14) out.push({ type: 'coolant', amount: 22 }); return out; }   // endless fliers cannot be farmed
+  if (enemy && enemy.summoned && (info.brood || enemy.roomId >= 900)) { if (r() < 0.14) out.push({ type: 'coolant', amount: 22 }); return out; }   // endless fliers and endless waves cannot be farmed
   if (kind === 'boss') {
     for (let i = 0; i < 4; i++) out.push({ type: 'scrap', amount: 40 + Math.floor(r() * 30) });
     for (let i = 0; i < 3; i++) out.push({ type: 'coolant', amount: 45 });

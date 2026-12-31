@@ -58,8 +58,8 @@ export class SysFx {
           p.t = 0; p.life = 0.9; p.m.position.set(e.pos.x, 0.25, e.pos.z); p.r = Math.max(1.2, e.radius * 1.3); p.m.visible = true;
         }
       }
-      for (const p of this.pings) { if (p.t >= p.life) { p.m.visible = false; continue; } p.t += dt; const k = p.t / p.life; p.m.scale.setScalar(p.r * (0.4 + k * 1.6)); p.m.material.opacity = 0.85 * (1 - k); }
-      if (this.sweepT < 1.1) { this.sweepT += dt; const k = this.sweepT / 1.1; this.sweep.visible = true; this.sweep.position.set(px, 0.22, pz); this.sweep.scale.setScalar(this.radarRange * k); this.sweep.material.opacity = 0.16 * (1 - k); } else this.sweep.visible = false;
+      for (const p of this.pings) { if (p.t >= p.life) { p.m.visible = false; continue; } p.t += dt; const k = p.t / p.life; p.m.scale.setScalar(p.r * (0.4 + k * 1.6)); p.m.material.opacity = 0.42 * (1 - k); }
+      if (this.sweepT < 1.1) { this.sweepT += dt; const k = this.sweepT / 1.1; this.sweep.visible = true; this.sweep.position.set(px, 0.22, pz); this.sweep.scale.setScalar(this.radarRange * k); this.sweep.material.opacity = 0.08 * (1 - k); } else this.sweep.visible = false;
     }
     // ---- ghosts (enemies you cannot see) and bars (enemies you can)
     let bi = 0;

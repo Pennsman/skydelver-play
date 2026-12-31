@@ -46,7 +46,7 @@ export class UI {
     const $ = (id) => root.querySelector('#' + id);
     this.el = {};
     for (const id of ['hud', 'hpFill', 'shFill', 'hpBar', 'hpTxt', 'heatBar', 'heatFill', 'heatClaim', 'heatGlow', 'heatOver', 'heatTxt', 'heatLbl', 'dName', 'dScrap', 'dLoot',
-      'bossBar', 'bossFill', 'bossName', 'bossTxt', 'toasts', 'extract', 'extractRing', 'minimap', 'vignette', 'lowhp', 'menu', 'result',
+      'bossBar', 'bossFill', 'bossName', 'bossTxt', 'toasts', 'minimap', 'vignette', 'lowhp', 'menu', 'result',
       'btnUtility', 'menuBtn', 'pause', 'dLeft', 'dFuel', 'dPort', 'padLock', 'squad']) this.el[id] = $(id);
     this.cache = {};
     this.btns = {};
@@ -164,10 +164,6 @@ export class UI {
       set('bn', (b.name || 'BOSS') + (b.name2 ? ' \u00B7 ' + b.name2 : ''), (v) => { E.bossName.textContent = v.toUpperCase(); });
       set('bt', Math.ceil(b.hp), (v) => { E.bossTxt.textContent = v; });
     }
-    // extraction
-    const ex = run.extractFrac || 0;
-    set('ex', ex > 0.001, (v) => E.extract.classList.toggle('hidden', !v));
-    if (ex > 0.001) set('exr', Math.round(ex * 100), () => E.extractRing.style.setProperty('--p', (ex * 360) + 'deg'));
   }
 
   _btn(key, a, isUlt) {
@@ -181,7 +177,7 @@ export class UI {
     if (meter) { const ch = Math.max(0, Math.min(1, a.charge ?? 0)); set(key + 'ch', Math.round(ch * 180), () => B.ring.style.setProperty('--p', (ch * 360) + 'deg')); }
     set(key + 'up', a.upkeep > 0 ? Math.round(a.upkeep) : 0, (v) => { B.up.textContent = v > 0 ? '+' + v + '/s' : ''; });
     set(key + 'ac', !!a.active, (v) => B.el.classList.toggle('on', v));
-    set(key + 'st', !a.active ? '' : a.left > 0 ? Math.ceil(a.left) + 's' : 'ON', (v) => { B.st.textContent = v; });
+    set(key + 'st', !a.active ? (a.uses > 0 ? '\u00D7' + a.uses : '') : a.left > 0 ? Math.ceil(a.left) + 's' : 'ON', (v) => { B.st.textContent = v; });
     set(key + 'r', !!a.ready && !a.active, (v) => B.el.classList.toggle('ready', v));
     const lk = !!a.locked || (!a.ready && !a.active);
     set(key + 'lk', lk, (v) => B.el.classList.toggle('locked', v));
@@ -426,7 +422,7 @@ export class UI {
     const fill = Math.min(1, st.weight / (st.maxWeight * 1.5)), mark = 1 / 1.5;
     const warn = st.over ? `<div class="wwarn">\u26A0 OVERWEIGHT +${pc(st.load - 1)}%  \u2014  SPEED AND TURN \u2212${pc(st.pen)}%${st.pen >= 1 ? '  (IMMOBILE)' : ''}</div>` : '';
     const shTxt = st.sh.max ? `${Math.round(st.sh.max)} \u00B7 +${+st.sh.regen.toFixed(1)}/s${ch.innateShield ? ' (innate)' : ''}` : 'none';
-    const extra = [mods.dmgMult > 1 ? `DMG <b>+${pc(mods.dmgMult - 1)}%</b>` : '', mods.rangeMult > 1 ? `RANGE <b>+${pc(mods.rangeMult - 1)}%</b>` : '', mods.cdrMult > 1 ? `HASTE <b>+${pc(mods.cdrMult - 1)}%</b>` : ''].filter(Boolean).map(x => `<span>${x}</span>`).join('');
+    const extra = [mods.dmgMult > 1 ? `DMG <b>+${pc(mods.dmgMult - 1)}%</b>` : '', mods.rangeMult > 1 ? `RANGE <b>+${pc(mods.rangeMult - 1)}%</b>` : '', mods.cdrMult > 1 ? `RECHARGE <b>+${pc(mods.cdrMult - 1)}%</b>` : ''].filter(Boolean).map(x => `<span>${x}</span>`).join('');
     box.innerHTML = `<div class="hh"><span>${esc(ch.name)} \u00B7 WEIGHT <b class="${st.over ? 'bad' : 'ok'}">${st.weight.toFixed(1)}</b> / ${st.maxWeight}t</span><span>LOAD <b>${pc(st.load)}%</b></span></div>
       <div class="hbar wbar"><i style="width:${fill * 100}%;background:${st.over ? '#c8442a' : '#e0a24a'}"></i><u style="left:${mark * 100}%"></u></div>${warn}
       <div class="hh" style="margin:1.2cqh 0 0"><span>SPEED <b>${(ch.speed * st.spdMul * mods.speedMult).toFixed(1)}</b></span><span>TURN <b>${(ch.turn * st.turnMul).toFixed(1)}</b></span><span>ARMOR F <b>${st.armor.front}</b> S <b>${st.armor.side}</b> R <b>${st.armor.rear}</b></span><span>COOL <b>${((ch.cool + st.coolAdd) * mods.coolMult).toFixed(1)}/s</b></span><span>HEAT <b>${Math.round(ch.heatCap * mods.heatCapMult)}</b></span><span>HULL <b>${Math.round(ch.hp * mods.hpMult)}</b></span><span>SHIELD <b>${shTxt}</b></span>${extra}</div>`;
@@ -598,7 +594,7 @@ export class UI {
         row.append(body, tg);
         if (S.sel === it.id && !on && !elsewhere) {
           const acts = document.createElement('div'); acts.className = 'acts';
-          const sb = document.createElement('div'); sb.className = 'btn am'; sb.textContent = `SELL \u2699${it.value | 0}`;
+          const sb = document.createElement('div'); sb.className = 'btn am'; sb.textContent = this._worth(it);
           this._on(sb, () => { S.sel = null; this._call('onSell', it.id); });
           acts.appendChild(sb); body.appendChild(acts);
         }
@@ -672,13 +668,15 @@ export class UI {
     }
     if (S.sel === it.id && !loc) {
       const acts = document.createElement('div'); acts.className = 'acts';
-      const sb = document.createElement('div'); sb.className = 'btn am'; sb.textContent = `SELL \u2699${it.value | 0}`;
+      const sb = document.createElement('div'); sb.className = 'btn am'; sb.textContent = this._worth(it);
       this._on(sb, () => { S.sel = null; this._call('onSell', it.id); });
       acts.appendChild(sb); row.appendChild(acts);
     }
     sc.appendChild(row);
   }
 
+  // a store pays the full price; anywhere else gear can only be broken up for half
+  _worth(it) { const w = this.h.onWorth ? this.h.onWorth(it) : { shop: true, val: it.value | 0 }; return `${w.shop ? 'SELL' : 'SCRAP'} \u2699${w.val}`; }
   // '?' toggle for a weapon/super: returns {btn, panel|null}; panel is appended by the caller (visible state persists in S.winfo)
   _infoBtn(it, host) {
     const S = this.state, open = S.winfo || (S.winfo = {});
@@ -712,9 +710,9 @@ export class UI {
           out.push(row('Damage/sec', `${f(d)} \u2192 ${f(d * W.ramp.dmg)}${dl(dm)} <small>after ${W.ramp.t}s on one target</small>`), row('Range', `${f(W.range * (1 + gm))}m${dl(gm)} <small>base ${f(W.range)}</small>`), row('Heat/sec', `${f(h)}${dl(hm, true)}`));
           out.push('<div class="ir inote">Losing the target or switching to another starts the build-up over.</div>');
         } else if (W.uses) {
-          const ch = CHASSIS[this.state.chassis] || {}, mods = computeStats(this.state.chassis, enabledItems(this.state.profile, this.state.chassis)).mods, u = missileUses(W.uses, ch, mods, it.special && it.special.id), v = W.dmg * (1 + dm) * n, bon = u - W.uses;
+          const ch = CHASSIS[this.state.chassis] || {}, mods = computeStats(this.state.chassis, enabledItems(this.state.profile, this.state.chassis), undefined, undefined, mechOf(this.state.profile, this.state.chassis)).mods, u = missileUses(W.uses, ch, mods, it.special && it.special.id), v = W.dmg * (1 + dm) * n * (mods.missileDmg || 1), bon = u - W.uses;
           out.push(row('Damage/launch', `${Math.round(v)}${n > 1 ? ` <small>${n} \u00D7 ${Math.round(W.dmg * (1 + dm))}</small>` : ''}${dl(dm)}`), row('Uses', `${u}${bon > 0 ? ` <i class="up">(+${bon})</i> <small>on this mech</small>` : ''}`));
-          if (u > 1) out.push(row('Reload', `${f(W.reloadT / (1 + rm))}s${dl(rm)}`)); out.push(row('Range', `${f(W.range * (1 + gm))}m${dl(gm)}`), row('Blast', `${W.aoe}m`), row('Heat/launch', `${f(W.heat * (1 + hm))}${dl(hm, true)}`));
+          if (u > 1) out.push(row('Reload', `${f(W.reloadT / (1 + rm) / (mods.missileRate || 1))}s${dl(rm)}`)); out.push(row('Range', `${f(W.range * (1 + gm))}m${dl(gm)}`), row('Blast', `${W.aoe}m`), row('Heat/launch', `${f(W.heat * (1 + hm))}${dl(hm, true)}`));
           out.push(`<div class="ir inote">${W.homing ? 'Homing. ' : 'Flies straight. '}Tap its group to launch. Refill at a repair bay. In a group with guns it waits for a target worth it.</div>`);
         } else {
         out.push(row('Damage/shot', `${f(W.dmg * (1 + dm))}${n > 1 ? ' \u00D7 ' + n : ''}${dl(dm)} <small>base ${f(W.dmg)}</small>`));
@@ -757,7 +755,7 @@ export class UI {
       row.append(body, tg);
       if (S.sel === it.id && !on && !elsewhere) {
         const acts = document.createElement('div'); acts.className = 'acts';
-        const sb = document.createElement('div'); sb.className = 'btn am'; sb.textContent = `SELL \u2699${it.value | 0}`;
+        const sb = document.createElement('div'); sb.className = 'btn am'; sb.textContent = this._worth(it);
         this._on(sb, () => { S.sel = null; this._call('onSell', it.id); });
         acts.appendChild(sb); body.appendChild(acts);
       }
@@ -826,7 +824,7 @@ export class UI {
     R.classList.remove('hidden');
     this.root.classList.add('inmenu'); this._syncBtn();
     const loot = (res.loot || []).slice().sort((a, b) => b.rarity - a.rarity); this.wipe();
-    R.innerHTML = `<div class="result ${ok ? 'ok' : 'dead'}${ok && loot.length ? '' : ' solo'}"><h2>${ok ? 'EXTRACTED' : 'MECH LOST'}</h2>
+    R.innerHTML = `<div class="result ${ok ? 'ok' : 'dead'}${ok && loot.length ? '' : ' solo'}"><h2>${ok ? 'EXTRACTED' : res.type === 'escaped' ? 'EJECTED' : 'MECH LOST'}</h2>
       <div class="rs">${esc(res.dungeonName || '')}${ok ? '' : ' \u2014 LOOT LOST'}</div>
       <div class="row"><div>${icon('kills')}<em data-n="${res.kills | 0}">0</em><small>KILLS</small></div><div>${icon('scrap')}<em data-n="${res.scrap | 0}">0</em><small>SCRAP</small></div><div>${icon('loot')}<em data-n="${ok ? loot.length : 0}">0</em><small>LOOT</small></div></div>
       <div class="lootlist"></div><div class="acts"></div></div>`;

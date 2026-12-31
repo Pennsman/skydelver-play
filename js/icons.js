@@ -63,7 +63,7 @@ const P = {
   // devices
   radarClose: 'M12 12l5-5M12 7a5 5 0 105 5M12 12v0', radarMid: 'M12 12l6-6M12 8a4 4 0 104 4M12 4a8 8 0 108 8', radarFar: 'M12 12l8-8M12 9a3 3 0 103 3M12 5.500a6.500 6.500 0 106.500 6.500M12 2a10 10 0 1010 10',
   reader: 'M2 12h5l2-6 4 13 3-9 1.500 2H22', visualizer: 'M12 3l8 4.500v9L12 21l-8-4.500v-9zM4 7.500l8 4.500 8-4.500M12 12v9',
-  scrambler: 'M3 12h2l2-5 2 10 2-13 2 16 2-10 2 5 1-3h3', bypass: 'M9 3v5M15 3v5M6 8h12v3a6 6 0 01-12 0zM12 17v5',
+  scrambler: 'M3 12h2l2-5 2 10 2-13 2 16 2-10 2 5 1-3h3', bypass: 'M9 3v5M15 3v5M6 8h12v3a6 6 0 01-12 0zM12 17v5', shieldcircuit: 'M12 3l8 3v5c0 5-3 8-8 10-5-2-8-5-8-10V6zM13 7l-4 6h6l-3 5', ejector: 'M12 2l6 7H6zM7 12h10v4H7zM9 19v3M12 18v4M15 19v3',
   actuators: 'M4 20l6-6M9 11l4 4 7-7-4-4zM3 17l4 4', servos: 'M4 17a8 8 0 1116 0M12 17l5-6M8 21h8', stabilizers: 'M12 3v18M5 7h14M5 7l-3 7h6zM19 7l-3 7h6zM8 21h8',
   targeting: 'M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M12 9v6M9 12h6',
   aether: 'M12 2l3 7 7 3-7 3-3 7-3-7-7-3 7-3z', biograft: 'M7 2c0 6 10 6 10 10S7 16 7 22M17 2c0 6-10 6-10 10s10 4 10 10M8.500 5h7M8.500 19h7', gunrig: 'M12 3l8 4.500v9L12 21l-8-4.500v-9zM12 8.500a3.500 3.500 0 110 7 3.500 3.500 0 010-7z',

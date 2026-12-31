@@ -70,12 +70,8 @@ html, body { margin: 0; height: 100%; background: #020305; overflow: hidden; ove
 .toast.loot { border-color: var(--pu); color: #ecd5ff; text-shadow: 0 0 10px rgba(184,107,255,.9); font-size: max(10px, 3.8cqh); }
 @keyframes toastin { from { opacity: 0; transform: scale(1.3); } }
 
-/* extraction */
-#extract { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); width: 30cqh; height: 30cqh; display: flex; align-items: center; justify-content: center; z-index: 25; }
-#extract span { font: 800 max(9px, 3.2cqh) var(--mono); letter-spacing: .15em; color: var(--bl); text-shadow: 0 0 8px #000; }
-#extract .ring, .ctl .ring { position: absolute; inset: 0; border-radius: 50%;
+.ctl .ring { position: absolute; inset: 0; border-radius: 50%;
   -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 7px), #000 calc(100% - 6px)); mask: radial-gradient(farthest-side, transparent calc(100% - 7px), #000 calc(100% - 6px)); }
-#extract .ring { background: conic-gradient(var(--bl) var(--p, 0deg), rgba(74,168,255,.18) 0); }
 
 /* sticks: bottom-left / bottom-right */
 .stick { position: absolute; bottom: calc(3cqh + var(--sb)); width: 30cqh; height: 30cqh; border-radius: 50%; z-index: 20;
@@ -327,7 +323,6 @@ html, body { color: #ecd9bc; background: #060403; }
 .sysrow b { color: #ecd2a4; } .sysrow small { color: #b09468; }
 .grow .gn { color: #f0c47a; } .gbtn { border-color: #5a4126; color: #b09468; }
 .gbtn.on { background: var(--am); color: #1a0e04; border-color: var(--am); }
-#extract .ring { background: conic-gradient(var(--bl) var(--p, 0deg), rgba(232,192,112,.18) 0); }
 .card.sel { background: linear-gradient(180deg, rgba(74,46,20,.94), rgba(34,20,9,.95)); box-shadow: inset 0 0 0 1px var(--cy), 0 0 14px rgba(240,140,40,.25); }
 .item.sel { background: rgba(74,46,20,.92); }
 
@@ -583,3 +578,31 @@ html, body { color: #ecd9bc; background: #060403; }
 .hclaim { font: 600 max(11px, 3.1cqh) var(--mono); color: #8fc6dc; margin-bottom: 1.2cqh; } .hclaim b { color: #d8f2ff; }
 .bar.heat .fill.over { left: auto; right: 0; transform-origin: right; transform: scaleX(0); background: repeating-linear-gradient(45deg, #ff3a1a 0 8px, #7a0c06 8px 16px); }
 .bar.heat.burn { box-shadow: inset 0 0 0 1px #ff4a2a, 0 0 2.8cqh rgba(255,50,10,.8); }
+
+/* shutdown: the panel goes dark piece by piece, only the restart handle stays lit */
+#pwShade { position: absolute; inset: 0; z-index: 5; pointer-events: none; opacity: 0; transition: opacity .9s; background: repeating-linear-gradient(0deg, rgba(0,0,0,.16) 0 2px, transparent 2px 4px), radial-gradient(ellipse at 50% 48%, rgba(6,4,3,.05) 22%, rgba(6,4,3,.8) 92%); }
+#game.pw #pwShade { opacity: 1; } #game.pwpart #pwShade { opacity: .35; }
+#game.pw:not(.pwpart) #lowhp, #game.pw:not(.pwpart) #heatGlow { display: none; }
+#hud .pwcold { opacity: 0 !important; pointer-events: none !important; }
+#hud .pwoff { animation: pwoff .3s linear both; pointer-events: none !important; }
+#hud .pwon { animation: pwon .34s linear both; }
+#hud .pwgrey { animation: pwgrey .3s linear both; pointer-events: none !important; box-shadow: none; }
+#hud .pwgrey .ammo { height: 1.1cqh; } #hud .pwgrey .ammo u { background: #fff; }
+#hud .pwgrey.pwfull { animation: pwfull .5s ease-out both; }
+@keyframes pwoff { 0% { filter: brightness(1); } 18% { filter: brightness(3.2); scale: 1.03; } 30% { filter: brightness(.5); } 42% { filter: brightness(4); scale: 1.06 .9; } 66% { filter: brightness(7); scale: 1.1 .04; opacity: 1; } 88% { filter: brightness(9); scale: .03 .03; opacity: 1; } 100% { scale: 0; opacity: 0; } }
+@keyframes pwon { 0% { scale: .03 .03; opacity: 1; filter: brightness(8); } 30% { scale: 1.1 .05; filter: brightness(6); } 55% { scale: 1.03; filter: brightness(2.6); } 70% { filter: brightness(.6); } 82% { filter: brightness(1.9); } 100% { scale: 1; filter: brightness(1); } }
+@keyframes pwgrey { 0% { filter: brightness(1); } 25% { filter: brightness(3); } 45% { filter: grayscale(1) brightness(.2); } 65% { filter: grayscale(.6) brightness(1.6); } 100% { filter: grayscale(1) brightness(.62); opacity: .85; } }
+@keyframes pwfull { 0% { filter: brightness(3.4); scale: 1.12; opacity: 1; } 100% { filter: grayscale(.7) brightness(1.05); scale: 1; opacity: 1; } }
+#restart { position: absolute; left: 50%; bottom: calc(5cqh + var(--sb)); translate: -50% 0; z-index: 40; pointer-events: auto !important; touch-action: none; min-width: 60cqh; padding: 3cqh 4cqh 2.6cqh; text-align: center; overflow: hidden; border: 3px double #ff8a4a; border-radius: 1.4cqh; color: #ffe6c8;
+  background: linear-gradient(180deg, rgba(120,26,10,.94), rgba(52,10,5,.96)); box-shadow: 0 0 0 1.2cqh rgba(14,8,5,.8), 0 0 5cqh rgba(255,80,30,.55); animation: rsin .35s cubic-bezier(.2,1.4,.4,1) both, rspulse 1.1s ease-in-out .4s infinite; }
+#restart::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 1.1cqh; background: repeating-linear-gradient(-45deg, #e8a92c 0 1.6cqh, #17100a 1.6cqh 3.2cqh); }
+#restart u { position: absolute; left: 0; right: 0; bottom: 0; height: 1.1cqh; background: #ffc46a; transform-origin: 0 50%; transform: scaleX(0); box-shadow: 0 0 1.6cqh #ff9a3a; }
+#restart b { display: block; font: 800 max(14px, 5cqh)/1 var(--font); letter-spacing: .06em; white-space: nowrap; }
+#restart small { display: block; margin-top: 1.1cqh; font: 700 max(10px, 3cqh)/1 var(--mono); color: #ffbf86; white-space: nowrap; }
+#restart .key { position: absolute; right: 1.2cqh; top: 2.2cqh; min-width: 4cqh; padding: 0 .6cqh; font: 800 max(9px, 2.6cqh)/4cqh var(--mono); border-radius: .8cqh; background: #1a110a; color: var(--cy); }
+#game:not(.mouse-mode):not(.pad-mode) #restart .key { display: none; }
+#restart.pressed { transform: scale(.95); filter: brightness(1.5); }
+#restart.busy { animation: none; pointer-events: none !important; filter: brightness(.8) saturate(.6); }
+#game.pwpart #restart { padding: 1.8cqh 3cqh; min-width: 44cqh; } #game.pwpart #restart b { font-size: max(12px, 3.8cqh); }
+@keyframes rsin { from { scale: .2 .05; opacity: 0; filter: brightness(5); } }
+@keyframes rspulse { 50% { box-shadow: 0 0 0 1.2cqh rgba(14,8,5,.8), 0 0 8cqh rgba(255,110,40,.95); } }

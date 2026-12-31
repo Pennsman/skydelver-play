@@ -44,12 +44,12 @@ export function holdGauge(ui) {
 }
 export function cargoPanel(ui) {
   const S = ui.state, p = S.profile, c = ui.h.onCargo(), P = el('npanel cargo'), body = el('npb'); ui._on(P, () => {});
-  body.appendChild(el('cgh' + (c.over ? ' over' : ''), c.over ? `<b>${t1(c.over)} t TOO HEAVY</b><small>Dump gear, sell it, or leave a mech.</small>` : `<b>HOLD</b><small>${t1(c.cap - c.load)} t free</small>`));
+  body.appendChild(el('cgh' + (c.over ? ' over' : ''), c.over ? `<b>${t1(c.over)} t TOO HEAVY</b><small>Scrap gear or a mech, or sell at a store.</small>` : `<b>HOLD</b><small>${t1(c.cap - c.load)} t free</small>`));
   const row = (html, w, label, id, go) => { const sure = S.sure === id, r = el('cgr', `<div>${html}</div><em>${t1(w)} t</em>`); if (label) { const b = el('cgb' + (sure ? ' sure' : ''), sure ? 'SURE?' : label); ui._on(b, () => { if (!sure) S.sure = id; else { S.sure = null; go(); sfx('door', 0.5); if (!p.owned.includes(S.chassis)) S.chassis = p.owned[0]; } S.cgS = body.scrollTop; ui._renderMenu(); }); r.appendChild(b); } body.appendChild(r); };
-  for (const cid of p.owned) row(mechTag(cid, mechOf(p, cid)), mechLoad(p, cid), p.owned.length > 1 ? 'LEAVE' : '', cid, () => ui.h.onLeaveMech(cid));
+  for (const cid of p.owned) row(mechTag(cid, mechOf(p, cid)) + (p.owned.length > 1 ? `<small>${icon('scrap')}+${ui.h.gearWorth(cid)}</small>` : ''), mechLoad(p, cid), p.owned.length > 1 ? 'SCRAP' : '', cid, () => ui.h.onLeaveMech(cid));
   const free = p.stash.filter(x => !(x.type === 'weapon' ? weaponLoc(p, x.id) : enabledOn(p, x.id))).sort((a, b) => a.rarity - b.rarity || (b.weight || 0) - (a.weight || 0));
   if (free.length) body.appendChild(el('role', 'LOOSE GEAR'));
-  for (const it of free) row(`<span style="color:${RARITY[it.rarity].color}">${esc(it.name)}</span><small>${icon('scrap')}+${Math.floor((it.value || 10) / 2)}</small>`, it.weight || 0, 'DUMP', it.id, () => ui.h.onJettison(it.id));
+  for (const it of free) row(`<span style="color:${RARITY[it.rarity].color}">${esc(it.name)}</span><small>${icon('scrap')}+${ui.h.onWorth(it).val}</small>`, it.weight || 0, ui.h.onWorth(it).shop ? 'SELL' : 'SCRAP', it.id, () => ui.h.onJettison(it.id));
   P.appendChild(body); requestAnimationFrame(() => { body.scrollTop = S.cgS || 0; }); return P;
 }
 

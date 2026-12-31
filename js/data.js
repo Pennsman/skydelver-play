@@ -1,5 +1,6 @@
 // Shared static data + helpers for Skydelver. All modules import from here.
 // World axes: X right, Z toward camera (screen-down), Y up. yaw: forward = (sin(yaw), cos(yaw)) on (x,z).
+import { treeMods, weaponMod } from './skilltree.js';
 
 export function makeRng(seed = 1) {
   let s = (seed >>> 0) || 1;
@@ -81,7 +82,7 @@ export const ENEMY_KINDS = {
 
 export const MOD_LABELS = {
   dmgMult: 'Damage', hpMult: 'Hull', heatCapMult: 'Heat Cap', coolMult: 'Cooling Eff.',
-  speedMult: 'Speed', rangeMult: 'Range', cdrMult: 'Skill Haste',
+  speedMult: 'Speed', rangeMult: 'Range', cdrMult: 'Ability Recharge',
 };
 export const RARITY = [
   { id: 'common',    name: 'Common',    color: '#b8c0c8', mult: 1.0, weight: 74 },
@@ -93,17 +94,18 @@ export const RARITY = [
 
 // Combined multipliers from enabled components (additive fractions -> 1 + sum). Pass the enabled item array.
 export function computeMods(items) {
-  const m = { dmgMult: 1, hpMult: 1, heatCapMult: 1, coolMult: 1, speedMult: 1, rangeMult: 1, cdrMult: 1, missileAdd: 0 };
+  const m = { dmgMult: 1, hpMult: 1, heatCapMult: 1, coolMult: 1, speedMult: 1, rangeMult: 1, cdrMult: 1, missileAdd: 0, missileRate: 1, missileDmg: 1 };
   for (const it of Array.isArray(items) ? items : []) for (const k in (it && it.stats) || {}) if (k in m) m[k] += it.stats[k];
   return m;
 }
 
+// radius: what must fit through a gap. body: how far the hull really reaches, kept clear of walls wherever there is room
 // Chassis: three hardpoint weapons (ids defined in combat.js WEAPONS) + two abilities: utility and ultimate (ids defined in combat.js ABILITIES).
 export const CHASSIS = {
   bulwark: {
     name: 'BULWARK', size: 'heavy', role: 'Tank', color: 0x5f7fa8, accent: 0xb4cce6,
     crew: ['Cmdr. Okafor (pilot)', 'Reyes (gunner)', 'Tam (engineer)'],
-    hp: 520, speed: 7.6, turn: 1.7, armor: 16, weight: 15, maxWeight: 46, core: { plating: 'none', cooler: 'none', shield: 'aegis' }, heatCap: 200, cool: 14, radius: 1.9, scale: 1.25,
+    hp: 520, speed: 7.6, turn: 1.7, armor: 16, weight: 15, maxWeight: 46, core: { plating: 'none', cooler: 'none', shield: 'aegis' }, heatCap: 200, cool: 14, radius: 1.9, body: 3.8, scale: 1.25,
     drive: [1 / 3, 2 / 3, 1],   // heavy: 3 drive settings (scale accel/brake and movement heat)
     mass: 5.0, accel: 4.5, brake: 6.25, turnAccel: 3.25,   // ~0.7s to full speed, ~0.5s to stop, slow turn spin-up
     weapons: ['autocannon', 'autocannon', 'missiles'],
@@ -114,7 +116,7 @@ export const CHASSIS = {
   wraith: {
     name: 'WRAITH', size: 'light', role: 'Stealth / Sniper', color: 0x7a5f96, accent: 0xcdb4e0,
     crew: ['Vex (pilot)', 'Ilsa (sensors)'],
-    hp: 460, speed: 9.8, turn: 6.0, armor: 9, weight: 6, maxWeight: 26, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 210, cool: 12, radius: 1.5, scale: 0.95,
+    hp: 460, speed: 9.8, turn: 6.0, armor: 9, weight: 6, maxWeight: 26, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 210, cool: 12, radius: 1.5, body: 2.1, scale: 0.95,
     mass: 1.8, accel: 20, brake: 24, turnAccel: 18,
     weapons: ['railgun', 'pulse', 'pulse'],
     utility: 'cloak', ultimate: null,
@@ -123,7 +125,7 @@ export const CHASSIS = {
   jackal: {
     name: 'JACKAL', size: 'light', role: 'Skirmisher', color: 0xbc7a3e, accent: 0xf0cf98,
     crew: ['Dax (pilot)', 'Mori (gunner)'],
-    hp: 440, speed: 11.0, turn: 6.8, armor: 9, weight: 7, maxWeight: 23, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 220, cool: 15, radius: 1.5, scale: 1.0,
+    hp: 440, speed: 11.0, turn: 6.8, armor: 9, weight: 7, maxWeight: 23, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 220, cool: 15, radius: 1.5, body: 2.1, scale: 1.0,
     mass: 2.2, accel: 22, brake: 26, turnAccel: 20,
     weapons: ['scatter', 'scatter', 'pulse'],
     utility: 'dash', ultimate: 'overdrive',
@@ -132,7 +134,7 @@ export const CHASSIS = {
   mender: {
     name: 'MENDER', size: 'medium', role: 'Support', color: 0x5a9a78, accent: 0xbfe6cf,
     crew: ['Dr. Sung (medic)', 'Pike (pilot)', 'Ola (drone op)'],
-    hp: 470, speed: 8.3, turn: 4.2, armor: 12, weight: 8, maxWeight: 24, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 260, cool: 18, radius: 1.7, scale: 1.1,
+    hp: 470, speed: 8.3, turn: 4.2, armor: 12, weight: 8, maxWeight: 24, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 260, cool: 18, radius: 1.7, body: 2.4, scale: 1.1,
     drive: [0.5, 1],   // medium: 2 drive settings
     mass: 3.4, accel: 9, brake: 12.5, turnAccel: 6.5,
     weapons: ['pulse', 'laser', 'laser'],
@@ -142,7 +144,7 @@ export const CHASSIS = {
   talon: {
     name: 'TALON', size: 'medium', role: 'Hunter-Killer', color: 0x7c7a52, accent: 0xe6d890,
     crew: ['Brannoch (pilot)', 'Suri (spotter)'],
-    hp: 430, speed: 8.8, turn: 4.8, armor: 13, weight: 9, maxWeight: 31, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 230, cool: 16, radius: 1.7, scale: 1.1,
+    hp: 430, speed: 8.8, turn: 4.8, armor: 13, weight: 9, maxWeight: 31, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 230, cool: 16, radius: 1.7, body: 3.3, scale: 1.1,
     drive: [0.5, 1],
     mass: 3.2, accel: 11, brake: 14, turnAccel: 8,
     weapons: ['lbx', 'heavylaser', 'srm'],
@@ -152,7 +154,7 @@ export const CHASSIS = {
   bastion: {
     name: 'BASTION', size: 'heavy', role: 'Siege Artillery', color: 0x8a6a34, accent: 0xf0c060,
     crew: ['Sgt. Halloran (pilot)', 'Big Imre (loader)', 'Little Imre (loader)', 'Quill (spotter)'],
-    hp: 540, speed: 6.6, turn: 1.6, armor: 18, weight: 17, maxWeight: 54, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 260, cool: 15, radius: 2.05, scale: 1.28,
+    hp: 540, speed: 6.6, turn: 1.6, armor: 18, weight: 17, maxWeight: 54, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 260, cool: 15, radius: 2.05, body: 4.5, scale: 1.28,
     drive: [1 / 3, 2 / 3, 1],
     mass: 5.6, accel: 3.8, brake: 6, turnAccel: 3,
     weapons: ['heavyac', 'ppc', 'lrm'],
@@ -162,7 +164,7 @@ export const CHASSIS = {
   hornet: {
     name: 'HORNET', size: 'light', role: 'Jump Harrier', color: 0x8a7a34, accent: 0xffd860,
     crew: ['Tavi (pilot)', 'Tavi\'s Twin (missiles)'],
-    hp: 440, speed: 10.4, turn: 6.4, armor: 9, weight: 6.5, maxWeight: 23, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 230, cool: 14, radius: 1.5, scale: 0.98,
+    hp: 440, speed: 10.4, turn: 6.4, armor: 9, weight: 6.5, maxWeight: 23, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 230, cool: 14, radius: 1.5, body: 1.8, scale: 0.98,
     mass: 2, accel: 21, brake: 25, turnAccel: 19,
     weapons: ['srm', 'autocannon', 'scatter'],
     utility: 'jumpJets', ultimate: 'overdrive',
@@ -171,7 +173,7 @@ export const CHASSIS = {
   kestrel: {
     name: 'KESTREL', size: 'light', role: 'Recon', color: 0x6a7c84, accent: 0x9fe6ff,
     crew: ['Wren Adeyo (pilot)', 'The Listener (sensors)'],
-    hp: 370, speed: 12, turn: 7.2, armor: 6, weight: 5, maxWeight: 20, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 210, cool: 16, radius: 1.4, scale: 0.94,
+    hp: 370, speed: 12, turn: 7.2, armor: 6, weight: 5, maxWeight: 20, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 210, cool: 16, radius: 1.4, body: 1.6, scale: 0.94,
     mass: 1.6, accel: 25, brake: 29, turnAccel: 23,
     weapons: ['laser', 'machinegun', 'machinegun'],
     utility: 'scan', ultimate: 'overdrive',
@@ -180,7 +182,7 @@ export const CHASSIS = {
   brand: {
     name: 'BRAND', size: 'light', role: 'Firestarter', color: 0x7c3a28, accent: 0xff9040,
     crew: ['Old Ketch (pilot)', 'Smudge (fuel)'],
-    hp: 480, speed: 9.4, turn: 5.6, armor: 12, weight: 7.5, maxWeight: 24, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 270, cool: 15, radius: 1.55, scale: 1.0,
+    hp: 480, speed: 9.4, turn: 5.6, armor: 12, weight: 7.5, maxWeight: 24, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 270, cool: 15, radius: 1.55, body: 1.9, scale: 1.0,
     mass: 2.5, accel: 18, brake: 22, turnAccel: 16,
     weapons: ['flamer', 'flamer', 'scatter'],
     utility: 'smoke', ultimate: 'overdrive',
@@ -189,7 +191,7 @@ export const CHASSIS = {
   anvil: {
     name: 'ANVIL', size: 'medium', role: 'Field Engineer', color: 0x4c6c6e, accent: 0xffb868,
     crew: ['Forewoman Hask (pilot)', 'Bolt (rigger)', 'Nut (rigger)'],
-    hp: 480, speed: 8, turn: 4, armor: 14, weight: 10, maxWeight: 31, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 240, cool: 16, radius: 1.75, scale: 1.12,
+    hp: 480, speed: 8, turn: 4, armor: 14, weight: 10, maxWeight: 31, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 240, cool: 16, radius: 1.75, body: 2.3, scale: 1.12,
     drive: [0.5, 1],
     mass: 3.6, accel: 9, brake: 12, turnAccel: 6.5,
     weapons: ['autocannon', 'mortar', 'laser'],
@@ -201,7 +203,7 @@ export const CHASSIS = {
     name: 'TEMPEST', size: 'medium', role: 'Stormcaller', faction: 'ascendant', color: 0x5d7898, accent: 0x8ff4ff, shieldColor: 0x7fe8ff,
     crew: ['Ysolde Marr (pilot)', 'Kaito Venn (conduit)', 'The Ninite Choir'],
     hp: 210, speed: 9.2, turn: 5.2, armor: 0, weight: 5, maxWeight: 22, noPlating: true, core: { plating: 'none', cooler: 'none', shield: 'none' },
-    innateShield: { max: 150, regen: 9, heat: 1.5 }, heatCap: 310, cool: 14, radius: 1.5, scale: 1.0,
+    innateShield: { max: 150, regen: 9, heat: 1.5 }, heatCap: 310, cool: 14, radius: 1.5, body: 1.6, scale: 1.0,
     mass: 1.9, accel: 17, brake: 20, turnAccel: 14,
     weapons: ['arc', 'arc', 'stormbolt'],
     utility: 'staticVeil', ultimate: 'tempest',
@@ -211,7 +213,7 @@ export const CHASSIS = {
     name: 'VEIL', size: 'light', role: 'Phase Assassin', faction: 'ascendant', color: 0x5a4688, accent: 0xb070ff, shieldColor: 0xb890ff,
     crew: ['Sable Okoro (pilot)', 'Dr. Ibsen Thule (phasewright)', 'The Voice Beneath'],
     hp: 180, speed: 10.6, turn: 6.5, armor: 0, weight: 4, maxWeight: 20, noPlating: true, core: { plating: 'none', cooler: 'none', shield: 'none' },
-    innateShield: { max: 120, regen: 9, heat: 1.2 }, heatCap: 250, cool: 13, radius: 1.4, scale: 0.95,
+    innateShield: { max: 120, regen: 9, heat: 1.2 }, heatCap: 250, cool: 13, radius: 1.4, body: 1.5, scale: 0.95,
     mass: 1.5, accel: 22, brake: 26, turnAccel: 20,
     weapons: ['needle', 'needle', 'voidlash'],
     utility: 'phaseShift', ultimate: 'eclipse',
@@ -221,7 +223,7 @@ export const CHASSIS = {
     name: 'NOVA', size: 'heavy', role: 'Starfire Pyromancer', faction: 'ascendant', color: 0x84504a, accent: 0xffb040, shieldColor: 0xff7ad0,
     crew: ['Madam Corvane (pilot)', 'Tobias Ash (stokers\' guild)', 'A Thing Wearing the Stars'],
     hp: 290, speed: 7.4, turn: 3.4, armor: 0, weight: 7, maxWeight: 26, noPlating: true, core: { plating: 'none', cooler: 'none', shield: 'none' },
-    innateShield: { max: 280, regen: 10, heat: 2.5 }, heatCap: 290, cool: 12, radius: 1.8, scale: 1.2,
+    innateShield: { max: 280, regen: 10, heat: 2.5 }, heatCap: 290, cool: 12, radius: 1.8, body: 2.3, scale: 1.2,
     drive: [0.5, 1],
     mass: 3.0, accel: 9, brake: 12, turnAccel: 6,
     weapons: ['starfire', 'starfire', 'cinderlance'],
@@ -232,7 +234,7 @@ export const CHASSIS = {
     name: 'WISP', size: 'light', role: 'Spark Dancer', faction: 'ascendant', color: 0x4f8a86, accent: 0xa8fff0, shieldColor: 0xa8fff0,
     crew: ['Linnet Aro (pilot)', 'Her Own Echo'],
     hp: 160, speed: 11.6, turn: 7.4, armor: 0, weight: 3.5, maxWeight: 17, noPlating: true, core: { plating: 'none', cooler: 'none', shield: 'none' },
-    innateShield: { max: 115, regen: 9, heat: 1.1 }, heatCap: 180, cool: 14, radius: 1.35, scale: 0.92,
+    innateShield: { max: 115, regen: 9, heat: 1.1 }, heatCap: 180, cool: 14, radius: 1.35, body: 1.45, scale: 0.92,
     mass: 1.3, accel: 26, brake: 30, turnAccel: 24,
     weapons: ['stormbolt', 'arc'],
     utility: 'blink', ultimate: 'tempest',
@@ -242,7 +244,7 @@ export const CHASSIS = {
     name: 'CINDER', size: 'light', role: 'Ember Duelist', faction: 'ascendant', color: 0x7a3626, accent: 0xff7a38, shieldColor: 0xffa060,
     crew: ['Ruk Vashti (pilot)', 'The Last Coal'],
     hp: 220, speed: 10.2, turn: 6.4, armor: 0, weight: 4.5, maxWeight: 21, noPlating: true, core: { plating: 'none', cooler: 'none', shield: 'none' },
-    innateShield: { max: 170, regen: 10, heat: 1.4 }, heatCap: 280, cool: 13, radius: 1.45, scale: 0.98,
+    innateShield: { max: 170, regen: 10, heat: 1.4 }, heatCap: 280, cool: 13, radius: 1.45, body: 1.55, scale: 0.98,
     mass: 1.8, accel: 21, brake: 24, turnAccel: 18,
     weapons: ['cinderlance', 'cinderlance', 'needle'],
     utility: 'emberTrail', ultimate: 'supernova',
@@ -252,7 +254,7 @@ export const CHASSIS = {
     name: 'ORACLE', size: 'medium', role: 'Void Seer', faction: 'ascendant', color: 0x3e5a50, accent: 0xffe6a0, shieldColor: 0xffe6a0,
     crew: ['Mother Issoria (pilot)', 'Two Blind Scribes', 'What They Saw'],
     hp: 240, speed: 8.4, turn: 4.4, armor: 0, weight: 6, maxWeight: 25, noPlating: true, core: { plating: 'none', cooler: 'none', shield: 'none' },
-    innateShield: { max: 190, regen: 8, heat: 1.9 }, heatCap: 260, cool: 14, radius: 1.65, scale: 1.1,
+    innateShield: { max: 190, regen: 8, heat: 1.9 }, heatCap: 260, cool: 14, radius: 1.65, body: 1.9, scale: 1.1,
     drive: [0.5, 1],
     mass: 2.6, accel: 11, brake: 14, turnAccel: 8,
     weapons: ['voidlash', 'voidlash', 'starfire'],
@@ -264,7 +266,7 @@ export const CHASSIS = {
   skitter: {
     name: 'SKITTER', size: 'light', role: 'Bioid Hunter', faction: 'mutant', color: 0x8a5a4a, accent: 0xff9a6a,
     crew: ['Nhim (assimilated)', 'The Second Heartbeat'],
-    hp: 940, speed: 12.6, turn: 8.2, armor: 2, weight: 4, maxWeight: 14, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 190, cool: 14, radius: 1.35, scale: 0.92,
+    hp: 940, speed: 12.6, turn: 8.2, armor: 2, weight: 4, maxWeight: 14, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 190, cool: 14, radius: 1.35, body: 2.4, scale: 0.92,
     meleeMult: 1.15,
     mass: 1.4, accel: 30, brake: 34, turnAccel: 26,
     weapons: ['claws', 'bonespur'],
@@ -274,7 +276,7 @@ export const CHASSIS = {
   behemoth: {
     name: 'BEHEMOTH', size: 'heavy', role: 'Bioid Hulk', faction: 'mutant', color: 0x6a5a48, accent: 0xffb070,
     crew: ['Old Maro (assimilated)', 'Something That Was His Dog', 'The Marrow Choir'],
-    hp: 1560, speed: 7.8, turn: 2.6, armor: 8, weight: 15, maxWeight: 56, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 210, cool: 11, radius: 2, scale: 1.25,
+    hp: 1560, speed: 7.8, turn: 2.6, armor: 8, weight: 15, maxWeight: 56, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 210, cool: 11, radius: 2, body: 3, scale: 1.25,
     meleeMult: 1.25,
     drive: [0.5, 1],
     mass: 4.6, accel: 7, brake: 8, turnAccel: 5,
@@ -285,7 +287,7 @@ export const CHASSIS = {
   harrow: {
     name: 'HARROW', size: 'medium', role: 'Bioid Reaper', faction: 'mutant', color: 0x7a6a50, accent: 0xffc07a,
     crew: ['Teodra (assimilated)', 'The Many Knives'],
-    hp: 1080, speed: 10, turn: 5.6, armor: 5, weight: 8, maxWeight: 29, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 200, cool: 13, radius: 1.65, scale: 1.08,
+    hp: 1080, speed: 10, turn: 5.6, armor: 5, weight: 8, maxWeight: 29, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 200, cool: 13, radius: 1.65, body: 2.4, scale: 1.08,
     meleeMult: 1.2,
     mass: 2.9, accel: 17, brake: 18, turnAccel: 13,
     weapons: ['claws', 'claws', 'bonespur'],
@@ -295,7 +297,7 @@ export const CHASSIS = {
   vitriol: {
     name: 'VITRIOL', size: 'medium', role: 'Bioid Blightcaster', faction: 'mutant', color: 0x5f6a3e, accent: 0xc8ff5a,
     crew: ['Doctor Pell (assimilated)', 'His Garden'],
-    hp: 1080, speed: 8.8, turn: 4.2, armor: 5, weight: 9, maxWeight: 30, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 230, cool: 14, radius: 1.75, scale: 1.1,
+    hp: 1080, speed: 8.8, turn: 4.2, armor: 5, weight: 9, maxWeight: 30, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 230, cool: 14, radius: 1.75, body: 2.6, scale: 1.1,
     meleeMult: 1.1,
     drive: [0.5, 1],
     mass: 3.4, accel: 11, brake: 12, turnAccel: 7,
@@ -306,7 +308,7 @@ export const CHASSIS = {
   gorehorn: {
     name: 'GOREHORN', size: 'heavy', role: 'Bioid Ram', faction: 'mutant', color: 0x7a4030, accent: 0xff9060,
     crew: ['Captain Dree (assimilated)', 'The Red Thing'],
-    hp: 1400, speed: 8.6, turn: 2.8, armor: 8, weight: 14, maxWeight: 50, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 210, cool: 12, radius: 1.95, scale: 1.22,
+    hp: 1400, speed: 8.6, turn: 2.8, armor: 8, weight: 14, maxWeight: 50, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 210, cool: 12, radius: 1.95, body: 3.3, scale: 1.22,
     meleeMult: 1.3,
     drive: [0.5, 1],
     mass: 4.8, accel: 8, brake: 8, turnAccel: 5.5,
@@ -317,7 +319,7 @@ export const CHASSIS = {
   matriarch: {
     name: 'MATRIARCH', size: 'heavy', role: 'Bioid Brood Mother', faction: 'mutant', color: 0x7a5668, accent: 0xff9ac0,
     crew: ['Sister Oriel (assimilated)', 'Her Unborn'],
-    hp: 1280, speed: 7.2, turn: 2.8, armor: 5, weight: 14, maxWeight: 52, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 240, cool: 14, radius: 2, scale: 1.24,
+    hp: 1280, speed: 7.2, turn: 2.8, armor: 5, weight: 14, maxWeight: 52, core: { plating: 'none', cooler: 'none', shield: 'none' }, heatCap: 240, cool: 14, radius: 2, body: 3.3, scale: 1.24,
     meleeMult: 1.15,
     drive: [0.5, 1],
     mass: 4.4, accel: 7, brake: 8, turnAccel: 5,
@@ -445,7 +447,7 @@ export const MODELS = {
     { id: 'lens', name: 'Focus Lens', weight: 1.5, stats: { rangeMult: 0.08 } },
     { id: 'barrel', name: 'Overbored Barrel', weight: 3, stats: { dmgMult: 0.08 } },
     { id: 'feed', name: 'Feed Assembly', weight: 2.5, stats: { dmgMult: 0.05, rangeMult: 0.04 } },
-    { id: 'rack', name: 'Missile Magazine', weight: 3, stats: { missileAdd: 1 } },
+    { id: 'rack', name: 'Missile Magazine', weight: 3, stats: { missileAdd: 1, missileRate: 0.05 } },   // garage levels: faster reload, then damage, then both (rackLevel)
   ],
   system: [],   // filled from SYSTEMS below
   // weapons: base stats are neutral (modifiers are generated per item by makeWeapon); weight from WEAPON_WEIGHT
@@ -464,20 +466,21 @@ export const SPECIALS = {
 
 export const STAT_LABEL = {
   armor: ['All-Side Armor', 0], armorFront: ['Front Armor', 0], armorSide: ['Side Armor', 0], armorRear: ['Rear Armor', 0], cool: ['Cooling/s', 1], shieldMax: ['Shield', 0], shieldRegen: ['Recharge/s', 1], shieldHeat: ['Heat/s', 1],
-  hpMult: ['Hull', 2], heatCapMult: ['Heat Cap', 2], coolMult: ['Cooling Eff.', 2], speedMult: ['Speed', 2], rangeMult: ['Range', 2], cdrMult: ['Skill Haste', 2], dmgMult: ['Damage', 2], missileAdd: ['Missile Uses', 0],
+  hpMult: ['Hull', 2], heatCapMult: ['Heat Cap', 2], coolMult: ['Cooling Eff.', 2], speedMult: ['Speed', 2], rangeMult: ['Range', 2], cdrMult: ['Ability Recharge', 2], dmgMult: ['Damage', 2], missileAdd: ['Missile Uses', 0], missileRate: ['Missile Reload Speed', 2], missileDmg: ['Missile Damage', 2],
   sysPower: ['Device Effect', 2], sysHeat: ['Device Heat', 2],
   rateMult: ['Fire Rate', 2], heatMult: ['Weapon Heat', 2], powerMult: ['Power', 2], chargeMult: ['Charge Rate', 2],
 };
 // Devices whose strength grows with rarity and garage levels: what the bonus really amounts to. Devices not listed simply work or don't, so theirs only run cooler.
 const SYS_GAIN = {
-  radarClose: (p) => `${Math.round(30 * (1 + 0.5 * p))}m Range`, radarMid: (p) => `${Math.round(52 * (1 + 0.5 * p))}m Range`, radarFar: (p) => `${Math.round(80 * (1 + 0.5 * p))}m Range`,
+  radarClose: (p) => `${Math.round(22.5 * (1 + 0.5 * p))}m Range`, radarMid: (p) => `${Math.round(39 * (1 + 0.5 * p))}m Range`, radarFar: (p) => `${Math.round(60 * (1 + 0.5 * p))}m Range`,
   actuators: (p) => `+${Math.round(40 * (1 + p))}% Acceleration`, servos: (p) => `+${Math.round(12 * (1 + p))}% Top Speed`,
   stabilizers: (p) => `+${Math.round(20 * (1 + p))}% Turn Rate`, targeting: (p) => `\u2212${Math.round(Math.min(0.7, 0.35 * (1 + p)) * 100)}% Spread`,
 };
+const pct1 = (v) => { const p = Math.abs(v * 100); return p < 9.95 ? +p.toFixed(1) : Math.round(p); };   // small bonuses keep a decimal, so an upgrade always shows
 export function statLines(stats, base) {   // base: device id, needed to describe a device's effect
   const out = [], sg = (v) => (v < 0 ? '\u2212' : '+');
   if (SYS_GAIN[base]) out.push(SYS_GAIN[base]((stats || {}).sysPower || 0));
-  for (const k in stats || {}) { const l = STAT_LABEL[k]; if (!l || k === 'sysPower') continue; const v = stats[k]; if (!v) continue; out.push(l[1] === 2 ? `${sg(v)}${Math.abs(Math.round(v * 100))}% ${l[0]}` : l[1] === 1 ? `${sg(v)}${Math.abs(+v.toFixed(1))} ${l[0]}` : `${sg(v)}${Math.abs(Math.round(v))} ${l[0]}`); }
+  for (const k in stats || {}) { const l = STAT_LABEL[k]; if (!l || k === 'sysPower') continue; const v = stats[k]; if (!v) continue; out.push(l[1] === 2 ? `${sg(v)}${pct1(v)}% ${l[0]}` : l[1] === 1 ? `${sg(v)}${Math.abs(+v.toFixed(1))} ${l[0]}` : `${sg(v)}${Math.abs(Math.round(v))} ${l[0]}`); }
   return out;
 }
 
@@ -573,41 +576,39 @@ export function starterItemsFor(chassisId) {
   return out;
 }
 
-// ---- MECH RARITY + GARAGE UPGRADES. mech record = profile.mechs[chassisId] = { rarity, up: {hull,cooling,frame,drive} }; none = the base version.
-// A chassis' normal stats are its lowest rarity; every rarity step above that and every garage level adds to them.
+// ---- MECH RARITY. mech record = profile.mechs[chassisId] = { rarity, sk, bought, pts } (sk = skill web nodes, skilltree.js); none = the base version.
+// A chassis' normal stats are its lowest rarity; every rarity step above that adds to them. The skill web multiplies the result, gear included (computeStats).
 export const MECH_BASE_RARITY = {};   // chassis whose lowest version is above Common (none now: the heavies have a Common version again)
 const _MECH_STEP = { hp: 0.12, heatCap: 0.07, cool: 0.1, maxWeight: 0.1, speed: 0.04, turn: 0.04 };   // per rarity step
-export const MECH_UPS = {
-  hull:    { id: 'hull', name: 'Hull', desc: '+7% hull', add: { hp: 0.07 } },
-  cooling: { id: 'cooling', name: 'Cooling', desc: '+7% cooling, +4% heat cap', add: { cool: 0.07, heatCap: 0.04 } },
-  frame:   { id: 'frame', name: 'Frame', desc: '+7% weight limit', add: { maxWeight: 0.07 } },
-  drive:   { id: 'drive', name: 'Drive', desc: '+3% speed and turning', add: { speed: 0.03, turn: 0.03 } },
-};
-export const MECH_UP_MAX = 5, GEAR_UP_MAX = 3;
+export const GEAR_UP_MAX = 3;
 export const mechOf = (profile, cid) => ((profile && profile.mechs) || {})[cid] || null;
 export const mechRarity = (cid, mech) => Math.max(MECH_BASE_RARITY[cid] || 0, (mech && mech.rarity) | 0);
 export function chassisFor(cid, mech) {
   const ch = CHASSIS[cid]; if (!ch || !mech) return ch;
   const m = {}, n = mechRarity(cid, mech) - (MECH_BASE_RARITY[cid] || 0);
   for (const k in _MECH_STEP) m[k] = 1 + _MECH_STEP[k] * n;
-  for (const u in mech.up || {}) if (MECH_UPS[u]) for (const k in MECH_UPS[u].add) m[k] += MECH_UPS[u].add[k] * mech.up[u];
+  const T = treeMods(cid, mech) || {}, f = (k) => 1 + (T[k] || 0); m.maxWeight *= f('wt'); m.turn *= f('tu'); m.turnAccel = f('tu'); m.accel = m.brake = f('ac');
   const out = Object.assign({}, ch, { rarity: mechRarity(cid, mech) });
   for (const k in m) out[k] = Math.round(ch[k] * m[k] * 100) / 100;
   out.hp = Math.round(out.hp); out.maxWeight = Math.round(out.maxWeight * 10) / 10;
   if (ch.innateShield) out.innateShield = Object.assign({}, ch.innateShield, { max: Math.round(ch.innateShield.max * m.hp) });
   return out;
 }
-export const mechUpCost = (mech, id) => 90 + 70 * (((mech && mech.up) || {})[id] | 0);
 export const gearUpCost = (it) => Math.round((40 + (it.value || 10) * 1.5) * (1 + (it.lvl | 0)) / 5) * 5;
+// Devices that simply work or don't have nothing for a garage to improve
+export const canUpgrade = (it) => !!it && (it.type !== 'system' || !!SYS_GAIN[it.base]);
+// Missile Magazine: the extra uses are whole missiles and stay as they are. Level 1 loads faster, 2 hits harder, 3 does both
+const rackLevel = (it) => { const L = it.lvl | 0, b = it.base0 || it.stats; it.stats.missileRate = R3((b.missileRate || 0) + [0, 0.08, 0.08, 0.16][L]); if (L > 1) it.stats.missileDmg = [0, 0, 0.08, 0.16][L]; };
 // one garage level on an item: +12% of its base numbers (weapons: +6% damage, 2% less heat; supers: +6% power)
 export function upgradeGear(it) {
-  if (!it || (it.lvl | 0) >= GEAR_UP_MAX) return false;
+  if (!canUpgrade(it) || (it.lvl | 0) >= GEAR_UP_MAX) return false;
   const s = it.stats || (it.stats = {}); if (!it.base0) it.base0 = Object.assign({}, s);
   it.lvl = (it.lvl | 0) + 1; const L = it.lvl;
   if (isSuper(it)) s.powerMult = R3((it.base0.powerMult || 0) + 0.06 * L);
   else if (it.type === 'weapon') { s.dmgMult = R3((it.base0.dmgMult || 0) + 0.06 * L); s.heatMult = R3((it.base0.heatMult || 0) - 0.02 * L); }
   else if (it.type === 'system') { s.sysPower = R3((it.base0.sysPower || 0) + 0.08 * L); s.sysHeat = R3((it.base0.sysHeat || 0) - 0.04 * L); }
-  else for (const k in it.base0) { const v = it.base0[k] * (1 + (k === 'shieldHeat' ? 0 : 0.12) * L); s[k] = k.startsWith('armor') ? Math.max(it.base0[k] + L, Math.round(v)) : STAT_LABEL[k] && STAT_LABEL[k][1] === 0 ? Math.round(v) : R3(v); }
+  else for (const k in it.base0) { if (k.startsWith('missile')) continue; const v = it.base0[k] * (1 + (k === 'shieldHeat' ? 0 : 0.12) * L); s[k] = k.startsWith('armor') ? Math.max(it.base0[k] + L, Math.round(v)) : STAT_LABEL[k] && STAT_LABEL[k][1] === 0 ? Math.round(v) : R3(v); }
+  if (it.base === 'rack') rackLevel(it);
   it.value = Math.round((it.value || 10) * 1.2);
   return true;
 }
@@ -634,16 +635,24 @@ export function computeStats(chassisId, items, wItems, sItem, mech) {
     if (it.special && it.special.id) sp[it.special.id] = Math.max(sp[it.special.id] || 0, it.special.v || 1);
   }
   const inn = ch.innateShield; if (inn) { sh.max += inn.max || 0; sh.regen += inn.regen || 0; sh.heat += inn.heat || 0; }
-  const mods = computeMods(used); sh.claim = Math.min(ch.heatCap * mods.heatCapMult * CLAIM_MAX, sh.max * SHIELD_CLAIM);
+  const mods = computeMods(used), T = treeMods(chassisId, mech);
+  if (T) {   // skill web: multiplies what the mech and its gear come to together
+    const f = (k) => 1 + (T[k] || 0); mods.hpMult *= f('hp'); mods.heatCapMult *= f('ht'); mods.coolMult *= f('co'); mods.speedMult *= f('sp'); mods.dmgMult *= f('dm'); mods.rangeMult *= f('rg'); mods.cdrMult *= f('cd'); mods.missileAdd += T.msl || 0;
+    armor.front *= f('ar') * f('arF'); armor.side *= f('ar'); armor.rear *= f('ar') * f('arR'); for (const k in armor) armor[k] = Math.round(armor[k] * 10) / 10;
+    sh.max = Math.round(sh.max * f('sh')); sh.regen *= f('sr'); sh.heat *= Math.max(0.3, f('shh')); sh.wait = Math.max(3, sh.wait - (T.wait || 0));
+    for (const [k, s] of [['hot', 'flameConv'], ['react', 'reactive'], ['boom', 'overcharge'], ['kc', 'siphon'], ['ramp', 'rampage']]) if (T[k]) sp[s] = (sp[s] || 0) + T[k];
+  }
+  sh.claim = Math.min(ch.heatCap * mods.heatCapMult * CLAIM_MAX, sh.max * SHIELD_CLAIM);
   const sys = used.filter(it => it.type === 'system').map(it => ({ id: it.base, power: (it.stats || {}).sysPower || 0, heatMul: 1 + ((it.stats || {}).sysHeat || 0), rarity: it.rarity }));
   let wpn = 0, weapons;
   if (Array.isArray(wItems)) { weapons = slotList(ch).map((_, i) => { const w = wItems[i]; if (!w) return null; wpn += w.weight || 0; return weaponEntry(w); }); }
   else { wpn = ch.weapons.reduce((a, w) => a + (WEAPON_WEIGHT[w] || 2), 0); weapons = ch.weapons.map(id => ({ id, dmgMult: 1, rateMult: 1, heatMult: 1, rangeMult: 1, special: null, rarity: 0 })); }
+  if (T) for (const w of weapons) if (w) { w.dmgMult *= 1 + weaponMod(T, w.id, 'd'); w.rateMult *= 1 + weaponMod(T, w.id, 'r'); w.rangeMult *= 1 + weaponMod(T, w.id, 'g'); w.heatMult = Math.max(0.2, w.heatMult * (1 + weaponMod(T, w.id, 'h'))); }
   if (sItem) wpn += sItem.weight || 0;   // equipped super (ultimate) weighs the mech down too
   const ultimate = sItem === undefined ? undefined : sItem ? superEntry(sItem) : null;   // undefined = chassis default, null = none
   const weight = ch.weight + wpn + cw, load = weight / ch.maxWeight;
   const pen = Math.min(1, Math.max(0, (load - 1) * 2));
-  return { sys, items: used, weapons, ultimate, superId: sItem === undefined ? ch.ultimate : sItem ? sItem.base : null, sh, sp, mods, weight, wpn, compWeight: cw, maxWeight: ch.maxWeight, load, over: load > 1, pen,
+  return { tree: T, sys, items: used, weapons, ultimate, superId: sItem === undefined ? ch.ultimate : sItem ? sItem.base : null, sh, sp, mods, weight, wpn, compWeight: cw, maxWeight: ch.maxWeight, load, over: load > 1, pen,
     spdMul: (1 - 0.3 * Math.min(1, load)) * (1 - pen), turnMul: 1 - pen, armor, coolAdd, noPlating: !!ch.noPlating };
 }
 
@@ -696,6 +705,7 @@ export const PLATE_V = 2;
 const _OLD_PLATE = { light: ['armor', 0.385, 0.385], reinforced: ['armorSide', 17.3 / 22, 17.3 / 45], siege: ['armorFront', 23.1 / 38, 23.1 / 60] };
 export function fixPlates(items) {
   for (const it of items || []) {
+    if (it && it.type === 'weaponmod' && it.base === 'rack' && it.stats && it.stats.missileRate === undefined) { const v = R3(0.05 * _rscale(it.rarity | 0)); it.stats.missileRate = v; if (it.base0) it.base0.missileRate = v; rackLevel(it); }   // magazines from before they sped up the reload
     const o = it && it.type === 'plating' && it.av !== PLATE_V && _OLD_PLATE[it.base]; if (!o) continue; it.av = PLATE_V;
     for (const s of [it.stats, it.base0]) if (s) { const v = s.armor ? s.armor * o[1] : (s[o[0]] || 0) * o[2]; delete s.armor; s[o[0]] = Math.max(1, Math.round(v)); }
   }
@@ -853,16 +863,18 @@ export const OLD_SAVE_KEYS = ['skydelver.profile.v1'];
 // ---- Optional mech systems: toggled in the SYSTEMS tab; each draws `heat` per second while the run lasts (energy -> heat).
 // group: only one system of a group may be enabled (radar ranges).
 export const SYSTEMS = {
-  radarClose: { id: 'radarClose', name: 'Radar: Close', icon: '\u{1F4E1}', heat: 0.5, group: 'radar', range: 30, desc: 'Red floor pulses mark moving enemies within 30m, even through walls.' },
-  radarMid:   { id: 'radarMid', name: 'Radar: Medium', icon: '\u{1F4E1}', heat: 1.0, group: 'radar', range: 52, desc: 'Same pulses out to 52m.' },
-  radarFar:   { id: 'radarFar', name: 'Radar: Far', icon: '\u{1F4E1}', heat: 1.8, group: 'radar', range: 80, desc: 'Same pulses out to 80m.' },
+  radarClose: { id: 'radarClose', name: 'Radar: Close', icon: '\u{1F4E1}', heat: 0.5, group: 'radar', range: 22.5, desc: 'Red floor pulses mark moving enemies within 22m, even through walls.' },
+  radarMid:   { id: 'radarMid', name: 'Radar: Medium', icon: '\u{1F4E1}', heat: 1.0, group: 'radar', range: 39, desc: 'Same pulses out to 39m.' },
+  radarFar:   { id: 'radarFar', name: 'Radar: Far', icon: '\u{1F4E1}', heat: 1.8, group: 'radar', range: 60, desc: 'Same pulses out to 60m.' },
   reader:     { id: 'reader', name: 'Health Reader', icon: '\u2764\uFE0F', heat: 0.7, desc: 'Health bars over every enemy you can see.' },
   visualizer: { id: 'visualizer', name: 'Visualizer', icon: '\u{1F47E}', heat: 2.0, desc: 'Holographic outlines of enemies out of sight: where they are, which way they face, and whether they are hunting you. Only works on enemies you have already seen or pinged on radar.' },
   scrambler:  { id: 'scrambler', name: 'Scrambler', icon: '\u{1F4F6}', heat: 1.2, desc: 'Jams enemy sensors. Common: enemies only pick you up within 28m (hides you at long range). Uncommon: 15m (medium). Rare: 7m (short). Epic: also, hunters that lose sight of you give up after 3s. Legendary: they give up after 0.5s and cannot track your noise at all.' },
-  bypass:     { id: 'bypass', name: 'Systems Bypass', icon: '\u{1F50C}', heat: 1.5, desc: 'Weapons keep firing while a repair bay has the mech powered down (powering up, repairing and powering down).' },
+  bypass:     { id: 'bypass', name: 'Systems Bypass', icon: '\u{1F50C}', heat: 1.5, desc: 'Weapons and their controls stay live while a repair bay or the take-off pad has the mech shut down.' },
+  shieldcircuit: { id: 'shieldcircuit', name: 'Shield Circuit', icon: '\u{1F6E1}\uFE0F', heat: 1.3, desc: 'Puts the shield on its own power. Overheating, repair bays and take-off no longer switch it off. Enemy fire still can.' },
+  ejector:    { id: 'ejector', name: 'Ejection Seat', icon: '\u{1F4BA}', heat: 0.4, desc: 'You always eject when this mech is destroyed, instead of 1 time in 10. The mech is still lost, and you need another mech to go on.' },
   actuators:  { id: 'actuators', name: 'Drive Actuators', icon: '\u2699\uFE0F', heat: 1.0, desc: '+40% acceleration and braking.' },
   servos:     { id: 'servos', name: 'Overclocked Servos', icon: '\u{1F3C3}', heat: 1.2, desc: '+12% top speed.' },
-  stabilizers:{ id: 'stabilizers', name: 'Chassis Stabilizers', icon: '\u{1F300}', heat: 1.2, desc: 'Smoother, faster turning (+20% turn rate, +50% turn acceleration) and faster recovery from spins.' },
+  stabilizers:{ id: 'stabilizers', name: 'Chassis Stabilizers', icon: '\u{1F300}', heat: 1.2, desc: 'Smoother, faster turning (+20% turn rate, +50% turn acceleration) and much steadier when hit, rammed or spun.' },
   targeting:  { id: 'targeting', name: 'Targeting Computer', icon: '\u{1F3AF}', heat: 1.4, desc: '-35% weapon spread.' },
   // weapon-compatibility augmentations (see canMount): a little crossover between the three weapon classes
   aether:     { id: 'aether', name: 'Aether Adapter', icon: '\u2728', heat: 1.5, desc: 'Ninite-spun resonator couplings let a machine chassis mount arcane (Ascendant) weapons. Draws constant heat.' },
@@ -870,7 +882,7 @@ export const SYSTEMS = {
   gunrig:     { id: 'gunrig', name: 'Gun Mount Rig', icon: '\u{1F529}', heat: 0.8, desc: 'A crude clamp-and-cable cradle that lets an open-frame Ascendant chassis bolt on conventional guns.' },
 };
 export const DEFAULT_SYSTEMS = [];
-export const SYS_WEIGHT = { radarClose: 0.8, radarMid: 1.2, radarFar: 1.8, reader: 0.4, visualizer: 1.5, scrambler: 1.2, bypass: 1, actuators: 1.5, servos: 1.2, stabilizers: 1.5, targeting: 1, aether: 2, biograft: 2, gunrig: 1.5 };
+export const SYS_WEIGHT = { radarClose: 0.8, radarMid: 1.2, radarFar: 1.8, reader: 0.4, visualizer: 1.5, scrambler: 1.2, bypass: 1, shieldcircuit: 1.4, ejector: 1, actuators: 1.5, servos: 1.2, stabilizers: 1.5, targeting: 1, aether: 2, biograft: 2, gunrig: 1.5 };
 for (const id in SYSTEMS) MODELS.system.push({ id, name: SYSTEMS[id].name, weight: SYS_WEIGHT[id] || 1, stats: {} });
 
 // weapon -> group (1..4). Default: identical weapons share a group, in order of first appearance.

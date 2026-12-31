@@ -12,12 +12,15 @@ import { Batch, SwayBatch } from './batch.js';
 import { carve } from './carve.js';
 import { genFort, parseWave } from './fortress.js';
 import { makeDecor, ACCENT } from './decor.js';
+import { BayRig } from './powerfx.js';
 
-const HP = { glass: 30, grate: 60, console: 70, crate: 90, barrier: 140, vat: 60, barrel: 30, fueltank: 60, ammo: 50, charge: 45, sac: 35, gasbulb: 35, pod: 80, bone: 90 }; // destructible prop hit points
+const HP = { glass: 30, grate: 60, console: 70, crate: 90, barrier: 140, vat: 60, barrel: 30, fueltank: 60, ammo: 50, charge: 45, sac: 35, gasbulb: 35, pod: 80, bone: 90, rock: 170 }; // destructible prop hit points
 const BUCKET = 20;     // collision bucket size
 // obstruction classes
-const OPQ = 0, GLS = 1, GRT = 2, LOW = 3;
-const ATTEN = [0, 0, 0.65, 0.4]; // remaining damage multiplier after crossing one obstruction of each class
+const OPQ = 0, GLS = 1, GRT = 2, LOW = 3, VEIL = 4;   // VEIL: an open contraption, every shot through it has an even chance to be stopped
+// low things a mech can walk through and break: 1 = any mech, 2 = medium and heavy
+const SMASH = { charge: 1, sac: 1, gasbulb: 1, barrel: 1, console: 1, pod: 2, crate: 2, rock: 2 };
+const ATTEN = [0, 0, 0.65, 0.4, 1]; // remaining damage multiplier after crossing one obstruction of each class
 const PARTIAL_MAX = 32;
 
 const SPECS = {
@@ -760,6 +763,7 @@ function buildDungeon(scene, defId, seed, tryNo, strict) {
     const bayRingGeo = new THREE.RingGeometry(1.5, 2.1, 28); bayRingGeo.rotateX(-Math.PI / 2); geoms.push(bayRingGeo);
     const bayRingMat = new THREE.MeshBasicMaterial({ color: 0x80ffb0, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }); mats.push(bayRingMat);
     const bayRing = new THREE.Mesh(bayRingGeo, bayRingMat); bayRing.position.y = 0.4; bayRing.visible = false; grp.add(bayRing);
+    node.rig = new BayRig(node, grp, litMat, { mats, geoms });
     grp.position.set(x, 0, z); dyn.add(grp);
     node.mesh = grp; node._parts = [glow, glow2, lamp]; node._beacon = beacon; node._gauge = gaugeFill; node._gaugeMat = gaugeFillMat; node._bayRing = bayRing; node._bayRingMat = bayRingMat;
     repairNodes.push(node); return node;
@@ -786,8 +790,8 @@ function buildDungeon(scene, defId, seed, tryNo, strict) {
       for (const q of [-1, 1]) X.box(0, 0.5, 0, 8.4, 0.35, 0.5, [1, 1, 1], q * 0.785);
       partMesh(L, litMat, grp); padRingMat.vertexColors = true; partMesh(G, padRingMat, grp); const x = partMesh(X, padRingMat, grp); x.visible = false; lockBars.push(x);
     }
-    const ring = new THREE.Mesh(ringGeo, padRing2); ring.position.y = 0.14; grp.add(ring);
-    const disc = new THREE.Mesh(discGeo, padDiscMat); disc.position.y = 0.13; grp.add(disc);
+    const ring = new THREE.Mesh(ringGeo, padRing2); ring.position.y = 0.175; grp.add(ring);
+    const disc = new THREE.Mesh(discGeo, padDiscMat); disc.position.y = 0.16; grp.add(disc);
     for (let i = 0; i < 4; i++) { const a = new THREE.Mesh(unitBox, padRing2); const ang = i * Math.PI / 2; a.scale.set(0.3, 0.1, 1.0); a.position.set(Math.cos(ang) * 3.6, 0.08, Math.sin(ang) * 3.6); a.rotation.y = -ang; grp.add(a); }
     const beam = new THREE.Mesh(padBeaconGeo, padBeaconMat); grp.add(beam);
     grp.position.set(p.x, 0, p.z); dyn.add(grp); padMeshes.push(grp);
@@ -940,11 +944,11 @@ function buildDungeon(scene, defId, seed, tryNo, strict) {
     sight, plan, seen: (x, z) => sight.seen(x, z), revealAll() { sight.revealAll(); plan.hide(); for (const r of rooms) r.explored = true; for (const f of floors) f.explored = true; },
     def, rooms, floors, spawn, exitPads, lootNodes, repairNodes, fuelNodes, mechPort, placed, env: mission ? skin : null,
     fightsTotal: def.fights, fightsCleared: 0, bounds, doors, corridors,
-    walkable(x, z, m) { return clearAt(x, z) > (m || 0) && pointFree(x, z, m || 0); },   // on open ground, clear of walls, pits and props by m
+    roomFor, walkable(x, z, m) { return clearAt(x, z) > (m || 0) && pointFree(x, z, m || 0); },   // on open ground, clear of walls, pits and props by m
     hazards: decor.hazards, cond: mission && mission.cond ? mission.cond.id : null, arch: archId, faction: fac, loops: field.loops, pits: field.pits, clearance: clearAt, trample: breakSoft,
     // a point on this room's wall facing inward (things that burst through it)
     wallPoint(r, rnd = Math.random) { const W = r.wallPts; for (let i = 0; i < 12 && W && W.length; i++) { const p = W[Math.floor(rnd() * W.length)]; if (!p.inner && clearAt(p.x + p.nx * 9, p.z + p.nz * 9) > 3) return { x: p.x + p.nx * 5, z: p.z + p.nz * 5, yaw: Math.atan2(p.nx, p.nz) }; } return null; },
-    getRoomAt: roomAt, solids, CLS: { OPQ, GLS, GRT, LOW },
+    getRoomAt: roomAt, solids, CLS: { OPQ, GLS, GRT, LOW, VEIL },
 
     update(dt, playerPos, view = playerPos, eye) {
       time += dt; events.length = 0; sight.update(dt, playerPos.x, playerPos.z, view.x, view.z, eye);
@@ -1071,19 +1075,35 @@ function buildDungeon(scene, defId, seed, tryNo, strict) {
       node._beacon.visible = false;
     },
 
-    collide(pos, radius) {
+    // the first low thing a body is pushing into that feet can break, and breaking it (nothing goes off: it is ground into the floor)
+    bump(x, z, r) {
+      for (let ix = bx(x - r); ix <= bx(x + r); ix++) for (let iz = bz(z - r); iz <= bz(z + r); iz++) for (const s of buckets[iz * nbx + ix]) if (s.destructible && !s.dead && s.cls === LOW && SMASH[s.kind] && nearS(s, x, z, r)) return s;
+      return null;
+    },
+    touch(x, z, r) { for (let ix = bx(x - r); ix <= bx(x + r); ix++) for (let iz = bz(z - r); iz <= bz(z + r); iz++) for (const s of buckets[iz * nbx + ix]) if (!s.dead && !s.soft && nearS(s, x, z, r)) return s; return null; },   // what is being leaned on; null = the wall itself
+    padBeam(k) { padBeaconMat.opacity = 0.35 * k; },
+    hardness: (s) => SMASH[s.kind], crush(s) { s.blast = null; destroySolid(s); },
+    // Keep a whole hull off walls and props where there is room for it; in a tight gap it may squeeze down to its hard radius. Eased by `step` metres a frame. Returns the size it has here
+    hull(pos, radius, body, step) {
+      const R = Math.max(radius, Math.min(body, roomFor(pos.x, pos.z))); if (R <= radius + 0.02) return radius;
+      hp.x = pos.x; hp.z = pos.z; this.collide(hp, R, Math.max(radius, R - 0.45), radius); const dx = hp.x - pos.x, dz = hp.z - pos.z, l = Math.hypot(dx, dz); if (l > 1e-5) { const k = Math.min(1, step / l); pos.x += dx * k; pos.z += dz * k; }
+      return R;
+    },
+    // is (nx, nz), the way something was just pushed, away from a pit? A rim only stops feet: there is nothing there to crash into
+    pitEdge(x, z, r, nx, nz) { const d = pdf(x, z); if (d > r + 0.25 || d > sdf(x, z)) return false; const e = 0.6, gx = pdf(x + e, z) - pdf(x - e, z), gz = pdf(x, z + e) - pdf(x, z - e), l = Math.hypot(gx, gz) || 1; return (gx * nx + gz * nz) / l > 0.5; },
+    collide(pos, radius, propR = radius, pitR = radius) {   // pitR: how near a pit the middle may come; a hull can lean out over one
       for (let pass = 0; pass < 3; pass++) {
         for (let k = 0; k < 3; k++) {   // walls and pit edges: slide back along the slope of the distance field
-          const d = clearAt(pos.x, pos.z); if (d >= radius) break; const e = 0.6, F = pdf(pos.x, pos.z) < sdf(pos.x, pos.z) ? pdf : sdf;
+          const dw = sdf(pos.x, pos.z) - radius, dp = pdf(pos.x, pos.z) - pitR, d = Math.min(dw, dp); if (d >= 0) break; const e = 0.6, F = dp < dw ? pdf : sdf;
           let gx = F(pos.x + e, pos.z) - F(pos.x - e, pos.z), gz = F(pos.x, pos.z + e) - F(pos.x, pos.z - e); const l = Math.hypot(gx, gz); if (l < 1e-5) { gx = 1; gz = 0; } else { gx /= l; gz /= l; }
-          const p = Math.min(radius - d, 3); pos.x += gx * p; pos.z += gz * p;
+          const p = Math.min(-d, 3); pos.x += gx * p; pos.z += gz * p;
         }
         const x = pos.x, z = pos.z;
-        const ix0 = bx(x - radius), ix1 = bx(x + radius), iz0 = bz(z - radius), iz1 = bz(z + radius);
+        const ix0 = bx(x - propR), ix1 = bx(x + propR), iz0 = bz(z - propR), iz1 = bz(z + propR);
         let moved = false;
         for (let ix = ix0; ix <= ix1; ix++) for (let iz = iz0; iz <= iz1; iz++) {
           const b = buckets[iz * nbx + ix];
-          for (let k = 0; k < b.length; k++) { if (push(pos, radius, b[k])) moved = true; }
+          for (let k = 0; k < b.length; k++) { if (push(pos, propR, b[k])) moved = true; }
         }
         if (!moved) break;
       }
@@ -1118,10 +1138,11 @@ function buildDungeon(scene, defId, seed, tryNo, strict) {
           else if (np < PARTIAL_MAX) { partT[np] = t; partS[np] = s; np++; }
         }
       }
-      let mult = 1, pid = -1, pt = 2, fs = stopS, ft = stopS ? tStop : 2;
+      let mult = 1, pid = -1, pt = 2, fs = stopS, ft = stopS ? tStop : 2; out.veil = null;
       if (stopS) { out.mult = 0; out.x = x1 + (x2 - x1) * tStop; out.z = z1 + (z2 - z1) * tStop; } else { out.x = x2; out.z = z2; }
       for (let k = 0; k < np; k++) {
         if (partT[k] >= tStop) continue;
+        if (partS[k].cls === VEIL) { if (!out.veil) { out.veil = partS[k]; out.vx = x1 + (x2 - x1) * partT[k]; out.vz = z1 + (z2 - z1) * partT[k]; } continue; }
         mult *= ATTEN[partS[k].cls];
         if (partT[k] < pt) { pt = partT[k]; pid = partS[k].id; }
         if (partT[k] < ft) { ft = partT[k]; fs = partS[k]; }
@@ -1275,6 +1296,19 @@ function buildDungeon(scene, defId, seed, tryNo, strict) {
   function navInit() { navOn = true; for (let i = 0; i < navCost.length; i++) navCell(i); navReach(); }
   function navDirty(s) { if (!navOn) return; for (let x = s.x0 - 4; x <= s.x1 + 4; x += NS) for (let z = s.z0 - 4; z <= s.z1 + 4; z += NS) navCell(navAt(x, z)); navMaps.length = 0; navMain = null; }
   const navNear = (x, z) => { if (!navMain) navReach(); const c = navAt(x, z); if (navMain[c]) return c; let b = -1, bd = 1e9; const cx = c % NW, cz = (c / NW) | 0; for (let R = 3; R <= 21 && b < 0; R += 9) for (let i = -R; i <= R; i++) for (let j = -R; j <= R; j++) { const u = cx + i, v = cz + j; if (u < 0 || v < 0 || u >= NW || v >= NH || !navMain[v * NW + u]) continue; const d = i * i + j * j; if (d < bd) { bd = d; b = v * NW + u; } } return b; };
+  // ---- tight spots: how wide a body may be at each point (1 m grid). Every pinch between two walls, or a wall and a prop, lowers it around itself; a plain wall or an inside corner does not
+  const TW = Math.ceil(bounds.maxX - bounds.minX) + 1, TH = Math.ceil(bounds.maxZ - bounds.minZ) + 1, TMAX = 5, hp = { x: 0, z: 0 }; let tight = null;
+  function tightInit() {
+    const C = new Float32Array(TW * TH); for (let j = 0; j < TH; j++) for (let i = 0; i < TW; i++) { const x = bounds.minX + i, z = bounds.minZ + j, c = clearAt(x, z); C[j * TW + i] = c <= 0.5 ? c : propDist(x, z, Math.min(c, TMAX + 2)); }
+    tight = new Float32Array(TW * TH).fill(TMAX * TMAX);
+    for (let j = 2; j < TH - 2; j++) for (let i = 2; i < TW - 2; i++) {
+      const o = j * TW + i, c = C[o]; if (c < 1 || c >= TMAX) continue; let pinch = false;
+      for (const [u, v, l] of [[2, 0, 4], [0, 2, 4], [2, 2, 5.657], [2, -2, 5.657]]) { const n = v * TW + u, t = u * TW - v; if (C[o + n] < c - 0.45 * l / 4 && C[o - n] < c - 0.45 * l / 4 && Math.abs(C[o + t] - C[o - t]) / l < 0.62) { pinch = true; break; } }
+      if (!pinch) continue; const w = 0.88 * c * c;
+      for (let b = -7; b <= 7; b++) for (let a = -7; a <= 7; a++) { const x = i + a, z = j + b; if (x < 0 || z < 0 || x >= TW || z >= TH) continue; const q = w + 0.34 * (a * a + b * b), e = z * TW + x; if (q < tight[e]) tight[e] = q; }
+    }
+  }
+  function roomFor(x, z) { if (!tight) tightInit(); const u = Math.max(0, Math.min(TW - 1.001, x - bounds.minX)), v = Math.max(0, Math.min(TH - 1.001, z - bounds.minZ)), i = u | 0, j = v | 0, a = u - i, b = v - j, o = j * TW + i; return Math.sqrt((tight[o] * (1 - a) + tight[o + 1] * a) * (1 - b) + (tight[o + TW] * (1 - a) + tight[o + TW + 1] * a) * b); }
   const NB = [[1, 0, 10], [-1, 0, 10], [0, 1, 10], [0, -1, 10], [1, 1, 14], [1, -1, 14], [-1, 1, 14], [-1, -1, 14]];
   function navMap(goal) {
     let m = navMaps.find((q) => q.goal === goal); if (m) { m.used = ++navTick; return m; }

@@ -514,7 +514,7 @@ const HIVACTS = {
     if (at(e, S)) for (let i = 1; i < 5; i++) e.hideLine(i);
     const t = e.at - S; if (t < L) {
       const u = t * w, span = half * 2, a = u < span ? u : max(0, 2 * span - u), y = e.y0 + e.dir * a, sx = e.pos.x + sin(y) * 4.2, sz = e.pos.z + cos(y) * 4.2; e.yaw = K.turnToward(e.yaw, y, 3 * dt); let len = 32; const dg = ctx.dungeon;
-      if (dg && dg.shotBlock) { const o = dg.shotBlock(sx, sz, sx + sin(y) * 32, sz + cos(y) * 32, e._sb) || e._sb; if (o.mult <= 0.5) len = min(32, hypot(o.x - sx, o.z - sz)); }
+      if (dg && dg.shotBlock) { const o = dg.shotBlock(sx, sz, sx + sin(y) * 32, sz + cos(y) * 32, e._sb) || e._sb; if (o.mult <= 0.5) len = min(32, hypot(o.x - sx, o.z - sz)); len = K.veilClip(e, ctx, sx, sz, y, len); }
       e.showLine(0, y, len, 1.9, 0.7, e.def.glow, 4.2); const b = e.beam; b.visible = true; b.position.set(sin(y) * 4.2, 3.4, cos(y) * 4.2); b.rotation.y = y; const f = 0.8 + 0.25 * sin(e.t * 60); b.scale.set(f, f, len); e.k = 0.8; K.fx(ctx, 'flash', sx + sin(y) * len, sz + cos(y) * len, { y: 1.5, radius: 3, color: e.def.glow });
       if ((e.tk -= dt) <= 0) { if (K.lineHit(e, ctx, sx, sz, y, len, 1.5, 11, null, { melt: 1 })) e.tk = 0.4; else e.tk = 0; } if (ctx.shake) ctx.shake(0.06); return false; }
     tidy(e); return e.at > S + L + 0.8;
