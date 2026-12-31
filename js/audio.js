@@ -3,7 +3,7 @@
 // just one buffer with a gain and a pan. Mixer: effects + score (music.js) -> compressor -> volume. Loud blasts push the score down for a moment.
 import { SOUNDS, SR } from './synth.js';
 import { createMusic } from './music.js';
-import { SAMPLES } from './samples.js';
+import { SAMPLES, LOOPS } from './samples.js';
 
 let ctx = null, master = null, sfxBus = null, hall = null, duckBus = null, music = null, musicOn = false, userVol = 0.6, voices = 0;
 const raw = Object.create(null), bufs = Object.create(null), lastPlay = Object.create(null), lastVar = Object.create(null);
@@ -70,16 +70,16 @@ if (typeof window !== 'undefined') {
 }
 
 // ---- playing
-const GAP = { flame: 70, missile: 40, beam: 90, beamhot: 90, hit: 48, hitflesh: 48, hitshield: 60, hitstrong: 110, eshot: 45, eplasma: 60, crumble: 70, boomS: 45, boomM: 60, boomL: 120, pickup: 55, step: 90, stomp: 90, stompL: 90, hurt: 80, rivet: 45, weld: 260, servo: 180, scrape: 200, slam: 120, crash: 90 }, DUCK = { slam: 0.8, clamp: 0.75, powerdown: 0.6, powerup: 0.7, boomL: 0.45, death: 0.3, ultimate: 0.4, boomM: 0.72, rail: 0.75, ppc: 0.78, launch: 0.7, hcannon: 0.8, storm: 0.78 };
+const GAP = { flame: 70, missile: 40, beam: 90, beamhot: 90, acid: 62, arc: 62, mgun: 50, hit: 48, hitflesh: 48, hitshield: 60, hitstrong: 110, eshot: 45, eplasma: 60, crumble: 70, boomS: 45, boomM: 60, boomL: 120, pickup: 55, step: 90, stomp: 90, stompL: 90, hurt: 80, rivet: 45, weld: 260, storm: 90, land: 120, servo: 180, scrape: 200, slam: 120, crash: 90 }, DUCK = { slam: 0.8, land: 0.85, clamp: 0.75, powerdown: 0.6, powerup: 0.7, boomL: 0.45, death: 0.3, ultimate: 0.4, boomM: 0.72, rail: 0.75, ppc: 0.78, launch: 0.7, hcannon: 0.8, storm: 0.78 };
 const FLAT = new Set(['beam', 'beamhot', 'ui', 'loot', 'heal', 'ready', 'lowhp', 'extract', 'overheat', 'ultimate', 'reload', 'shield', 'powerdown', 'powerup', 'liftoff', 'flyin']);
-const WET = { ui: 0, pickup: 0.1, beam: 0.12, beamhot: 0.12, flame: 0.12, step: 0.1, stomp: 0.14, stompL: 0.16, mgun: 0.16, autocannon: 0.18, eshot: 0.16, hit: 0.16, scrape: 0.18, boomM: 0.45, boomL: 0.5, slam: 0.4, crash: 0.38, clamp: 0.45, hcannon: 0.45, rail: 0.45, ppc: 0.42, storm: 0.42, scatter: 0.38, launch: 0.4, maul: 0.4 };   // how much of each goes into the hall   // these keep their exact pitch
+const WET = { ui: 0, pickup: 0.1, beam: 0.12, beamhot: 0.12, flame: 0.12, step: 0.1, stomp: 0.14, stompL: 0.16, mgun: 0.16, autocannon: 0.18, eshot: 0.16, hit: 0.16, scrape: 0.18, boomM: 0.45, boomL: 0.5, slam: 0.4, crash: 0.38, clamp: 0.45, hcannon: 0.45, rail: 0.45, ppc: 0.42, storm: 0.42, land: 0.4, scatter: 0.38, launch: 0.4, maul: 0.4 };   // how much of each goes into the hall   // these keep their exact pitch
 function duck(to) { const t = ctx.currentTime, g = duckBus.gain; if (g.value < to) return; g.cancelScheduledValues(t); g.setTargetAtTime(to, t, 0.015); g.setTargetAtTime(1, t + 0.16, 0.32); }
 // sustained work (welding, scraping) is asked for again and again: a take loops once and is kept alive, instead of piling copies on top of each other
 const HOLD = { weld: 0.42, scrape: 0.4 }, held = Object.create(null);
 function hold(name, vol, pan, f) {
   const t = ctx.currentTime; let h = held[name];
   if (!h) {
-    const s = ctx.createBufferSource(), g = ctx.createGain(), p = ctx.createStereoPanner ? ctx.createStereoPanner() : null, end = p || g, send = ctx.createGain(); s.buffer = f.b; s.loop = true; s.loopStart = f.at; s.loopEnd = Math.max(f.at + 0.1, f.b.duration - 0.15);
+    const s = ctx.createBufferSource(), g = ctx.createGain(), p = ctx.createStereoPanner ? ctx.createStereoPanner() : null, end = p || g, send = ctx.createGain(); s.buffer = f.b; s.loop = true; s.loopStart = f.at; s.loopEnd = f.at + LOOPS[name];
     g.gain.value = 0; s.connect(g); if (p) g.connect(p); end.connect(sfxBus); send.gain.value = WET[name] === undefined ? 0.28 : WET[name]; end.connect(send); send.connect(hall); h = held[name] = { s, g, p }; voices++; s.onended = () => { voices--; end.disconnect(); send.disconnect(); }; s.start(0, f.at);
   }
   h.g.gain.cancelScheduledValues(t); h.g.gain.setTargetAtTime(vol, t, 0.02); h.g.gain.setTargetAtTime(0, t + HOLD[name], 0.05); if (h.p) h.p.pan.setTargetAtTime(pan, t, 0.05);
@@ -88,7 +88,7 @@ function hold(name, vol, pan, f) {
 function fire(name, vol, pan, rate = 1) {
   const now = performance.now(); if (now - (lastPlay[name] || 0) < (GAP[name] || 26)) return; if (voices > 34 || (voices > 22 && vol < 0.3)) return;
   const T = takes[name], M = T && SAMPLES[name], n = M ? M.length : SOUNDS[name][0]; let v = (Math.random() * n) | 0; if (n > 1 && v === lastVar[name]) v = (v + 1) % n; const f = M && M[v] && T[v], b = f ? f.b : buffer(name, M ? 0 : v) || buffer(name, 0); if (!b) return;
-  if (f && HOLD[name]) { lastPlay[name] = now; hold(name, vol, pan, f); return; }
+  if (f && HOLD[name] && LOOPS[name]) { lastPlay[name] = now; hold(name, vol, pan, f); return; }
   lastPlay[name] = now; lastVar[name] = v; const s = ctx.createBufferSource(), g = ctx.createGain(), flat = FLAT.has(name); s.buffer = b; s.playbackRate.value = (flat ? 1 : 0.955 + Math.random() * 0.09) * rate; g.gain.value = vol * (flat ? 1 : 0.9 + Math.random() * 0.2);
   s.connect(g); let end = g; if (pan && ctx.createStereoPanner) { end = ctx.createStereoPanner(); end.pan.value = pan; g.connect(end); } end.connect(sfxBus);
   const w = WET[name] === undefined ? 0.28 : WET[name]; let send = null; if (w && voices < 22) { send = ctx.createGain(); send.gain.value = w; end.connect(send); send.connect(hall); }

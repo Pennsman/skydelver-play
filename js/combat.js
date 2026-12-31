@@ -49,9 +49,9 @@ export const WEAPONS = {
   // ---- Bioid growths. lob = shell lands on the aimed point; linger = damaging pool left where it lands.
   claws:      { shake: 0.06, id: 'claws', name: 'Rending Claws', dmg: 20, rate: 3.2, range: 4.5, heat: 0.8, speed: 1, kind: 'melee', melee: { knock: 3, stun: 0 }, color: 0xffb090, size: 1, spread: 0, count: 1, hitR: 0.5, sfx: 'claw', muzzleZ: 1.6 },
   maul:       { shake: 0.45, id: 'maul', name: 'Bone Maul', dmg: 75, rate: 0.75, range: 5.5, heat: 5, speed: 1, kind: 'melee', melee: { knock: 12, stun: 0.3 }, color: 0xe8dcc0, size: 1.6, spread: 0, count: 1, hitR: 0.5, sfx: 'maul', muzzleZ: 1.8 },
-  sporepod:   { shake: 0.1, id: 'sporepod', name: 'Spore Pod', dmg: 11, rate: 2.2, range: 52, heat: 4.2, speed: 18, kind: 'shell', lob: true, color: 0x9acd32, size: 1, spread: 0.05, count: 1, aoe: 3.6, hitR: 0.8, linger: { r: 3.2, dps: 5, life: 4, color: 0x9acd32, slow: true }, sfx: 'spore', muzzleZ: 1.3, minChance: 0.2, accK: 0.5, burst: [0.4, 0.7] },
+  sporepod:   { shake: 0.1, id: 'sporepod', name: 'Spore Pod', dmg: 11, rate: 2.2, range: 52, heat: 2, speed: 18, kind: 'shell', lob: true, color: 0x9acd32, size: 1, spread: 0.05, count: 1, aoe: 3.6, hitR: 0.8, linger: { r: 3.2, dps: 5, life: 4, color: 0x9acd32, slow: true }, sfx: 'spore', muzzleZ: 1.3, minChance: 0.2, accK: 0.5, burst: [0.4, 0.7] },
   bonespur:   { shake: 0.05, id: 'bonespur', name: 'Bone Spur', dmg: 3, rate: 3.6, range: 38, heat: 2.2, ammo: 36, reloadT: 7, speed: 70, kind: 'bullet', color: 0xe8dcc0, size: 1.2, spread: 0.12, count: 4, pierce: 1, hitR: 0.45, sfx: 'bone', muzzleZ: 2.0, minChance: 0.25, accK: 0.6, burst: [0.4, 0.7] },
-  acidspitter:{ id: 'acidspitter', name: 'Acid Spitter', dmg: 1.8, rate: 14, range: 42, heat: 1.1, speed: 40, kind: 'plasma', color: 0xb4ff3c, size: 0.8, spread: 0.06, count: 1, hitR: 0.5, melt: 1.5, linger: { r: 1.9, dps: 1, life: 3, color: 0xb4ff3c, slow: false }, sfx: 'acid', muzzleZ: 1.7, minChance: 0.25, accK: 0.9, burst: [0.5, 0.9] },
+  acidspitter:{ id: 'acidspitter', name: 'Acid Spitter', dmg: 1.8, rate: 14, range: 42, heat: 0.5, speed: 40, kind: 'plasma', color: 0xb4ff3c, size: 0.8, spread: 0.06, count: 1, hitR: 0.5, melt: 1.5, linger: { r: 1.9, dps: 1, life: 3, color: 0xb4ff3c, slow: false }, sfx: 'acid', muzzleZ: 1.7, minChance: 0.25, accK: 0.9, burst: [0.5, 0.9] },
 };
 const ALLY_K = 0.5;   // allies carry stock guns at half damage, fire rate and range
 // DMG_TYPES in data.js. shock: SHOCK_MULT damage to shields. melt: ignores MELT_PASS of armor and wears it down (share of its damage). Neither = raw: no bonus. Nothing is weak.
@@ -944,7 +944,7 @@ export class Combat {
       if (s.t <= 0) {
         this.column(s.x + (this.rng() - 0.5) * s.r * 0.3, s.z + (this.rng() - 0.5) * s.r * 0.3, s.r * (0.45 + this.rng() * 0.3), 0.45, s.c1); this.column(s.x, s.z, s.r * (0.15 + this.rng() * 0.2), 0.35, s.c2); this.explosionFx(s.x, s.z, s.r, s.c1);
         this.motes(s.x, s.z, s.r * 1.3, 12, s.c1, 6); for (let b = 0; b < 3; b++) { const ba = this.rng() * TAU, bl = s.r * (0.7 + this.rng() * 0.8); this._bolt(s.x + Math.cos(ba) * bl, 0.8, s.z + Math.sin(ba) * bl, s.x, 1, s.z, s.c1); }
-        this.aoe(s.x, s.z, s.r, s.dmg, 'player', p, null, s.el); this.shakeAmt = Math.max(this.shakeAmt, 0.25 + s.r * 0.08); sfx('explode', 0.5); this.strikes.splice(i, 1);
+        this.aoe(s.x, s.z, s.r, s.dmg, 'player', p, null, s.el); this.shakeAmt = Math.max(this.shakeAmt, 0.25 + s.r * 0.08); if (s.el && s.el.id === 'tempest') sfxAt('storm', 0.9, s.x, s.z); else sfx('explode', 0.5); this.strikes.splice(i, 1);
       }
     }
     if (this.nova) {
@@ -1371,7 +1371,7 @@ export class Combat {
     this.aoe(x, z, def.radius, def.dmg * (m.chassis.meleeMult || 1) * (isP ? this.mods.dmgMult : 0.6), 'player', m);
     if (near && near.some(e => !e.alive || e.hp <= 0)) { const U = m.ab.utility; if (U.on) U.free = true; else U.lockT = Math.min(U.lockT, 0.2); if (isP) sfx('ready', 0.7); }
     if (def.fire) this._pool(x, z, { r: def.radius * 0.8, dps: 22 * (isP ? this.mods.dmgMult : 0.6), life: 3.5, color: 0xff7a28, slow: false, fire: true, melt: 0.5 });
-    this.ring(x, z, 1, def.radius * 1.3, 0.4, 0xffb090, 0.8); this.smoke(x, 0.6, z, 6, 3, 1.4, 0x8a7a68, 1, 0.45); this.shakeAmt = Math.max(this.shakeAmt, isP ? 0.6 : 0.2); sfxAt('maul', 1, x, z);
+    this.ring(x, z, 1, def.radius * 1.3, 0.4, 0xffb090, 0.8); this.smoke(x, 0.6, z, 6, 3, 1.4, 0x8a7a68, 1, 0.45); this.shakeAmt = Math.max(this.shakeAmt, isP ? 0.6 : 0.2); sfxAt('land', 1.1, x, z);
   }
 
   // ------------------------------------------------------------------ allies
