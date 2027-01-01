@@ -1,9 +1,11 @@
 // Skydelver UI: HUD, minimap, menus, results. DOM lives in index.html (HUD) and is built here (menu/result).
-import { DMG_TYPES, dmgType, CHASSIS, SIZE_NAME, rosterOf, DUNGEONS, RARITY, COMP_TYPES, COMP_ORDER, computeStats, enabledItems, enabledOn, statLines, SYSTEMS, defaultGroups, DEFAULT_SYSTEMS,
+import { DMG_TYPES, dmgType, CHASSIS, SIZE_NAME, rosterOf, DUNGEONS, RARITY, COMP_TYPES, COMP_ORDER, computeStats, weightOn, enabledItems, enabledOn, statLines, SYSTEMS, defaultGroups, DEFAULT_SYSTEMS,
   WEAPON_NAMES, WEAPON_CLASS, CLASS_LABEL, weaponItems, mountReason, sanitizeWeapons, sysIdsOf, syncGroups, SUPER_NAMES, isSuper, weaponLoc, superItem, chassisFor, mechOf, mechRarity } from './data.js';
 import { sfx, unlockAudio } from './audio.js';
 import { icon, hasIcon, glyph } from './icons.js';
 import { WEAPONS, ABILITIES, missileUses } from './combat.js';
+import { abilInfo, abilHtml } from './abiltext.js';
+import { treeMods } from './skilltree.js';
 import { renderLibrary } from './library.js';
 import { renderMap, renderCampaignResult, renderService, abortCard, mechTag } from './starmap.js';
 import { renderShuttle, diffPick } from './shuttleui.js';
@@ -395,9 +397,10 @@ export class UI {
   _tabMech(sc) {
     const S = this.state, ids = Object.keys(CHASSIS).filter(id => !S.profile.owned || S.profile.owned.includes(id));
     const mech = (id) => mechOf(S.profile, id);
-    this._mechStage(sc, ids, S.chassis, computeStats(S.chassis, enabledItems(S.profile, S.chassis), undefined, undefined, mech(S.chassis)).mods, mech, (id) => { S.chassis = id; this._renderMenu(); });
+    this._mechStage(sc, ids, S.chassis, computeStats(S.chassis, enabledItems(S.profile, S.chassis), weaponItems(S.profile, S.chassis), superItem(S.profile, S.chassis), mech(S.chassis)), mech, (id) => { S.chassis = id; this._renderMenu(); });
   }
-  _mechStage(sc, ids, cur, mods, mechFor, pick) {
+  _mechStage(sc, ids, cur, stats, mechFor, pick) {
+    const mods = stats.mods;
     const rar = (id) => RARITY[mechRarity(id, mechFor(id))];
     const rail = document.createElement('div'); rail.className = 'chips scroll';
     for (const g of rosterOf(ids)) { if (ids.length > 3) { const h = document.createElement('div'); h.className = 'cgrp'; h.textContent = g.label; rail.appendChild(h); } for (const id of g.ids) {
@@ -406,10 +409,10 @@ export class UI {
     } }
     const c = chassisFor(cur, mechFor(cur)), d = document.createElement('div'); d.className = 'mdetail'; d.style.setProperty('--c', hex(c.accent));
     const st = (ic, lab, val, frac) => `<div class="sbar">${icon(ic)}<span>${lab}</span><i><u style="width:${Math.round(Math.min(1, frac) * 100)}%"></u></i><b>${val}</b></div>`;
-    const kit = [...c.weapons.map(w => [w, WEAPON_NAMES[w] || w]), ...[c.utility, c.ultimate].filter(Boolean).map(a => [a, ABIL[a] || SUPER_NAMES[a] || a, a === c.ultimate])];
+    const kit = (stats.weapons || []).filter(Boolean).map(w => [w.id, WEAPON_NAMES[w.id] || w.id]), abil = [c.utility, stats.superId].map(a => abilHtml(abilInfo(a, cur, mechFor(cur), stats), icon)).join('');
     d.innerHTML = `<h2>${esc(c.name)}</h2><div class="role"><span class="rtag" style="--c:${rar(cur).color}">${rar(cur).name}</span>${SIZE_NAME[c.size]} \u00B7 ${esc(c.role)}</div><p>${esc(c.blurb)}</p>
-      <div class="sbars">${st('hull', 'HULL', Math.round(c.hp * mods.hpMult), c.hp * mods.hpMult / 1600)}${st('speed', 'SPEED', (c.speed * mods.speedMult).toFixed(1), c.speed * mods.speedMult / 13.5)}${st('heat', 'HEAT', Math.round(c.heatCap * mods.heatCapMult), c.heatCap * mods.heatCapMult / 320)}${st('cooling', 'COOL', Math.round(c.cool * mods.coolMult), c.cool * mods.coolMult / 26)}</div>
-      <div class="kit">${kit.map(([i, n, u]) => `<div class="k${u ? ' u' : ''}">${icon(i)}<span>${esc(n)}</span></div>`).join('')}</div>`;
+      <div class="abis">${abil}</div><div class="sbars">${st('hull', 'HULL', Math.round(c.hp * mods.hpMult), c.hp * mods.hpMult / 1600)}${st('speed', 'SPEED', (c.speed * mods.speedMult).toFixed(1), c.speed * mods.speedMult / 13.5)}${st('heat', 'HEAT', Math.round(c.heatCap * mods.heatCapMult), c.heatCap * mods.heatCapMult / 320)}${st('cooling', 'COOL', Math.round(c.cool * mods.coolMult), c.cool * mods.coolMult / 26)}</div>
+      <div class="kit">${kit.map(([i, n]) => `<div class="k">${icon(i)}<span>${esc(n)}</span></div>`).join('')}</div>`;
     sc.append(rail, d);
   }
 
@@ -471,7 +474,7 @@ export class UI {
     if (!S.choices.includes(S.pick)) S.pick = S.choices[0];
     const top = document.createElement('div'); top.className = 'topRow'; top.innerHTML = '<div class="head"><b>CHOOSE YOUR MECH</b></div>'; M.appendChild(top);
     const st = document.createElement('div'); st.className = 'mstage'; M.appendChild(st);
-    this._mechStage(st, S.choices, S.pick, computeStats(S.pick, []).mods, () => null, (id) => { S.pick = id; this._renderMenu(); });
+    this._mechStage(st, S.choices, S.pick, computeStats(S.pick), () => null, (id) => { S.pick = id; this._renderMenu(); });
     const foot = document.createElement('div'); foot.className = 'foot';
     const back = document.createElement('div'); back.className = 'btn back'; back.textContent = 'BACK'; this._on(back, () => { S.screen = 'mode'; this._renderMenu(); });
     const sum = diffPick(this);
@@ -546,11 +549,13 @@ export class UI {
   }
 
   _lvl(it) { return it.lvl ? ` <b class="lvl">+${it.lvl}</b>` : ''; }
+  // an item's weight on the mech being looked at: some skill webs make a kind of gear lighter
+  _wt(it) { const S = this.state, w = S.profile && CHASSIS[S.chassis] ? weightOn(treeMods(S.chassis, mechOf(S.profile, S.chassis)), it) : it.weight; return w < it.weight - 0.04 ? `<em class="lt">${Math.round(w * 10) / 10}t</em>` : it.weight + 't'; }
   _itemHtml(it, compact) {
     const r = RARITY[it.rarity] || RARITY[0], ct = COMP_TYPES[it.type];
     const sp = it.special ? `<div class="sp" style="color:${r.color}">\u2605 ${esc(it.special.name)}<small>${esc(it.special.desc)}</small></div>` : '';
     const kind = it.type === 'weapon' ? `<span style="color:${CLASS_COL[it.wclass] || '#ccc'}">${CLASS_LABEL[it.wclass] || ''}</span> ${isSuper(it) ? '<span class="stag">SUPER</span> ' : ''}${esc((SUPER_NAMES[it.base] || WEAPON_NAMES[it.base] || 'Weapon').toUpperCase())}` : esc((ct ? ct.name : it.type).toUpperCase());
-    return `<div class="nm" style="color:${r.color}">${it.type === 'weapon' || it.type === 'system' ? icon(it.base) : compIcon(it.type)} ${esc(it.name)}${this._lvl(it)}</div><div class="sub">${r.name.toUpperCase()} ${kind} \u00B7 ${it.weight}t${compact ? '' : ' \u00B7 \u2699' + (it.value | 0)}</div><div class="mt">${statLines(it.stats, it.base).join('  ')}</div>${it.type === 'system' && SYSTEMS[it.base] ? `<div class="sub">${esc(SYSTEMS[it.base].desc)}</div>` : ''}${sp}`;
+    return `<div class="nm" style="color:${r.color}">${it.type === 'weapon' || it.type === 'system' ? icon(it.base) : compIcon(it.type)} ${esc(it.name)}${this._lvl(it)}</div><div class="sub">${r.name.toUpperCase()} ${kind} \u00B7 ${this._wt(it)}${compact ? '' : ' \u00B7 \u2699' + (it.value | 0)}</div><div class="mt">${statLines(it.stats, it.base).join('  ')}</div>${it.type === 'system' && SYSTEMS[it.base] ? `<div class="sub">${esc(SYSTEMS[it.base].desc)}</div>` : ''}${sp}`;
   }
 
   // LOADOUT: stat box, heat panel, weapon groups, then one collapsible dropdown per component type (enable one or more owned parts)
@@ -725,7 +730,7 @@ export class UI {
         }
       }
     }
-    out.push(row('Weight', it.weight + 't'), row('Rarity', `<span style="color:${r.color}">${r.name}</span>`), row('Value', '\u2699' + (it.value | 0)));
+    out.push(row('Weight', this._wt(it)), row('Rarity', `<span style="color:${r.color}">${r.name}</span>`), row('Value', '\u2699' + (it.value | 0)));
     if (it.special) out.push(`<div class="ir sp" style="color:${r.color}">\u2605 ${esc(it.special.name)}<small>${esc(it.special.desc)}</small></div>`);
     return out.join('');
   }
@@ -748,7 +753,7 @@ export class UI {
       const on = lo.includes(it.id), elsewhere = on ? null : enabledOn(p, it.id), r = RARITY[it.rarity] || RARITY[0], def = SYSTEMS[it.base] || {};
       const row = document.createElement('div'); row.className = 'crow' + (on ? ' on' : '') + (S.sel === it.id ? ' sel' : ''); row.style.borderLeftColor = r.color;
       const body = document.createElement('div'); body.className = 'cb';
-      body.innerHTML = this._dot(it) + `<div class="nm" style="color:${r.color}">${icon(it.base)} ${esc(it.name)}${this._lvl(it)}</div><div class="sub">${r.name.toUpperCase()} DEVICE \u00B7 ${it.weight}t \u00B7 heat +${((def.heat || 0) * (1 + ((it.stats || {}).sysHeat || 0))).toFixed(1)}/s</div><div class="mt">${statLines(it.stats, it.base).join('  ')}</div><div class="sub">${esc(def.desc || '')}</div>` + (elsewhere ? `<div class="sub">enabled on ${esc(CHASSIS[elsewhere] ? CHASSIS[elsewhere].name : elsewhere)} \u2014 enabling here moves it</div>` : '');
+      body.innerHTML = this._dot(it) + `<div class="nm" style="color:${r.color}">${icon(it.base)} ${esc(it.name)}${this._lvl(it)}</div><div class="sub">${r.name.toUpperCase()} DEVICE \u00B7 ${this._wt(it)} \u00B7 heat +${((def.heat || 0) * (1 + ((it.stats || {}).sysHeat || 0))).toFixed(1)}/s</div><div class="mt">${statLines(it.stats, it.base).join('  ')}</div><div class="sub">${esc(def.desc || '')}</div>` + (elsewhere ? `<div class="sub">enabled on ${esc(CHASSIS[elsewhere] ? CHASSIS[elsewhere].name : elsewhere)} \u2014 enabling here moves it</div>` : '');
       const tg = document.createElement('div'); tg.className = 'tgl' + (on ? ' on' : ''); tg.textContent = on ? 'ON' : 'OFF';
       this._on(tg, () => { this._seen(it); const res = this.h.onToggle && this.h.onToggle(cid, it.id); if (res && !res.ok) S.note = res.reason; this._renderMenu(); });
       row.append(body, tg);

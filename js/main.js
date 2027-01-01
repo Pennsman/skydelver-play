@@ -156,8 +156,8 @@ const handlers = {
     const own = JSON.parse(JSON.stringify(it)); own.isNew = true; it.sold = true; profile.stash.push(own); save(); return { ok: true };
   },
   onUpgradeMech: (cid, id) => {
-    if (!profile.camp || !services(profile.camp).garage || !profile.owned.includes(cid) || !treeOf(cid).by[id]) return { ok: false, reason: 'No garage here' };
-    const m = profile.mechs[cid] || (profile.mechs[cid] = { rarity: mechRarity(cid) }), way = pathTo(cid, fixMech(m), id);
+    if (!profile.camp || !services(profile.camp).garage || !profile.owned.includes(cid) || !treeOf(cid, mechRarity(cid, mechOf(profile, cid))).by[id]) return { ok: false, reason: 'No garage here' };
+    const m = profile.mechs[cid] || (profile.mechs[cid] = { rarity: mechRarity(cid) }), way = pathTo(cid, fixMech(m, cid), id);
     if (!way.length) return { ok: false, reason: 'Unlocked already' }; if (!pay(pathCost(cid, m, way))) return NO_SCRAP;
     for (const n of way) takeNode(cid, m, n); save(); return { ok: true };
   },
@@ -173,7 +173,7 @@ const handlers = {
   onRogueContinue: () => { try { const p = JSON.parse(localStorage.getItem(ROGUE_KEY) || 'null'); if (p && p.rogue) {
     if (!p.camp || !(p.camp.v >= 1)) p.camp = newCampaign();   // runs saved before the star map keep their mechs and gear
     if (!p.camp.hv) { p.camp.hv = 1; p.camp.diff = p.camp.diff || 1; const L = cargo(meta, p); p.camp.extra = Math.max(0, Math.ceil(L.over + 15)); }   // begun before the hold had a limit: it keeps what it has, with room to spare
-    if (!p.mechs) p.mechs = {}; for (const c of p.owned) if (!p.mechs[c]) p.mechs[c] = { rarity: MECH_BASE_RARITY[c] || 0 }; for (const c in p.mechs) fixMech(p.mechs[c]);   // four plain garage tracks became free picks in the skill web
+    if (!p.mechs) p.mechs = {}; for (const c of p.owned) if (!p.mechs[c]) p.mechs[c] = { rarity: MECH_BASE_RARITY[c] || 0 }; for (const c in p.mechs) fixMech(p.mechs[c], c);   // four plain garage tracks became free picks in the skill web
     fixPlates(p.stash); for (const k in p.camp.stock || {}) fixPlates(p.camp.stock[k]);
     delete p.openDungeons; rogue = { dead: false }; profile = p; save(); return p; } } catch (e) {} return null; },
   onArmory: () => { rogue = null; profile = armory; return profile; },
@@ -259,7 +259,7 @@ function startRun(chassisId, dungeonId, mission, squad = []) {
     cid: chassisId, team: [chassisId, ...squad], fallen: [], schem: 0, mission: mission || null, pool: mission ? Math.max(0, mission.mechs - (dungeon.placed | 0)) : Infinity, down: 0, mechsLeft: mission && mission.roster ? mission.roster.reduce((a, b) => a + b, 0) : 0, fuel: 0, mech: null, port: null, padT: 0 };
   if (mission && dungeon.mechPort) {   // the dormant mech waiting in the port
     const offer = rollMech(profile, mission.act, makeRng((mission.seed ^ 0x51ed) >>> 0), c => fits(meta, c), rarCap(meta)), mp = dungeon.mechPort;
-    if (offer) { offer.sk = growTree(offer.cid, headStart(mission.act, offer.rarity, Math.max(0, ...profile.owned.map(c => taken(c, mechOf(profile, c)).length))), makeRng((mission.seed ^ 0x7a11) >>> 0)); run.port = { offer, model: null }; try { const m = run.port.model = Mechs.buildPortMech(offer.cid, chassisFor(offer.cid, { rarity: offer.rarity })); m.root.position.set(mp.x, m.root.position.y, mp.z); m.root.rotation.y = mp.yaw || 0; scene.add(m.root); } catch (e) { console.warn('port mech', e); } }
+    if (offer) { offer.sk = growTree(offer.cid, headStart(mission.act, offer.rarity, Math.max(0, ...profile.owned.map(c => taken(c, mechOf(profile, c)).length))), makeRng((mission.seed ^ 0x7a11) >>> 0), offer.rarity); run.port = { offer, model: null }; try { const m = run.port.model = Mechs.buildPortMech(offer.cid, chassisFor(offer.cid, { rarity: offer.rarity })); m.root.position.set(mp.x, m.root.position.y, mp.z); m.root.rotation.y = mp.yaw || 0; scene.add(m.root); } catch (e) { console.warn('port mech', e); } }
   }
   camera.position.set(dungeon.spawn.x, 26, dungeon.spawn.z + 16);
   state = 'run'; combat.setViewportHeight(viewH); post.hurt = 0; post.heat = 0; ui.wipe();

@@ -1,6 +1,6 @@
 // Shared static data + helpers for Skydelver. All modules import from here.
 // World axes: X right, Z toward camera (screen-down), Y up. yaw: forward = (sin(yaw), cos(yaw)) on (x,z).
-import { treeMods, weaponMod } from './skilltree.js';
+import { treeMods, weaponMod, gearLight } from './skilltree.js';
 
 export function makeRng(seed = 1) {
   let s = (seed >>> 0) || 1;
@@ -332,7 +332,7 @@ export const CHASSIS = {
 // How much each mech sees, in degrees around where it faces; the rest is a blind spot. front: also blind over this many degrees dead ahead (eyes on the sides).
 const VIEW = { hornet: 180, kestrel: 270, brand: 155, anvil: 180, bulwark: 155, bastion: 155, mender: 155, jackal: 180, talon: 180, wraith: 120, nova: 155, cinder: 155, oracle: 360, veil: 210, wisp: 210, tempest: 210, matriarch: 240, gorehorn: 210, behemoth: 210, harrow: 210, vitriol: 100, skitter: 330 };
 for (const id in VIEW) CHASSIS[id].view = VIEW[id];
-CHASSIS.skitter.viewFront = 30;
+CHASSIS.skitter.viewFront = 20;   // its guns and claws cannot reach into that gap either (combat.js _fireWeapons)
 // Hardpoints on each body. `weapons` above only fills the first few; the rest start empty and grow or bolt on a visible mount when used.
 const SLOTS = { hornet: 4, kestrel: 4, brand: 4, anvil: 5, bulwark: 5, bastion: 6, mender: 4, jackal: 4, talon: 5, wraith: 4, tempest: 4, veil: 4, nova: 5, wisp: 2, cinder: 4, oracle: 5, skitter: 4, harrow: 5, vitriol: 5, behemoth: 5, gorehorn: 5, matriarch: 6 };
 for (const id in SLOTS) CHASSIS[id].slots = SLOTS[id];
@@ -613,6 +613,9 @@ export function upgradeGear(it) {
   return true;
 }
 
+// what an item weighs on a mech: some skill webs make a kind of gear lighter. T = that mech's treeMods
+export const weightOn = (T, it) => (it.weight || 0) * (isSuper(it) ? 1 : gearLight(T, it.type, it.base));
+
 // Weight model: speed falls 30% as load goes 0 -> max. Past max, speed AND turn drop by (overload% x2): 1.5x max = immobile.
 // items = array of ENABLED components (undefined -> the chassis' starter defaults, used for allies). Respects per-type max,
 // ch.noPlating (plating ignored) and ch.innateShield {max,regen,heat} (added to component shields).
@@ -627,15 +630,15 @@ export function computeStats(chassisId, items, wItems, sItem, mech) {
     if ((cnt[it.type] = (cnt[it.type] || 0) + 1) > COMP_TYPES[it.type].max) continue;
     used.push(it);
   }
+  const mods = computeMods(used), T = treeMods(chassisId, mech);
   const sh = { max: 0, regen: 0, heat: 0, wait: SHIELD_WAIT }, sp = {}; const armor = { front: ch.armor, side: ch.armor, rear: ch.armor }; let coolAdd = 0, cw = 0;
   for (const it of used) {
-    const s = it.stats || {}; cw += it.weight || 0;
+    const s = it.stats || {}; cw += weightOn(T, it);
     const all = s.armor || 0; armor.front += all + (s.armorFront || 0); armor.side += all + (s.armorSide || 0); armor.rear += all + (s.armorRear || 0);
     coolAdd += s.cool || 0; sh.max += s.shieldMax || 0; sh.regen += s.shieldRegen || 0; sh.heat += s.shieldHeat || 0;
     if (it.special && it.special.id) sp[it.special.id] = Math.max(sp[it.special.id] || 0, it.special.v || 1);
   }
   const inn = ch.innateShield; if (inn) { sh.max += inn.max || 0; sh.regen += inn.regen || 0; sh.heat += inn.heat || 0; }
-  const mods = computeMods(used), T = treeMods(chassisId, mech);
   if (T) {   // skill web: multiplies what the mech and its gear come to together
     const f = (k) => 1 + (T[k] || 0); mods.hpMult *= f('hp'); mods.heatCapMult *= f('ht'); mods.coolMult *= f('co'); mods.speedMult *= f('sp'); mods.dmgMult *= f('dm'); mods.rangeMult *= f('rg'); mods.cdrMult *= f('cd'); mods.missileAdd += T.msl || 0;
     armor.front *= f('ar') * f('arF'); armor.side *= f('ar'); armor.rear *= f('ar') * f('arR'); for (const k in armor) armor[k] = Math.round(armor[k] * 10) / 10;
@@ -645,8 +648,8 @@ export function computeStats(chassisId, items, wItems, sItem, mech) {
   sh.claim = Math.min(ch.heatCap * mods.heatCapMult * CLAIM_MAX, sh.max * SHIELD_CLAIM);
   const sys = used.filter(it => it.type === 'system').map(it => ({ id: it.base, power: (it.stats || {}).sysPower || 0, heatMul: 1 + ((it.stats || {}).sysHeat || 0), rarity: it.rarity }));
   let wpn = 0, weapons;
-  if (Array.isArray(wItems)) { weapons = slotList(ch).map((_, i) => { const w = wItems[i]; if (!w) return null; wpn += w.weight || 0; return weaponEntry(w); }); }
-  else { wpn = ch.weapons.reduce((a, w) => a + (WEAPON_WEIGHT[w] || 2), 0); weapons = ch.weapons.map(id => ({ id, dmgMult: 1, rateMult: 1, heatMult: 1, rangeMult: 1, special: null, rarity: 0 })); }
+  if (Array.isArray(wItems)) { weapons = slotList(ch).map((_, i) => { const w = wItems[i]; if (!w) return null; wpn += weightOn(T, w); return weaponEntry(w); }); }
+  else { wpn = ch.weapons.reduce((a, w) => a + (WEAPON_WEIGHT[w] || 2) * gearLight(T, 'weapon', w), 0); weapons = ch.weapons.map(id => ({ id, dmgMult: 1, rateMult: 1, heatMult: 1, rangeMult: 1, special: null, rarity: 0 })); }
   if (T) for (const w of weapons) if (w) { w.dmgMult *= 1 + weaponMod(T, w.id, 'd'); w.rateMult *= 1 + weaponMod(T, w.id, 'r'); w.rangeMult *= 1 + weaponMod(T, w.id, 'g'); w.heatMult = Math.max(0.2, w.heatMult * (1 + weaponMod(T, w.id, 'h'))); }
   if (sItem) wpn += sItem.weight || 0;   // equipped super (ultimate) weighs the mech down too
   const ultimate = sItem === undefined ? undefined : sItem ? superEntry(sItem) : null;   // undefined = chassis default, null = none

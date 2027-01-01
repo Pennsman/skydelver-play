@@ -269,7 +269,7 @@ class Mech {
     if (hx === undefined && src && src.pos && !src.proj && !src.aoe && Math.hypot(src.pos.x - this.pos.x, src.pos.z - this.pos.z) > (src.radius || 1) + this.radius + 3 && this.combat._smokeMiss(this)) return 0;   // beams miss in smoke as well; blasts and blows do not
     const shk = el && el.shock ? SHOCK_MULT : 1;
     this.hurtAt = this.combat.time; this.shWait = this.st.sh.wait;   // every hit, however small, holds the shield's recharge back
-    { const u = this.ab.utility; if (u.on && u.def.guard) amount *= 1 - u.def.guard; else if (this.leap && this.leap.ram) amount *= 1 - (this.leap.ram.ramGuard || 0.5); if (this.tree.last && this.hp < this.maxHp * 0.35) amount *= 1 - this.tree.last; if (amount <= 0) return 0; }
+    { const u = this.ab.utility; if (u.on && u.def.guard) amount *= 1 - Math.min(0.85, u.def.guard); else if (this.leap && this.leap.ram) amount *= 1 - (this.leap.ram.ramGuard || 0.5); if (this.tree.last && this.hp < this.maxHp * 0.35) amount *= 1 - this.tree.last; if (amount <= 0) return 0; }
     if (hx !== undefined && !(el && el.melt)) { const k = amount / this.maxHp; if (k > 0.03) { const dx = this.pos.x - hx, dz = this.pos.z - hz, d = Math.hypot(dx, dz) || 1; this.combat._jolt(this, dx / d, dz / d, Math.min(14, k * 75)); } }   // blasts and slams throw it back, heavy shots rock it
     else if (src && src.proj && amount > this.maxHp * 0.06) this.combat._jolt(this, src.proj.dx, src.proj.dz, Math.min(9, amount / this.maxHp * 55));
     if (this.inZone) amount *= Math.max(0.3, 1 - 0.3 * (this.combat.zone ? this.combat.zone.pow : 1));
@@ -383,7 +383,7 @@ export class Combat {
     for (const [deg, on] of [[FIRE_CONE_DEG, 0xffb861], [120, 0xffd050]]) {
       const { g } = makeFan(deg, [1, 1, 1]); g.userData.own = true;   // own: freed with this run
       const grp = new THREE.Group();
-      const fm = new THREE.Mesh(g, coneMat(deg, on, 0xff3a1c)); fm.material.uniforms.uR.value = R; fm.renderOrder = 2;
+      const fm = new THREE.Mesh(g, coneMat(deg, on, 0xff3a1c, p.chassis.viewFront)); fm.material.uniforms.uR.value = R; fm.renderOrder = 2;
       grp.userData.fm = fm; grp.add(fm); grp.scale.set(R, 1, R); grp.position.y = 0.12; grp.renderOrder = 2; grp.visible = false;
       this.root.add(grp); this.fans.push(grp);
     }
@@ -1606,15 +1606,16 @@ export class Combat {
     if (!can) { for (const w of m.weapons) w.burst = 0; this._cn = 0; return; }
     const fx = Math.sin(m.yaw), fz = Math.cos(m.yaw), maxR = m.maxRange * rangeM;
     // gather candidates: in cone, in range, and visible (no wallhack)
-    const E = this._cE, D = this._cD; let n = 0;
+    const E = this._cE, D = this._cD, gapA = isPlayer ? (m.chassis.viewFront || 0) * Math.PI / 360 : 0; let n = 0;   // gapA: eyes and arms on the sides, nothing straight ahead
+    const inGap = (e, f, d) => gapA > 0 && d > (e.radius || 1) + m.radius + 2.5 && Math.acos(Math.min(1, f / d)) + Math.asin(Math.min(1, e.radius * 0.6 / d)) < gapA;
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i]; if (!e.alive) continue;
       const dx = e.pos.x - m.pos.x, dz = e.pos.z - m.pos.z, f = dx * fx + dz * fz;
       if (f <= 0) continue;
       const d2 = dx * dx + dz * dz, rr = maxR + e.radius; if (d2 > rr * rr) continue;
       if (Math.abs(dx * fz - dz * fx) - e.radius * 0.7 > f * halfTan) continue;
-      if (!this._los(m, e)) continue;
-      const d = Math.sqrt(d2); let j = n++;
+      const d = Math.sqrt(d2); if (inGap(e, f, d) || !this._los(m, e)) continue;
+      let j = n++;
       while (j > 0 && D[j - 1] > d) { E[j] = E[j - 1]; D[j] = D[j - 1]; j--; }
       E[j] = e; D[j] = d;
     }
@@ -1640,7 +1641,7 @@ export class Combat {
         if (!tgt || !tgt.alive) { w.burst = Math.min(w.burst, 0.15); tgt = null; }
         else {
           const dx = tgt.pos.x - m.pos.x, dz = tgt.pos.z - m.pos.z, f = dx * fx + dz * fz;
-          const inCone = f > 0 && Math.abs(dx * fz - dz * fx) - tgt.radius * 0.7 <= f * halfTan && dx * dx + dz * dz < (range + tgt.radius) * (range + tgt.radius);
+          const inCone = f > 0 && Math.abs(dx * fz - dz * fx) - tgt.radius * 0.7 <= f * halfTan && dx * dx + dz * dz < (range + tgt.radius) * (range + tgt.radius) && !inGap(tgt, f, Math.hypot(dx, dz));
           if (inCone && this._los(m, tgt)) this._aimPoint(w, def, m, tgt); // else keep last aim point (target ducked behind cover / left the cone)
         }
         if (w.cd > 0) continue;
@@ -1665,6 +1666,7 @@ export class Combat {
       // keep the line inside the weapon arc (committed fire cannot swing wider than the cone)
       const want = Math.atan2(dx, dz), da = angDiff(m.yaw, want);
       if (Math.abs(da) > fireHalf) { const a2 = m.yaw + Math.sign(da) * fireHalf; dx = Math.sin(a2); dz = Math.cos(a2); }
+      else if (gapA && Math.abs(da) < gapA && !tgt) { const a2 = m.yaw + (da < 0 ? -gapA : gapA); dx = Math.sin(a2); dz = Math.cos(a2); }
       const dTgt = w.ad || range * 0.7;
       const sig = this._sigma(def, base, dTgt, rangeM);
       const sp = w.sp, pierceB = (de ? 1 : 0) + (sp === 'overpen' ? 2 : 0);

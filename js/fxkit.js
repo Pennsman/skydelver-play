@@ -107,17 +107,17 @@ export function ringMat() {
 }
 
 // ---------------------------------------------------------------- weapon cone: faint wash, crisp arc edges, range ticks. uAcc: 0 = wild, 1 = on target
-export function coneMat(deg, on, off) {
+export function coneMat(deg, on, off, gap = 0) {   // gap: degrees straight ahead that the arc leaves out
   return new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
-    uniforms: { uH: { value: deg * Math.PI / 360 }, uAcc: { value: 0.5 }, uR: { value: 30 }, uOn: { value: new THREE.Color(on) }, uOff: { value: new THREE.Color(off) }, uT: { value: 0 }, uFire: { value: 0 } },
+    uniforms: { uH: { value: deg * Math.PI / 360 }, uG: { value: gap * Math.PI / 360 }, uAcc: { value: 0.5 }, uR: { value: 30 }, uOn: { value: new THREE.Color(on) }, uOff: { value: new THREE.Color(off) }, uT: { value: 0 }, uFire: { value: 0 } },
     vertexShader: 'varying vec2 vP; void main(){ vP = position.xz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-    fragmentShader: `varying vec2 vP; uniform float uH, uAcc, uR, uT, uFire; uniform vec3 uOn, uOff;
-      void main(){ float r = length(vP), a = abs(atan(vP.x, vP.y)); float m = r * uR, side = (uH - a) * m;
+    fragmentShader: `varying vec2 vP; uniform float uH, uG, uAcc, uR, uT, uFire; uniform vec3 uOn, uOff;
+      void main(){ float r = length(vP), a = abs(atan(vP.x, vP.y)); float m = r * uR, side = min(uH - a, uG > 0.0 ? a - uG : 9.0) * m;
         float edge = smoothstep(0.0, 0.1, side) * (1.0 - smoothstep(0.14, 0.34, side)) * smoothstep(0.07, 0.2, r) * (1.0 - smoothstep(0.72, 1.0, r));
         float dash = step(0.35, fract(a * 26.0)); float arc = (smoothstep(uR - 0.55, uR - 0.35, m) - smoothstep(uR - 0.15, uR, m)) * dash;
-        float tick = (1.0 - smoothstep(0.03, 0.12, abs(fract(m / 10.0 + 0.5) - 0.5) * 10.0)) * step(uH - 0.05, a) * step(5.0, m);
+        float tick = (1.0 - smoothstep(0.03, 0.12, abs(fract(m / 10.0 + 0.5) - 0.5) * 10.0)) * step(uH - 0.05, a) * step(5.0, m); float open = smoothstep(0.0, 0.05, side);
         float wash = 0.045 * (1.0 - r) * (1.0 + uFire) + 0.02 * smoothstep(0.75, 1.0, r);
-        gl_FragColor = vec4(mix(uOff, uOn, uAcc) * (0.55 + 0.45 * uAcc), clamp(edge * 0.55 + arc * 0.42 + tick * 0.5 + wash, 0.0, 1.0));${OUT}}` });
+        gl_FragColor = vec4(mix(uOff, uOn, uAcc) * (0.55 + 0.45 * uAcc), clamp(edge * 0.55 + (arc * 0.42 + tick * 0.5 + wash) * (uG > 0.0 ? open : 1.0), 0.0, 1.0));${OUT}}` });
 }
 
 // ---------------------------------------------------------------- contact shadows (one instanced draw for every unit)

@@ -468,6 +468,10 @@ html, body { color: #ecd9bc; background: #060403; }
 #menu.enter .sbar u { animation: grow .5s .1s cubic-bezier(.2,.8,.2,1) both; transform-origin: left; } @keyframes grow { from { transform: scaleX(0); } }
 .kit { display: grid; grid-template-columns: 1fr 1fr; gap: .7cqh; margin-top: 1cqh; }
 .kit .k { display: flex; align-items: center; gap: 1.1cqh; padding: .7cqh 1.2cqh; font: 600 max(12px, 3.4cqh)/1.05 var(--font); color: #ead0a0; background: rgba(0,0,0,.36); min-width: 0; } .kit .k .ic { color: var(--am); font-size: 1.2em; } .kit .u { color: #ffdf9a; background: rgba(140,80,20,.4); }
+/* what the two abilities do: mech sheet and skill web */
+.abis { display: grid; gap: .8cqh; } .abi { display: flex; gap: 8px; padding: 6px 8px; background: rgba(0,0,0,.36); } .abi.u { background: rgba(140,80,20,.34); } .abi > .ic { flex: none; font-size: 24px; color: var(--am); } .abi > div { min-width: 0; }
+.abi b { display: block; font: 700 15px/1.1 var(--font); color: #ffdf9a; } .abi b small { margin-left: 6px; font: 700 11px/1 var(--font); color: var(--mut); } .abi p, .mdetail .abi p { margin: 2px 0 3px; font: 500 13px/1.2 var(--font); color: #dcc39a; display: block; overflow: visible; -webkit-line-clamp: none; line-clamp: none; }
+.abn { display: flex; flex-wrap: wrap; gap: 1px 9px; font: 600 12px/1.25 var(--font); color: var(--mut); } .abn em { font-style: normal; font-weight: 700; color: var(--ink); } .abm { font: 600 12px/1.2 var(--font); color: #a8e06a; margin-top: 2px; } .lt { font-style: normal; color: #a8e06a; }
 /* one panel shape: flat edge + accent bar, no clipped corners cutting through borders */
 .card, .item, .sysrow { clip-path: none; }
 .site { display: flex; flex-direction: column; border: 0; border-top: 3px solid color-mix(in srgb, var(--c) 50%, #2a1a0e); background: rgba(24,15,9,.9); }
