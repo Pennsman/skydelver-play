@@ -10,8 +10,10 @@ import { Input } from './input.js';
 import { Pad } from './gamepad.js';
 import { UI } from './ui.js';
 import { LEVEL_FX } from './levelfx.js';
+import { AMB } from './ambient.js';
 import { PostFX, AutoQuality, LADDER, FIXED } from './postfx.js';
 import { Hangar } from './hangar.js';
+import { TitleScene } from './titlescene.js';
 import * as Mechs from './mechs.js';
 import { PowerHud, DropIn, EjectPod } from './powerfx.js';
 import { Lifter } from './lifter.js';
@@ -31,7 +33,7 @@ function resize() {
   const pr = Math.min(window.devicePixelRatio || 1, cap);
   if (renderer.getPixelRatio() !== pr) renderer.setPixelRatio(pr);
   renderer.setSize(w, h, false); post.setup(q, w * pr, h * pr); root.classList.toggle('post', post.on);
-  camera.aspect = w / h; camera.updateProjectionMatrix(); viewH = h * pr;
+  camera.aspect = w / h; camera.updateProjectionMatrix(); viewH = h * pr; AMB.scale.value = viewH * 0.98; AMB.n = [500, 1100, 2000][q];
   if (run) run.combat.setViewportHeight(viewH);
 }
 let viewH = 700;
@@ -131,7 +133,7 @@ const handlers = {
   inRun: () => state === 'run' && !!run,
   onPause: (v) => setPaused(v),
   getSettings: () => settings,
-  onSetting: (k, v) => { settings[k] = v; saveSettings(); if (k === 'volume') setMasterVolume(v); if (k === 'music') setMusic(v); if (k === 'gfx') { autoQ.level = LADDER.length - 1; settings.autoQ = autoQ.level; saveSettings(); resize(); } if (k === 'buzz' && v) buzz(30); },
+  onSetting: (k, v) => { settings[k] = v; saveSettings(); if (k === 'volume') setMasterVolume(v); if (k === 'music') setMusic(v); if (k === 'gfx') { autoQ.reset(LADDER.length - 1); settings.autoQ = autoQ.level; saveSettings(); resize(); } if (k === 'buzz' && v) buzz(30); },
   onPreview: (cid, weapons, offset) => hangar.show(cid, weapons, offset, chassisFor(cid, mechOf(profile, cid))),
   onLibPreview: (it) => { if (it.foe) return hangar.showFoe(it.foe, -0.08); if (it.mech) hangar.show(it.mech[0], it.mech[1], -0.08); return null; },
   onAbandon: () => abandonRun(),
@@ -197,11 +199,13 @@ pad = ui.pad = new Pad(root, input, ui, { inRun: () => state === 'run' && !!run 
 
 let state = 'menu';
 let run = null;
-autoQ = new AutoQuality(Math.max(0, Math.min(LADDER.length - 1, settings.autoQ | 0)), (l) => { settings.autoQ = l; saveSettings(); resize(); });
+autoQ = new AutoQuality(Math.max(0, settings.autoQ | 0), LADDER.length - 1, (l) => { settings.autoQ = l; saveSettings(); resize(); });
+let title = new TitleScene(renderer);
 hangar.bind(ui.el.menu, () => state === 'menu' || ui.libOpen);
 new ResizeObserver(resize).observe(root); window.addEventListener('resize', resize); resize();
 
 function toMenu() {
+  if (run) hangar.shuffle();   // back from the field: somewhere new
   teardown();
   state = 'menu'; paused = false;
   ui.showHud(false); input.setEnabled(false); ui.state.open = {}; ui.state.winfo = {}; ui.state.sel = null; ui.el.menu._tab = '';   // back from battle: loadout drawers shut
@@ -729,12 +733,12 @@ function frame(now) {
   if (state === 'run' && run && !paused) updateRun(dt * (run.combat && run.combat.timeScale || 1));
   LEVEL_FX.uTime.value = now / 1000; if (!menu) { const pp = state === 'run' && run && run.combat && run.combat.player ? run.combat.player.pos : null; LEVEL_FX.uPlayer.value.set(pp ? pp.x : 1e5, 0, pp ? pp.z : 1e5); }
   { const f = document.getElementById('deathflash'); if (f) f.style.opacity = state === 'run' && run && run.combat ? Math.min(1, run.combat.deathFlash || 0) : 0; }
-  if (menu) { post.hurt = post.heat = 0; if (ui.el.menu.dataset.tab === 'map') return;   /* the star map covers the hangar */ hangar.update(dt, camera.aspect, viewH); if (ui.wantsStage()) post.render(hangar.scene, hangar.camera, now / 1000); }
+  if (menu) { post.hurt = post.heat = 0; if (ui.el.menu.dataset.tab === 'map') return;   /* the star map covers the hangar */ hangar.update(dt, camera.aspect, viewH); if (title && !title.done) { title.resize(renderer.domElement.width, renderer.domElement.height); title.update(Math.min(0.3, raw)); if (!title.opening && !title.done) { if (ui.wantsStage()) title.start(hangar.scene); else { post.render(title.scene, title.cam, now / 1000); return; } } } if (ui.wantsStage()) post.render(hangar.scene, hangar.camera, now / 1000); }
   else post.render(scene, camera, now / 1000);
 }
 requestAnimationFrame(frame);
 window.addEventListener('pointerdown', () => unlockAudio(), { once: true });
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape') ui.togglePause(); });
-window.__game = { audio: audioDebug, camera, post, renderer, hangar, settings, resize, get run() { return run; }, input, step: (dt) => updateRun(dt), handlers, endRun, grantMech, missionFor, render: () => post.render(scene, camera, performance.now() / 1000), get rogue() { return rogue; }, get profile() { return profile; }, startRun, ui, pad, THREE };
+window.__game = { title, audio: audioDebug, camera, post, renderer, hangar, settings, resize, get run() { return run; }, input, step: (dt) => updateRun(dt), handlers, endRun, grantMech, missionFor, render: () => post.render(scene, camera, performance.now() / 1000), get rogue() { return rogue; }, get profile() { return profile; }, startRun, ui, pad, THREE };
 
 toMenu(); setTimeout(prewarmFoes, 900);

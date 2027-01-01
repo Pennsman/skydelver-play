@@ -4,31 +4,28 @@ import { CHASSIS } from './data.js';
 import { buildMech } from './combat.js';
 import { poseLegs } from './mechs.js';
 import { displayFoe, poseFoe } from './enemies.js';
-import { patchLevelMat, LEVEL_FX } from './levelfx.js';
+import { LEVEL_FX } from './levelfx.js';
+import { SETS, buildSet } from './hangarsets.js';
+import { Mechanic } from './mechanic.js';
 import { Particles, BlobShadows } from './fxkit.js';
 
 export class Hangar {
   constructor() {
-    const s = this.scene = new THREE.Scene(); s.background = new THREE.Color(0x0b0a0c); s.fog = new THREE.Fog(0x0e0c0e, 17, 46);
+    const s = this.scene = new THREE.Scene(); s.background = new THREE.Color(); s.fog = new THREE.Fog(0, 17, 46);
     this.camera = new THREE.PerspectiveCamera(30, 2, 0.5, 120);
-    s.add(new THREE.HemisphereLight(0xd8dcea, 0x2a1a12, 0.7));
-    const key = new THREE.DirectionalLight(0xffe6c8, 1.75); key.position.set(6, 10, 9); s.add(key);
-    const rim = new THREE.DirectionalLight(0x7fb0ff, 2.4); rim.position.set(-8, 7, -9); s.add(rim);
-    const mat = patchedWall(), glow = new THREE.MeshBasicMaterial({ color: 0xffa24a }); glow.color.multiplyScalar(1.5);
-    const box = (w, h, d, x, y, z, m = mat) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y, z); s.add(o); return o; };
-    box(90, 1, 60, 0, -0.9, -6);
-    const pad = new THREE.Mesh(new THREE.CylinderGeometry(5.4, 5.9, 0.4, 10), mat); pad.position.y = -0.2; s.add(pad);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(5.05, 0.045, 4, 60).rotateX(Math.PI / 2), glow); ring.position.y = 0.03; s.add(ring);
-    box(90, 26, 2, 0, 12, -17);
-    for (let i = -4; i <= 4; i++) { box(1.8, 22, 2.6, i * 8.5, 10, -15); if (i % 2) box(0.16, 7, 0.2, i * 8.5, 7, -13.6, glow); }
-    for (const x of [-9.5, 9.5]) { box(1.3, 15, 1.3, x, 7, -5); box(1.7, 0.9, 5, x * 0.86, 9.5, -4.2); box(2.4, 1.4, 2.4, x, 0.2, -5); }
-    box(26, 1.1, 1.6, 0, 14, -6);
+    this.hemi = new THREE.HemisphereLight(0xffffff, 0, 0.7); this.key3 = new THREE.DirectionalLight(0xffffff, 1.75); this.key3.position.set(6, 10, 9); this.rim = new THREE.DirectionalLight(0xffffff, 2.4); this.rim.position.set(-8, 7, -9); s.add(this.hemi, this.key3, this.rim);
     this.u = { uScale: { value: 700 } };
-    this.dust = new Particles(s, 90, true, this.u); this.shadow = new BlobShadows(s, 2);
+    this.dust = new Particles(s, 240, true, this.u); this.sparks = new Particles(s, 420, true, this.u); this.man = new Mechanic(this.sparks); this.shadow = new BlobShadows(s, 2);
     this.holder = new THREE.Group(); s.add(this.holder);
-    this.yaw = -0.55; this.spin = 0; this.drag = null; this.key = ''; this.m = null; this.t = 0; this.inT = 1; this.off = 0; this.offTo = 0; this.dim = 0;
+    this.yaw = -0.55; this.spin = 0; this.drag = null; this.key = ''; this.m = null; this.t = 0; this.inT = 1; this.off = 0; this.offTo = 0; this.dim = 0; this.shuffle();
+  }
+  // another place to stand in, never the same twice running
+  shuffle(id) {
+    const ids = Object.keys(SETS).filter((k) => k !== this.setId); this.setId = id || ids[Math.floor(Math.random() * ids.length)]; if (this.set) this.set.dispose(); this.set = buildSet(this.setId); this.scene.add(this.set.group);
+    const S = this.set.S, L = (l, [c, k]) => { l.color.setHex(c); l.intensity = k; }; this.scene.background.setHex(S.bg); this.scene.fog.color.setHex(S.fog[0]); this.scene.fog.near = S.fog[1]; this.scene.fog.far = S.fog[2]; L(this.key3, S.key); L(this.rim, S.rim); this.hemi.color.setHex(S.hemi[0]); this.hemi.groundColor.setHex(S.hemi[1]); this.hemi.intensity = S.hemi[2];
   }
   _clear() {
+    this.man.clear();
     if (this.m) { this.holder.remove(this.m.root); for (const x of this.m.matList) x.dispose(); this.m = null; }
     if (this.foe) { this.holder.remove(this.foe.mesh); this.foe.dispose(); this.foe = null; }
     this.holder.scale.setScalar(1); this.holder.position.y = 0; this.holder.updateMatrixWorld();   // the next model is measured against this
@@ -58,7 +55,7 @@ export class Hangar {
   }
   update(dt, aspect, pxH) {
     this.t += dt; const t = this.t, m = this.m; this.u.uScale.value = pxH * 1.8;
-    if (!this.drag) { this.yaw += this.spin * dt; this.spin += (0.12 - this.spin) * Math.min(1, dt * 2.2); }
+    if (!this.drag) { this.yaw += this.spin * dt; this.spin += (0.06 - this.spin) * Math.min(1, dt * 2.2); }
     this.off += (this.offTo - this.off) * Math.min(1, dt * 6);
     if (m) {
       this.inT = Math.min(1, this.inT + dt * 2.6); const k = 1 - Math.pow(1 - this.inT, 3);
@@ -71,15 +68,15 @@ export class Hangar {
       }
       this.shadow.begin(); this.shadow.add(0, 0, this.r * 1.5); this.shadow.end();
     }
+    if (m && this.inT >= 1) { if (!this.man.pt) { this.man.front = this.offTo < -0.3; this.man.attach(this.holder, m); } this.holder.updateMatrixWorld(); this.man.front = this.offTo < -0.3; this.man.update(dt, t); } this.sparks.update(dt);
     if (this.foe) {
       this.inT = Math.min(1, this.inT + dt * 2.6); const k = 1 - Math.pow(1 - this.inT, 3); this.holder.rotation.y = this.yaw; this.holder.position.y = (1 - k) * -0.9;
       poseFoe(this.foe, dt); this.shadow.begin(); this.shadow.add(0, 0, this.r * 1.5); this.shadow.end();
     }
-    if (Math.random() < dt * 14) this.dust.emit((Math.random() - 0.5) * 26, Math.random() * 9, (Math.random() - 0.5) * 16, 0.25, 0.12, 0, 5 + Math.random() * 3, 0.07, 0.05, 0xffc080, 0.55);
+    { const [c, vx, vy, n, z] = this.set.S.mote; for (let k = Math.floor(dt * n + Math.random()); k-- > 0;) this.dust.emit((Math.random() - 0.5) * 26 - vx * 2, vy < -0.5 ? 9 : Math.random() * 9, (Math.random() - 0.5) * 16, vx, vy, 0, 5 + Math.random() * 3, z, z * 0.7, c, 0.55); }
     this.dust.update(dt);
     LEVEL_FX.uPlayer.value.set(0, 0, 15);
-    const c = this.camera, H = this.height || 6, side = Math.min(1, Math.abs(this.off) / 0.33), dist = 2.5 + H * 2.22 + side * (this.r || 2) * 0.8; c.aspect = aspect; c.position.set(0, H * 0.24, dist); c.lookAt(0, H * 0.49, 0);
+    const c = this.camera, H = this.height || 6, side = Math.min(1, Math.abs(this.off) / 0.33), dist = 2.5 + H * 2.22 + side * (this.r || 2) * 0.8; c.aspect = aspect; c.position.set(0, Math.max(1, H * 0.24), dist); c.lookAt(0, H * 0.49, 0);
     { const w = 1000 * aspect; c.setViewOffset(w, 1000, -this.off * w, 0, w, 1000); }   // full size must match the screen shape: three.js takes the aspect from it
   }
 }
-function patchedWall() { const m = new THREE.MeshLambertMaterial({ color: 0x4c4c50 }); patchLevelMat(m); return m; }

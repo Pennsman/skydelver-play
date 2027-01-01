@@ -130,12 +130,6 @@ html, body { margin: 0; height: 100%; background: #020305; overflow: hidden; ove
 .overlay::before { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: .5;
   background-image: linear-gradient(rgba(53,240,208,.05) 1px, transparent 1px), linear-gradient(90deg, rgba(53,240,208,.05) 1px, transparent 1px); background-size: 8cqh 8cqh; }
 .overlay > * { position: relative; }
-.title { margin: auto; text-align: center; }
-.title h1 { margin: 0; font: 900 24cqh/1 var(--font); letter-spacing: .06em; color: #e8fffb; text-shadow: 0 0 18px rgba(53,240,208,.8), 0 0 50px rgba(53,240,208,.35); }
-.title h1 em { font-style: normal; color: var(--cy); }
-.title .sub { margin-top: 2.5cqh; font: 700 max(9px, 3.8cqh) var(--mono); letter-spacing: .35em; color: var(--am); }
-.title .tap { margin-top: 8cqh; font: 800 max(10px, 4.6cqh) var(--mono); letter-spacing: .3em; color: #bff; animation: blink 1.2s steps(2) infinite; }
-.title .tagline { margin-top: 4cqh; font: 500 max(9px, 3.4cqh)/1.5 var(--font); color: #7ca8a0; }
 @keyframes blink { 50% { opacity: .2; } }
 .topRow { display: flex; align-items: center; gap: 2cqh; margin-bottom: 2cqh; flex: none; }
 .tabs { display: flex; gap: 1.4cqh; flex: 1; max-width: 90cqh; }
@@ -275,39 +269,11 @@ html, body { color: #ecd9bc; background: #060403; }
 #minimap.expanded { background: rgba(16, 9, 4, .5); box-shadow: inset 0 0 0 2px rgba(200,140,60,.45); border: none; }
 /* menus */
 .overlay { background: radial-gradient(ellipse at 50% 0%, #2a1a0e 0%, #0b0705 70%), #0b0705; }
-.title h1 { color: #f3dcae; text-shadow: 0 2px 0 #5a3410, 0 0 22px rgba(255,130,40,.55), 0 0 60px rgba(255,100,20,.25); letter-spacing: .1em; }
-.title .tap { color: #f0c47a; } .title .tagline { color: #a88c64; }
-/* title screen: carved sandstone */
-#menu.titlescreen { cursor: pointer;
-  background:
-    radial-gradient(ellipse at 50% 46%, rgba(0,0,0,0) 38%, rgba(40,20,6,.55) 78%, rgba(18,8,2,.9) 100%),
-    repeating-linear-gradient(180deg, rgba(120,70,25,0) 0, rgba(120,70,25,0) 5.5cqh, rgba(110,62,22,.14) 5.8cqh, rgba(255,230,180,.07) 6.1cqh, rgba(120,70,25,0) 6.5cqh, rgba(120,70,25,0) 11cqh, rgba(90,50,18,.10) 11.4cqh, rgba(120,70,25,0) 12.4cqh),
-    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='300' height='300'><filter id='n' x='0' y='0' width='100%25' height='100%25'><feTurbulence type='fractalNoise' baseFrequency='.9 .06' numOctaves='4' seed='7'/><feColorMatrix values='0 0 0 0 .35  0 0 0 0 .2  0 0 0 0 .07  0 0 0 1.1 -.35'/></filter><rect width='300' height='300' filter='url(%23n)'/></svg>"),
-    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'><filter id='g' x='0' y='0' width='100%25' height='100%25'><feTurbulence type='fractalNoise' baseFrequency='1.6' numOctaves='2' seed='3'/><feColorMatrix values='0 0 0 0 .25  0 0 0 0 .14  0 0 0 0 .05  0 0 0 2.4 -.9'/></filter><rect width='200' height='200' filter='url(%23g)'/></svg>"),
-    radial-gradient(ellipse at 30% 25%, rgba(255,225,160,.35), transparent 55%),
-    radial-gradient(ellipse at 75% 80%, rgba(150,90,35,.35), transparent 60%),
-    radial-gradient(circle at 20% 70%, rgba(230,190,120,.18) 0, transparent 30%),
-    linear-gradient(180deg, #c9a56c, #b98f55 50%, #a67c45);
-  box-shadow: inset 0 0 8cqh rgba(30,12,2,.8); }
+/* title screen: the carved wall is drawn in 3D (titlescene.js); the menu waits until it has slid open */
+#menu.titlescreen { cursor: pointer; background: none; }
 #menu.titlescreen::before { display: none; }
-#menu.titlescreen .title { position: relative; padding: 3cqh 6cqh 3.5cqh; font-family: 'Cinzel','Palatino Linotype','Book Antiqua',Palatino,Georgia,serif; }
-#menu.titlescreen .rune { font-size: max(10px, 3.6cqh); letter-spacing: .6em; text-indent: .6em; color: #8a6431; margin-bottom: 1.5cqh;
-  text-shadow: 0 1px 0 rgba(255,236,190,.55), 0 -1px 0 rgba(50,25,5,.65); }
-#menu.titlescreen .title h1 { font: 900 22cqh/1 'Cinzel Decorative','Cinzel','Uncial Antiqua','Trajan Pro','Copperplate','Palatino Linotype','Book Antiqua',Georgia,serif;
-  letter-spacing: .02em; white-space: nowrap; color: #7d5a30; text-shadow:
-    0 -1px 0 rgba(35,16,3,.95), 0 -2px 1px rgba(35,16,3,.55), -1px -1px 1px rgba(45,22,4,.7),
-    0 1px 0 rgba(255,238,200,.75), 0 2px 1px rgba(255,230,185,.4), 1px 1px 1px rgba(255,236,190,.35);
-  background: linear-gradient(180deg, #3f2610 0%, #6b4723 45%, #8c6636 100%); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
-#menu.titlescreen .title h1 span, #menu.titlescreen .title h1 em { -webkit-text-fill-color: transparent; }
-#menu.titlescreen .title h1 em { font-style: normal; background: linear-gradient(180deg, #4a2c0c 0%, #8a5c1a 35%, #c99530 70%, #f0c862 100%); -webkit-background-clip: text; background-clip: text;
-  text-shadow: none; filter: drop-shadow(0 -1px 0 rgba(35,16,3,.9)) drop-shadow(0 1px 0 rgba(255,238,200,.7)); }
-#menu.titlescreen .title .sub { font: 700 max(9px, 3.6cqh) 'Cinzel','Palatino Linotype',Georgia,serif; letter-spacing: .4em; color: #6a4824;
-  text-shadow: 0 -1px 0 rgba(35,16,3,.7), 0 1px 0 rgba(255,238,200,.6); }
-#menu.titlescreen .title .tap { font: 700 max(10px, 4.4cqh) 'Cinzel','Palatino Linotype',Georgia,serif; letter-spacing: .3em; color: #ffd978; animation: runepulse 2.4s ease-in-out infinite; }
-#menu.titlescreen .title .tagline { font: 500 max(9px, 3.3cqh)/1.5 'Cinzel','Palatino Linotype','Book Antiqua',Georgia,serif; font-style: normal; color: #5e4120;
-  text-shadow: 0 -1px 0 rgba(35,16,3,.55), 0 1px 0 rgba(255,238,200,.55); }
-@keyframes runepulse { 0%,100% { opacity: .55; text-shadow: 0 -1px 0 rgba(30,12,2,.9), 0 0 6px rgba(255,200,80,.25); }
-  50% { opacity: 1; text-shadow: 0 -1px 0 rgba(30,12,2,.9), 0 0 10px rgba(255,205,90,.9), 0 0 24px rgba(255,170,40,.5); } }
+#menu .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+#menu.unveil { animation: unveil 1.35s ease-out both; } @keyframes unveil { 0%, 55% { opacity: 0; } 100% { opacity: 1; } }
 .tab { color: #a88c64; background: var(--pn); border-color: #4a3420; }
 .tab.on { color: #1a0e04; background: var(--cy); border-color: var(--cy); }
 .head b { color: #f3dcae; }

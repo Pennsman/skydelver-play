@@ -90,17 +90,28 @@ export class PostFX {
   }
 }
 
-// Watches frame times and steps quality down when a phone cannot hold ~45 fps (never flips back up mid-session: no oscillation).
+// Watches frame times. Steps quality down when a phone cannot hold ~45 fps for about 3 s, back up after 20 s of smooth running, and never
+// returns to a level that failed this session. If even the lowest level is no faster, pixels were not the problem (battery saver, a slow
+// browser pane), so the best picture comes back and stays. Each session starts one level above the last, so one bad moment is not forever.
 export class AutoQuality {
-  constructor(level, onChange) { this.level = level; this.cb = onChange; this.n = 0; this.slow = 0; this.el = 0; this.hitch = 0; this.skip = 0.8; }
+  constructor(level, top, onChange) { this.top = top; this.cb = onChange; this.reset(Math.min(top, level + 1)); }
+  reset(level) { this.level = this.first = level; this.cap = this.top; this.ms0 = 0; this.done = false; this.hitch = 0; this._win(0.8); this.bad = this.good = 0; }
+  _win(skip) { this.n = this.slow = this.el = 0; if (skip) this.skip = skip; }
+  _to(l) { this.level = l; this.bad = this.good = 0; this._win(0.7); this.cb(l); }
   frame(rawDt) {
-    if (rawDt > 0.25 && ++this.hitch < 4) { this.skip = 0.4; return; }   // tab switch / loading hitch, unless they keep coming
+    if (this.done) return;
+    if (rawDt > 0.25 && ++this.hitch < 4) { this._win(0.4); return; }   // tab switch / loading hitch, unless they keep coming
     if (rawDt <= 0.25) this.hitch = 0;
     if (this.skip > 0) { this.skip -= rawDt; return; }   // windows are in seconds, so a struggling phone steps down just as fast
     this.n++; this.el += rawDt; if (rawDt > 0.0225) this.slow++;
     if (this.el < 1.6) return;
-    if (this.slow > this.n * 0.6 && this.level > 0) { this.level--; this.skip = 0.7; this.cb(this.level); }
-    this.n = this.slow = this.el = 0;
+    const ms = this.el / this.n, bad = this.slow > this.n * 0.6, good = this.slow < this.n * 0.05; this._win(0);
+    this.bad = bad ? this.bad + 1 : 0; this.good = good ? this.good + 1 : 0;
+    if (this.bad >= 2 || (bad && ms > 0.045)) {
+      if (!this.ms0) { this.ms0 = ms; this.first = this.level; }
+      if (this.level > 0) { this.cap = Math.min(this.cap, this.level - 1); this._to(this.level - 1); }
+      else if (this.first > 0 && ms > this.ms0 * 0.92) { this.done = true; this._to(this.first); }
+    } else if (this.good >= 12 && this.level < this.cap) this._to(this.level + 1);
   }
 }
 // auto ladder: [quality, max device pixel ratio]

@@ -12,6 +12,7 @@ import { Batch, SwayBatch } from './batch.js';
 import { carve } from './carve.js';
 import { genFort, parseWave } from './fortress.js';
 import { makeDecor, ACCENT } from './decor.js';
+import { Ambient, LightPools, findLamps, lampMesh, patchLamp } from './ambient.js';
 import { BayRig } from './powerfx.js';
 
 const HP = { glass: 30, grate: 60, console: 70, crate: 90, barrier: 140, vat: 60, barrel: 30, fueltank: 60, ammo: 50, charge: 45, sac: 35, gasbulb: 35, pod: 80, bone: 90, rock: 170 }; // destructible prop hit points
@@ -303,7 +304,7 @@ function buildDungeon(scene, defId, seed, tryNo, strict) {
   let outMat = litMat; if (look && look.out) { outMat = new THREE.MeshLambertMaterial({ vertexColors: true }); patchLevelMat(outMat, Object.assign({}, look.tex, { floor: look.out, wall: look.out })); }
   const outB = new Batch();   // the land outside plus sand drifts
   const glowMat = new THREE.MeshBasicMaterial({ vertexColors: true });
-  const flickMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+  const flickMat = patchLamp(new THREE.MeshBasicMaterial({ vertexColors: true }));
   const root = new THREE.Group(); root.name = 'dungeon';
   scene.add(root);
   const flick = new Batch();
@@ -428,10 +429,11 @@ function buildDungeon(scene, defId, seed, tryNo, strict) {
 
   // ----- build static meshes -----
   const disposables = [];
-  const addMesh = (b, mat) => { const m = b.mesh(mat); if (m) { root.add(m); disposables.push(m.geometry); } return m; };
+  const addMesh = (b, mat) => { const m = mat === flickMat ? lampMesh(b, mat) : b.mesh(mat); if (m) { root.add(m); disposables.push(m.geometry); } return m; };
   const poolMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
   const swayMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }); patchSway(swayMat);
   for (const B of rb) { addMesh(B.lit, litMat); addMesh(B.glow, glowMat); const pm = addMesh(B.pool, poolMat); if (pm) pm.renderOrder = 1; addMesh(B.sway, swayMat); }
+  const lamps = findLamps([...rb.map((B) => [B.glow, false]), [flick, true]], clearAt);
   addMesh(flick, flickMat); addMesh(outB, outMat);
   { const gm = addMesh(glassB, glassMat); if (gm) gm.renderOrder = 2; }
   // per-room destructible meshes: each prop remembers its slice of the index buffer, so breaking one just blanks that slice
@@ -439,7 +441,7 @@ function buildDungeon(scene, defId, seed, tryNo, strict) {
   rooms.forEach((r) => {
     const D = dB[r.id], nb = { lit: new Batch(), glow: new Batch(), glass: new Batch(), flick: new Batch() }; if (!D.list.length) return;
     for (const s of D.list) { const a = {}; for (const k in nb) a[k] = nb[k].i.length; s.emit(nb.lit, nb.glow, nb.glass, nb.flick); s.span = {}; for (const k in nb) if (nb[k].i.length > a[k]) s.span[k] = [a[k], nb[k].i.length]; s.emit = null; }
-    for (const k in dMats) { const m = nb[k].mesh(dMats[k]); if (m) { if (k === 'glass') m.renderOrder = 2; root.add(m); disposables.push(m.geometry); D.meshes[k] = m; } }
+    for (const k in dMats) { const m = k === 'flick' ? lampMesh(nb[k], flickMat) : nb[k].mesh(dMats[k]); if (m) { if (k === 'glass') m.renderOrder = 2; root.add(m); disposables.push(m.geometry); D.meshes[k] = m; } }
   });
   function wipe(s) { const M = dB[s.roomIdx].meshes; for (const k in s.span) { const ix = M[k].geometry.index; ix.array.fill(0, s.span[k][0], s.span[k][1]); ix.needsUpdate = true; } }
 
@@ -903,18 +905,11 @@ function buildDungeon(scene, defId, seed, tryNo, strict) {
   }
   function poseRock(d, i) { rockO.position.set(d.x, d.y + Math.sin(time * 0.5 + d.ph) * 0.8, d.z); rockO.rotation.set(d.ph + time * d.rs, d.ph * 2 + time * d.rs * 0.7, 0); rockO.scale.set(d.sx, d.sy, d.sz); rockO.updateMatrix(); rocks.setMatrixAt(i, rockO.matrix); }
 
-  // drifting dust: a wind-blown haze that follows the player
-  const DN = 170, dustPos = new Float32Array(DN * 3);
-  for (let i = 0; i < DN; i++) { dustPos[i * 3] = (lootRng() - 0.5) * 130; dustPos[i * 3 + 1] = 0.5 + lootRng() * 12; dustPos[i * 3 + 2] = (lootRng() - 0.5) * 100; }
-  const dustG = new THREE.BufferGeometry(); dustG.setAttribute('position', new THREE.BufferAttribute(dustPos, 3)); geoms.push(dustG);
-  const dustM = new THREE.PointsMaterial({ color: look ? look.dust.color : 0xe0c090, size: look ? look.dust.size : 2.6, sizeAttenuation: false, transparent: true, opacity: look ? look.dust.op : 0.32, depthWrite: false, fog: false }); mats.push(dustM);
-  const wind = look ? look.dust.wind : 3.2, sink = skin === 'ice' ? 2.6 : 0;
-  const dust = new THREE.Points(dustG, dustM); dust.frustumCulled = false; dyn.add(dust);
 
   // ----- runtime state -----
   const events = [];
   let curRoom = -1;
-  let flickV = 1; const _mood = new THREE.Color();
+  const _mood = new THREE.Color();
 
   // deepest-inside room wins where rooms overlap (so the room under the player changes exactly once when crossing the shared zone)
   function roomAt(x, z) {
@@ -940,6 +935,7 @@ function buildDungeon(scene, defId, seed, tryNo, strict) {
   for (const o of root.children) if (!o.material.transparent) o.renderOrder = -2;   // level, then the plan, then everything that moves
   for (const g of [root, dyn]) g.traverse((o) => { if (o.material) patchSeen(o.material, sight.u, o === stars || o === moon || o === rocks); }); for (const m of mats) if (!m.isTexture) patchSeen(m, sight.u, false);
   root.add(plan.mesh);
+  const motes = new Ambient(dyn, skin, fac, look && look.dust, sight.u), pools = new LightPools(root, lamps, sight.u);   // both do their own sight test
   const dungeon = {
     sight, plan, seen: (x, z) => sight.seen(x, z), revealAll() { sight.revealAll(); plan.hide(); for (const r of rooms) r.explored = true; for (const f of floors) f.explored = true; },
     def, rooms, floors, spawn, exitPads, lootNodes, repairNodes, fuelNodes, mechPort, placed, env: mission ? skin : null,
@@ -973,16 +969,12 @@ function buildDungeon(scene, defId, seed, tryNo, strict) {
       dungeon.trample(px, pz, 1.9); plan.update(dt, curRoom);
       // lights
       pl0.position.set(px, 9, pz);
-      { const a = dustG.attributes.position.array; for (let i = 0; i < DN; i++) { const k = i * 3; a[k] += dt * (wind + (i % 5) * 0.5); a[k + 1] += Math.sin(time * 0.8 + i) * dt * 0.4 - sink * dt; if (a[k + 1] < 0.2) a[k + 1] += 12; if (a[k] > px + 65) a[k] -= 130; else if (a[k] < px - 65) a[k] += 130; if (a[k + 2] > pz + 50) a[k + 2] -= 100; else if (a[k + 2] < pz - 50) a[k + 2] += 100; } dustG.attributes.position.needsUpdate = true; }
       if (r) {
         pl1.position.set(r.cx, 12, r.cz); pl1.intensity = (1.1 + 0.15 * Math.sin(time * 1.7)) * (r.type === 'combat' && !r.cleared ? 1.15 + 0.25 * Math.sin(time * 3.1) : 1);
         _mood.setHex(r.type === 'combat' && r.cleared ? 0x40d080 : r.type === 'combat' || r.type === 'empty' ? ACCENT[fac] : (MOOD[r.type] || theme.trim));
       } else { pl1.position.set(px, 12, pz); _mood.setHex(theme.trim); }
       pl1.color.lerp(_mood, Math.min(1, dt * 2.2));
-      // flicker
-      let v = 0.8 + 0.2 * Math.sin(time * 13) * Math.sin(time * 7.3);
-      if (Math.sin(time * 3.1) * Math.sin(time * 17.7) > (defId === 'station' ? 0.9 : 0.96)) v = 0.12;
-      flickV = v; flickMat.color.setScalar(v);
+      motes.update(time, px, pz); pools.update(time);
       // loot & repair anim
       const bp = 0.28 + 0.1 * Math.sin(time * 3);
       for (const k in beaconMats) beaconMats[k].opacity = bp;
@@ -1212,7 +1204,7 @@ function buildDungeon(scene, defId, seed, tryNo, strict) {
     },
 
     dispose() {
-      scene.remove(root); scene.remove(dyn); sight.dispose(); plan.dispose();
+      scene.remove(root); scene.remove(dyn); sight.dispose(); plan.dispose(); motes.dispose(); pools.dispose();
       root.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
       for (const g of geoms) g.dispose();
       for (const m of mats) m.dispose(); swayMat.dispose(); poolMat.dispose();

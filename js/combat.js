@@ -69,7 +69,7 @@ export const ABILITIES = {
   targetLock:    { id: 'targetLock', slot: 'utility', name: 'Target Lock', icon: '', cd: 0, upkeep: 4, maxT: 7, lock: 9, range: 70, dmgMult: 1.4, desc: 'Locks the enemy you are facing for 7s. All your damage to it is 40% higher. 9s to recover.' },
   jumpJets:      { id: 'jumpJets', slot: 'utility', name: 'Jump Jets', icon: '', cd: 0, upkeep: 0, maxT: 0.8, lock: 5, range: 19, radius: 4.5, dmg: 55, height: 7, free: true, heat: 12, desc: 'Fly 19m the way you are moving. Nothing can hit you in the air, and whatever you land on gets hurt. 5s to recover.' },
   scan:          { id: 'scan', slot: 'utility', name: 'Sensor Sweep', icon: '', cd: 0, upkeep: 5, maxT: 7, lock: 9, range: 48, dmgMult: 1.15, desc: 'For 7s you see every enemy within 48m, even through walls and behind you, and you and your allies deal 15% more damage to them. 9s to recover.' },
-  smoke:         { id: 'smoke', slot: 'utility', name: 'Smoke Screen', icon: '', cd: 0, upkeep: 2, maxT: 6, lock: 10, radius: 9, reveal: 0.5, desc: 'Fills the ground around you with smoke for 6s. Inside it enemies lose you, except for half a second after each shot. 10s to recover.' },
+  smoke:         { id: 'smoke', slot: 'utility', name: 'Smoke Screen', icon: '', cd: 0, upkeep: 2, maxT: 6, lock: 10, radius: 12.6, miss: 0.75, reveal: 0.5, desc: 'Throws smoke over the ground, most of it ahead of you, for 6s. Inside it 75% of shots miss, and enemies lose you except for half a second after each shot. 10s to recover.' },
   sentry:        { id: 'sentry', slot: 'utility', name: 'Sentry Gun', icon: '', cd: 0, upkeep: 0, maxT: 14, lock: 12, range: 30, dmg: 3.2, rate: 9, desc: 'Sets down a gun that shoots the nearest enemy for 14s. 12s to build the next one.' },
   brace:         { id: 'brace', slot: 'utility', name: 'Siege Stance', icon: '', cd: 0, upkeep: 2, speed: 0.2, rateMult: 1.35, guard: 0.35, desc: 'Dig in: 35% faster fire and 35% less damage taken, but you move at a crawl.' },
   charge:        { id: 'charge', slot: 'utility', name: 'Gore Charge', icon: '', cd: 0, upkeep: 0, maxT: 1.1, lock: 8, speed: 23, radius: 1.6, dmg: 110, desc: 'Run straight ahead for 1.1s, goring and throwing everything in the way. Half damage taken during it. 8s to recover.' },
@@ -90,7 +90,7 @@ export const ABILITIES = {
   rampage:       { id: 'rampage', slot: 'ultimate', name: 'Feral Rampage', icon: '\u{1F98D}', cd: 0, upkeep: 0, drain: 1 / 7, speedMult: 1.35, rateMult: 1.5, dmgMult: 1.25, heatMult: 0.7, killExt: 0.5, extMax: 4, interval: 1.5, radius: 6, dmg: 30, desc: 'Go berserk for ~7s: +35% speed, +50% fire rate, +25% damage and 30% less heat. Kills extend it (+0.5s each, up to 4s) and your stomps send shockwaves that knock enemies back.' },
 };
 
-import { Particles, RING_GEO, ringMat, coneMat, BlobShadows, Scorch } from './fxkit.js';
+import { Particles, RING_GEO, ringMat, coneMat, BlobShadows, Scorch, Marks } from './fxkit.js';
 import { fxLight, fxShock, fxTick, fxReset } from './levelfx.js';
 import { ScrapFx } from './scrapfx.js';
 import { Hazards } from './hazards.js';
@@ -104,6 +104,7 @@ const CHUNK = {
   flesh: { k: 1.15, wet: true, pal: [0x6a1f1a, 0x8a3026, 0x5a2430, 0xcbb890], trail: 0x5a1512, geo: lump, mat: () => new THREE.MeshPhongMaterial({ shininess: 60, specular: 0x554440 }) },
   shard: { k: 1.1, long: true, pal: [0xb9a98c, 0x8a7a5c, 0xffffff], trail: 0, geo: () => new THREE.OctahedronGeometry(0.6, 0), mat: () => new THREE.MeshLambertMaterial({ flatShading: true, emissive: 0x333333 }) },
 };
+const ACCENT_GORE = { bioid: 0x7cb020, mutant: 0x7cb020 };
 const chunkOf = (d) => (d.type === 'mutant' || d.faction === 'mutant' || d.faction === 'bioid' ? 'flesh' : d.type === 'ascendant' || d.faction === 'ascendant' ? 'shard' : 'hard');
 
 // ---------------------------------------------------------------------------------------------
@@ -265,6 +266,7 @@ class Mech {
   takeDamage(amount, src, hx, hz, el) {
     if (!this.alive || this.invuln > 0 || amount <= 0) return 0;
     if (!el && src && src.proj) el = src.proj.el;
+    if (hx === undefined && src && src.pos && !src.proj && !src.aoe && Math.hypot(src.pos.x - this.pos.x, src.pos.z - this.pos.z) > (src.radius || 1) + this.radius + 3 && this.combat._smokeMiss(this)) return 0;   // beams miss in smoke as well; blasts and blows do not
     const shk = el && el.shock ? SHOCK_MULT : 1;
     this.hurtAt = this.combat.time; this.shWait = this.st.sh.wait;   // every hit, however small, holds the shield's recharge back
     { const u = this.ab.utility; if (u.on && u.def.guard) amount *= 1 - u.def.guard; else if (this.leap && this.leap.ram) amount *= 1 - (this.leap.ram.ramGuard || 0.5); if (this.tree.last && this.hp < this.maxHp * 0.35) amount *= 1 - this.tree.last; if (amount <= 0) return 0; }
@@ -347,7 +349,7 @@ export class Combat {
     this._visT = 0; this._cB = []; this._cF = []; this._cGen = 0;
 
     // fx pools
-    fxReset(); this.shadows = new BlobShadows(this.root); this.scorch = new Scorch(this.root);
+    fxReset(); this.shadows = new BlobShadows(this.root); this.scorch = new Scorch(this.root); this.marks = new Marks(this.root, dungeon.sight.u); this.soft = /^(station|bunker)$/.test(dungeon.env || (dungeon.def && dungeon.def.id)) ? 0.45 : 0.75;
     this.addParts = new Particles(this.root, 1100, true, this.uniforms);
     this.smokeParts = new Particles(this.root, 420, false, this.uniforms);
     this._initFxPools();
@@ -512,7 +514,14 @@ export class Combat {
     const ap = this.addParts, n = big ? 7 : 3;
     this.sparks(x, y, z, color, n, big ? 9 : 7, 0.25, big ? 0.4 : 0.3);
     ap.emit(x, y, z, 0, 0, 0, 0.07, big ? 2.2 : 1.2, 0.3, 0xffffff, 0.9);
+    if (type === 'wall') this._scar(x, y, z, color, big);
     if (type === 'wall' || type === 'prop') this.smokeParts.emit(x, y, z, (this.rng() - 0.5) * 1.5, 1 + this.rng(), (this.rng() - 0.5) * 1.5, 0.5, 0.4, big ? 2.2 : 1.3, 0x8a8478, 0.45, -0.2, 1);
+  }
+  // a shot that ended on a real wall leaves a hole in it (cover that can be shot away keeps none)
+  _scar(x, y, z, color, big) {
+    const f = this.dungeon.clearance; if (!f) return; const d = f(x, z); if (d > 0.9 || d < -1.5) return;
+    const nx = f(x + 0.4, z) - f(x - 0.4, z), nz = f(x, z + 0.4) - f(x, z - 0.4), l = Math.hypot(nx, nz); if (l < 0.2 || nz < -0.3 * l) return;   // the far side of a wall is never in view
+    this.marks.scar(x - nx / l * d, y, z - nz / l * d, nx / l, nz / l, big ? 1.5 : 0.6 + this.rng() * 0.3, color, this.time);
   }
   _ricochet(x, y, z, dx, dz) {
     for (let i = 0; i < 4; i++) { const a = Math.atan2(-dx, -dz) + (this.rng() - 0.5) * 2.2, s = 6 + this.rng() * 7; this.addParts.emit(x, y, z, Math.sin(a) * s, 1 + this.rng() * 3, Math.cos(a) * s, 0.25 + this.rng() * 0.2, 0.28, 0.06, i & 1 ? 0xffffff : 0xffe08a, 1, 18, 1); }
@@ -686,6 +695,12 @@ export class Combat {
     this.projs.push(p);
     return p;
   }
+  // the smoke screen covering a mech, whoever laid it
+  _inSmoke(a) {
+    const on = (m) => { const U = m.ab && m.ab.utility; return U && U.on && U.def.id === 'smoke' && (a.pos.x - m.smX) ** 2 + (a.pos.z - m.smZ) ** 2 < U.def.radius ** 2 ? U.def : null; };
+    let s = on(this.player); if (!s || !s.chaff) for (const m of this.allies) { const q = on(m); if (q && (!s || q.chaff)) s = q; } return s;
+  }
+  _smokeMiss(a) { const s = this._inSmoke(a); return !!s && this.rng() < s.miss; }
   _releaseProj(i) {
     const p = this.projs[i]; p.mesh.visible = false; (this.pFree[p.pool] || (this.pFree[p.pool] = [])).push(p.mesh);
     const l = this.projs.length - 1; this.projs[i] = this.projs[l]; this.projs.pop();
@@ -699,6 +714,7 @@ export class Combat {
         if (p.mT > 0) { p.mT -= dt; p.y -= dt * 1.2; if (p.mT <= 0) { this.addParts.emit(p.x - p.dx * 0.8, p.y, p.z - p.dz * 0.8, 0, 0, 0, 0.18, 1.8 * Math.min(1.6, p.size), 0.3, 0xffd080, 1); if (p.size > 1.5) sfxAt('missile', 0.9, p.x, p.z); } }
         else if (p.speed < p.mV) p.speed = Math.min(p.mV, p.speed + p.mA * dt);
       }
+      if (p.homing && p.team !== 'player') { const s = this._inSmoke(p.homing); if (s && s.chaff) p.homing = null; }   // chaff: nothing to lock on to
       if (p.homing && !(p.mT > 0)) {
         let t = p.homing;
         if (!t.alive) { t = p.homing = (p.team === 'player') ? this._nearestEnemy(p.x, p.z, 26) : null; }
@@ -741,6 +757,7 @@ export class Combat {
                 this._hitEnemy(e, p.damage, p); if (p.chain) this._chain(e, p);
                 if (p.aoe) { p.direct = e; impact = true; dead = true; break; }
                 this._impact(p.x, p.y, p.z, p.color, 'mech', false);
+                if (p.linger && p.linger.one) { const a = this.rng() * TAU, r = 0.9 * Math.sqrt(this.rng()), k = e.radius * 0.5; this._pool(e.pos.x - p.dx * k + Math.sin(a) * r, e.pos.z - p.dz * k + Math.cos(a) * r, p.linger); p.linger = null; }   // the fire drops on whatever it hit first
                 if (p.pierce > 0) { p.pierce--; p.hit.push(e); } else { dead = true; break; }
               }
             }
@@ -751,6 +768,7 @@ export class Combat {
               const rr = p.radius + a.radius * 0.85, ex = a.pos.x - p.x, ez = a.pos.z - p.z;
               if (ex * ex + ez * ez < rr * rr && p.hit.indexOf(a) < 0) {
                 if (a.invuln > 0) { p.hit.push(a); continue; }
+                if (this._smokeMiss(a)) { p.hit.push(a); p.homing = null; this.smoke(p.x, p.y, p.z, 1, 1.6, 0.6, 0xa89c8c, 0.6, 0.4); continue; }
                 a.takeDamage(p.damage, { team: 'enemy', proj: p });
                 if (p.status && a.applyStatus) a.applyStatus(p.status.name, p.status.dur);
                 this._impact(p.x, p.y, p.z, p.color, 'mech', false);
@@ -780,6 +798,7 @@ export class Combat {
     }
   }
   _pool(x, z, L) {
+    if (!L.fire && (!this._spT || this.time - this._spT > 0.12)) { this._spT = this.time; this.marks.splat(x, z, L.r * 1.05, L.color, this.time); }
     const ps = this.pools || (this.pools = []);
     for (const q of ps) if (Math.abs(q.x - x) < 1.3 && Math.abs(q.z - z) < 1.3 && q.L.color === L.color) { q.t = L.life; return; }
     if (ps.length >= 14) { const o = ps.shift(); this.root.remove(o.mesh); }
@@ -795,7 +814,7 @@ export class Combat {
       q.mesh.scale.setScalar(L.r * (0.92 + 0.08 * Math.sin(this.time * 6 + i)) * Math.min(1, q.t * 3));
       if (this.rng() < dt * 8) this.addParts.emit(q.x + (this.rng() - 0.5) * L.r * 1.6, 0.4, q.z + (this.rng() - 0.5) * L.r * 1.6, 0, 1.6, 0, 0.5, 0.7, 0.2, L.color, 0.8);
       if (q.tick > 0) continue; q.tick = 0.5;
-      for (const e of this.enemies) { if (!e.alive) continue; const dx = e.pos.x - q.x, dz = e.pos.z - q.z, rr = L.r + e.radius * 0.8; if (dx * dx + dz * dz < rr * rr) { this._hitEnemy(e, L.dps * 0.5, { src: this.player, el: L }); if (L.slow && e.applyStatus) e.applyStatus('slow', 0.8); } }
+      for (const e of this.enemies) { if (!e.alive) continue; const dx = e.pos.x - q.x, dz = e.pos.z - q.z, rr = L.r + e.radius * 0.8; if (dx * dx + dz * dz < rr * rr) { if (L.one) { if (this.time - (e._fireAt || -9) < 0.45) continue; e._fireAt = this.time; } this._hitEnemy(e, L.dps * 0.5, { src: this.player, el: L }); if (L.slow && e.applyStatus) e.applyStatus('slow', 0.8); } }
     }
   }
   _hitEnemy(e, dmg, p) { this.quiet = 0;
@@ -1199,6 +1218,7 @@ export class Combat {
   // A foot lands: thud, dust squeezed out from under it and, for your own mech, a jolt of the camera (main.js) that grows with mass.
   _footfall(m, side, k, fx, fz) {
     const mass = m.chassis.mass || 2, sc = m.model.scale, s = Math.sin(m.legYaw), c = Math.cos(m.legYaw), x = fx !== undefined ? fx : m.pos.x + (c * side * 0.8 + s * 0.9) * sc, z = fz !== undefined ? fz : m.pos.z + (-s * side * 0.8 + c * 0.9) * sc;
+    { const w = (0.34 + mass * 0.06) * sc; if (!m.phased) this.marks.foot(x, z, w, w * 1.45, m.legYaw, this.soft, this.time); }
     if (m !== this.player) { sfxAt('step', 0.35 + mass * 0.12, x, z); return; }
     // small things under a giant foot get crushed; the heavier the mech, the worse
     for (const e of this.enemies) { if (!e.alive || e.flying || e.radius > 1.05 || (e.def && e.def.static)) continue; const q = Math.hypot(e.pos.x - x, e.pos.z - z); if (q > 1.5 * sc + e.radius) continue; this._hitEnemy(e, mass * 14 + Math.min(e.maxHp, 200) * 0.12 * mass, { src: null }); this._impact(e.pos.x, 0.6, e.pos.z, 0xffd0a0, 'mech', false); if (!e.alive) { this.shakeAmt = Math.max(this.shakeAmt, 0.18); sfx('hitflesh', 0.7); } }
@@ -1650,7 +1670,7 @@ export class Combat {
       const sp = w.sp, pierceB = (de ? 1 : 0) + (sp === 'overpen' ? 2 : 0);
       let shotM = 1; if (sp === 'overload' && ++w.shots % 6 === 0) { shotM = 2; this.ring(mx, mz, 0.5, 2.2, 0.25, def.color); }
       const lobLife = def.lob ? Math.max(0.25, Math.min(w.ad || range * 0.7, range) / def.speed) : 0;
-      const lg = def.linger ? { r: def.linger.r, dps: def.linger.dps * dmgM, life: def.linger.life, color: def.linger.color, slow: def.linger.slow, melt: def.melt } : null;
+      const lg = def.linger ? { r: def.linger.r, dps: def.linger.dps * dmgM, life: def.linger.life, color: def.linger.color, slow: def.linger.slow, melt: def.melt, one: !!def.fire } : null;   // one: overlapping fires burn a target once, not once each
       for (let k = 0; k < def.count; k++) {
         const a = (this.rng() - 0.5) * 2 * sig; const ca = Math.cos(a), sa = Math.sin(a);
         this.fireProjectile({
@@ -1839,7 +1859,8 @@ export class Combat {
     if (id === 'targetLock') m.mark = on ? this._pickMark(m, a.def) : null; if (!on && a.def.ambush) m.ambT = 3;
     if (!on && a.def.exit && m.alive) { const w = id === 'gravityWell', x = w ? m.wx : m.pos.x, z = w ? m.wz : m.pos.z, R = w ? a.def.radius * 0.8 : 9; this.aoe(x, z, R, a.def.exit * (isP ? this.mods.dmgMult : 0.6), 'player', m); this.ragRing(x, z, 1, R, 0.5, m.chassis.accent, 1); this.explosionFx(x, z, R * 0.5, m.chassis.accent); sfxAt('boomM', 0.9, x, z); }
     if (id === 'jumpJets' && on) { this._startLeap(m, a.def); if (isP) this._addHeat(m, a.def.heat); sfxAt('launch', 0.8, m.pos.x, m.pos.z); this.smoke(m.pos.x, 0.6, m.pos.z, 8, 3, 1.4, 0xb8a890, 1, 0.5); }
-    if (id === 'scan') m.scanT = 0; if (id === 'smoke' && on) { m.smX = m.pos.x; m.smZ = m.pos.z; } if (id === 'sentry') { if (on) { if (a.def.twin) { this._deploySentry(m, a.def, -1); this._deploySentry(m, a.def, 1); } else this._deploySentry(m, a.def); } else if (m.sentry) { for (const s of this.sentries || []) if (s.m === m) s.t = 0; m.sentry = null; } }
+    if (id === 'scan') m.scanT = 0; if (id === 'smoke' && on) { const f = a.def.radius / 3; m.smX = m.pos.x + Math.sin(m.yaw) * f; m.smZ = m.pos.z + Math.cos(m.yaw) * f; }   // two thirds ahead, one third behind
+     if (id === 'sentry') { if (on) { if (a.def.twin) { this._deploySentry(m, a.def, -1); this._deploySentry(m, a.def, 1); } else this._deploySentry(m, a.def); } else if (m.sentry) { for (const s of this.sentries || []) if (s.m === m) s.t = 0; m.sentry = null; } }
     if (TIMED.has(id)) { if (on) a.used = 0; else if (a.free) { a.free = false; a.lockT = Math.max(a.lockT, 0.2); } else if (a.max > 1) { a.have = Math.max(0, a.have - 1); if (!(a.rT > 0)) a.rT = a.def.lock; a.lockT = Math.max(a.lockT, a.have > 0 ? 0.25 : a.rT); } else a.lockT = Math.max(a.lockT, a.def.lock); }   // full recharge even when ended early, so it cannot be tapped on and off
     if (id === 'cloak') { if (on) a.used = 0; else a.lockT = Math.max(a.lockT, (a.def.lock || 5) * Math.min(1, (a.used || 0) / (a.def.maxT || 3))); }   // short duration cap; recharge scales with time used
     const px = m.pos.x, pz = m.pos.z;
@@ -1854,7 +1875,7 @@ export class Combat {
         case 'brace': sfx('step', 1); this.ring(px, pz, 1, 6, 0.4, m.chassis.accent); this.smoke(px, 0.5, pz, 8, 3, 1.2, 0x9a8468, 1, 0.45); this.shakeAmt = Math.max(this.shakeAmt, isP ? 0.4 : 0); break;
         case 'targetLock': if (isP) sfx('ui', 0.9); break;
         case 'scan': sfx('shield', 0.7); break;
-        case 'smoke': sfxAt('vent', 1, px, pz); for (let i = 0; i < 26; i++) { const q = i * 2.4, r = a.def.radius * Math.sqrt(i / 26); this.smokeParts.emit(px, 1.5, pz, Math.sin(q) * r * 2, 1, Math.cos(q) * r * 2, 1.6, 1.5, 6, 0xa89c8c, 0.6, 0, 2); } break;
+        case 'smoke': sfxAt('vent', 1, px, pz); for (let i = 0; i < 40; i++) { const q = i * 2.4, r = a.def.radius * Math.sqrt(i / 40), vx = m.smX - px + Math.sin(q) * r, vz = m.smZ - pz + Math.cos(q) * r; this.smokeParts.emit(px, 1.5, pz, vx * 2, 1, vz * 2, 1.7, 1.5, 6.5, 0xa89c8c, 0.6, 0, 2); if (a.def.chaff) this.addParts.emit(px, 3, pz, vx * 2, 5 + this.rng() * 5, vz * 2, 1.3, 0.34, 0.2, i & 1 ? 0xffffff : 0xb8d4e8, 1, 6, 2); } break;
         case 'sentry': sfxAt('hcannon', 0.5, px, pz); break;
         case 'repair': sfx('heal', 0.7); this.ring(px, pz, 1, a.def.radius, 0.6, 0x60ff90); break;
         case 'orbitalStrike': this._orbitalSalvo(Math.max(1, Math.round(a.def.strikes * (0.75 + 0.25 * m.upow)))); a.t = 1.8; sfx('ultimate', 1); break;
@@ -1893,8 +1914,8 @@ export class Combat {
     m.revealT = Math.max(0, m.revealT - dt);
     const uid = U.def.id;
     m.shieldOn = U.on && uid === 'shield' && !m.shDown;
-    m.invisible = U.on && ((uid === 'cloak' && m.revealT <= 0) || uid === 'phaseShift' || (uid === 'smoke' && m.revealT <= 0 && (m.pos.x - m.smX) ** 2 + (m.pos.z - m.smZ) ** 2 < U.def.radius ** 2));
-    if (U.on && uid === 'smoke' && this.rng() < dt * 24) { const q = this.rng() * TAU, r = U.def.radius * Math.sqrt(this.rng()); this.smokeParts.emit(m.smX + Math.sin(q) * r, 0.8 + this.rng() * 2, m.smZ + Math.cos(q) * r, (this.rng() - 0.5) * 1.5, 0.5, (this.rng() - 0.5) * 1.5, 1.5, 3, 6.5, 0xa89c8c, 0.42, 0, 0.6); }
+    m.invisible = U.on && ((uid === 'cloak' && m.revealT <= 0) || uid === 'phaseShift' || (uid === 'smoke' && (m.revealT <= 0 || U.def.chaff) && (m.pos.x - m.smX) ** 2 + (m.pos.z - m.smZ) ** 2 < U.def.radius ** 2));
+    if (U.on && uid === 'smoke' && this.rng() < dt * 42) { const q = this.rng() * TAU, r = U.def.radius * Math.sqrt(this.rng()); this.smokeParts.emit(m.smX + Math.sin(q) * r, 0.8 + this.rng() * 2, m.smZ + Math.cos(q) * r, (this.rng() - 0.5) * 1.5, 0.5, (this.rng() - 0.5) * 1.5, 1.5, 3, 6.5, 0xa89c8c, 0.52, 0, 0.6); if (U.def.chaff) for (let i = 0; i < 2; i++) { const a = this.rng() * TAU, k = U.def.radius * Math.sqrt(this.rng()); this.addParts.emit(m.smX + Math.sin(a) * k, 2.5 + this.rng() * 3, m.smZ + Math.cos(a) * k, (this.rng() - 0.5) * 2, -0.6, (this.rng() - 0.5) * 2, 0.35 + this.rng() * 0.5, 0.4, 0.05, this.rng() < 0.5 ? 0xffffff : 0xb8d4e8, 1); } }
     if (U.on && uid === 'scan') this._scan(m, dt, U.def);
     if (U.on && U.def.maxT) { U.used = (U.used || 0) + dt; if (U.used >= U.def.maxT) this._setAb(m, 'utility', false); }
     m.boosting = U.on && (uid === 'dash' || uid === 'emberTrail');
@@ -2023,7 +2044,7 @@ export class Combat {
       if (e.alive && (e.boss || e.kind === 'heavy')) { e._stp = (e._stp || 0) + Math.hypot(e.pos.x - e._px, e.pos.z - e._pz); if (e._stp > 7) { e._stp -= 7; sfxAt('step', e.boss ? 1.5 : 1.1, e.pos.x, e.pos.z); const pd = Math.hypot(e.pos.x - this.player.pos.x, e.pos.z - this.player.pos.z); this.shakeAmt = Math.max(this.shakeAmt, (e.boss ? 0.4 : 0.16) * clamp(1.2 - pd / 40, 0, 1)); } }
       if (e.escaped) { if (!e._counted) { e._counted = true; ev.push({ type: 'enemyEscaped', enemy: e }); } this._forget(e); if (!e.removeMe && e.dispose) e.dispose(); e.alive = false; e.removeMe = true; }   // boss fled to the next room: no kill, no drops, gone this frame
       if (!e.alive && !e._counted) {
-        e._counted = true; ev.push({ type: 'enemyKilled', enemy: e }); if (e.champ) champDown(this, e);
+        e._counted = true; ev.push({ type: 'enemyKilled', enemy: e }); if (chunkOf(e.def || {}) === 'flesh') this.marks.splat(e.pos.x, e.pos.z, 1.2 + e.radius * 1.5, ACCENT_GORE[e.def.faction] || 0x8a2018, this.time); if (e.champ) champDown(this, e);
         this._addCharge(0.03);
         { const L = this.player.ab.ultimate; if (L.on && L.def.id === 'rampage' && this.player.alive) { const sec = Math.min(L.def.killExt, L.def.extMax - (L.ext || 0)); if (sec > 0) { L.ext = (L.ext || 0) + sec; L.charge = Math.min(1, L.charge + sec * L.def.drain / this._uDur()); } } }
         { const P = this.player, sp = P.st.sp; if (sp.siphon && P.alive) P.heat = Math.max(0, P.heat - sp.siphon); if (P.tree.kr) for (const w of P.weapons) w.brT = Math.max(w.brT, P.tree.kr); if (P.tree.ks && P.alive) P.tmpShield = Math.max(P.tmpShield, Math.min(P.maxHp * 0.2, P.tmpShield + P.maxHp * P.tree.ks)); if (sp.rampage) { P.rampT = 4; P.rampN = Math.min(5, (P.rampN || 0) + 1); } }
@@ -2107,7 +2128,7 @@ export class Combat {
     const p = this.player; if (p.mesh.visible) S.add(p.pos.x, p.pos.z, p.radius * (p.invisible ? 0.8 : 1.35));
     for (const a of this.allies) if (a.alive) S.add(a.pos.x, a.pos.z, a.radius * 1.35);
     for (const e of this.enemies) if (e.mesh.visible && e.body.visible && !(e.fade < 0.4)) S.add(e.pos.x, e.pos.z, e.radius * (e.flying ? 1.1 : 1.4), e.flying ? 3 : 0);
-    S.end(); this.scorch.update(this.time);
+    S.end(); this.scorch.update(this.time); this.marks.update(this.time);
   }
   _updateVisuals(dt) {
     const p = this.player, t = this.time;
@@ -2240,7 +2261,7 @@ export class Combat {
     this.enemies.length = 0;
     this.scene.remove(this.root);
     this.sysfx.dispose();
-    this.addParts.dispose(this.root); this.smokeParts.dispose(this.root); this.shadows.dispose(); this.scorch.dispose(); this.scrapfx.dispose(); fxReset();
+    this.addParts.dispose(this.root); this.smokeParts.dispose(this.root); this.shadows.dispose(); this.scorch.dispose(); this.marks.dispose(); this.scrapfx.dispose(); fxReset();
     const seen = new Set();
     this.root.traverse(o => {
       if (o.material && !Array.isArray(o.material) && !seen.has(o.material) && !sharedMat(o.material)) { seen.add(o.material); o.material.dispose(); }

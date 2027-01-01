@@ -323,9 +323,8 @@ export class UI {
     const prevScroll = prevEl ? prevEl.scrollTop : 0, prevLeft = prevEl ? prevEl.scrollLeft : 0;
     if (!S.titleSeen) {
       M.classList.add('titlescreen');
-      M.innerHTML = `<div class="title"><div class="rune">\u25C6 \u2756 \u25C6</div><h1><span>SKY</span><em>DELVER</em></h1><div class="sub">MECH DUNGEON DELVER</div>
-        <div class="tap">TAP TO BEGIN</div><div class="tagline">Crew your mech. Breach the ruins.<br>Push your luck. Extract with the loot.</div></div>`;
-      M.onclick = () => { M.classList.remove('titlescreen'); S.titleSeen = true; unlockAudio(); sfx('ui'); this._renderMenu(); this._syncBtn(); };
+      M.innerHTML = '<h1 class="sr">Skydelver. Tap to begin</h1>';   // the wall itself is drawn by titlescene.js
+      M.onclick = () => { M.classList.remove('titlescreen'); M.classList.add('unveil'); setTimeout(() => M.classList.remove('unveil'), 1500); S.titleSeen = true; unlockAudio(); sfx('ui'); sfx('crumble', 0.9); this._renderMenu(); this._syncBtn(); };
       return;
     }
     if (this.libOpen) return renderLibrary(this, M);
@@ -775,7 +774,7 @@ export class UI {
       const ws = (stc.weapons || []).filter((w, i) => w && grp[i] === g); if (!ws.length) continue;   // equipped weapons only, with their item modifiers
       items.push({ k: 'g' + g, label: 'G' + g, icon: gIcon(ws[0].id), col: WCOL[g - 1], def: true, kind: 'weapon', ws: ws.filter(w => WEAPONS[w.id]).map(w => ({ d: WEAPONS[w.id], rm: w.rateMult || 1, hm: w.heatMult || 1 })), tip: ws.map(w => gName(w.id)).join(' + ') });
     }
-    for (const se of (stc.sys || [])) if (SYSTEMS[se.id]) { const id = se.id; items.push({ k: 's' + id, label: SYSTEMS[id].name.replace(/^Radar: /, 'Radar ').replace('Chassis ', '').replace('Overclocked ', '').replace('Drive ', '').replace('Targeting Computer', 'Targeting').replace('Health Reader', 'Reader'), icon: icon(id), col: '#8fb86a', def: true, kind: 'sys', heat: SYSTEMS[id].heat * se.heatMul }); }
+    for (const se of (stc.sys || [])) if (SYSTEMS[se.id]) { const id = se.id; items.push({ k: 's' + id, label: SYSTEMS[id].name.replace(/^Radar: /, 'Radar ').replace('Chassis ', '').replace('Speed Booster', 'Booster').replace('Kick Thrusters', 'Thrusters').replace('Targeting Computer', 'Targeting').replace('Health Reader', 'Reader'), icon: icon(id), col: '#8fb86a', def: true, kind: 'sys', heat: SYSTEMS[id].heat * se.heatMul }); }
     for (const id of [ch.utility, stc.superId]) {
       const a = id && ABILITIES[id]; if (!a) continue;
       if (id === 'shield' && !stc.sh.max) continue;

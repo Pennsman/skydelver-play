@@ -704,6 +704,7 @@ export function weaponLoc(profile, itemId) {
 export const PLATE_V = 2;
 const _OLD_PLATE = { light: ['armor', 0.385, 0.385], reinforced: ['armorSide', 17.3 / 22, 17.3 / 45], siege: ['armorFront', 23.1 / 38, 23.1 / 60] };
 export function fixPlates(items) {
+  for (const it of items || []) if (it && it.type === 'system' && it.name) it.name = it.name.replace('Overclocked Servos', 'Speed Booster').replace('Drive Actuators', 'Kick Thrusters');   // servos and actuators are loadout parts; the devices have their own names
   for (const it of items || []) {
     if (it && it.type === 'weaponmod' && it.base === 'rack' && it.stats && it.stats.missileRate === undefined) { const v = R3(0.05 * _rscale(it.rarity | 0)); it.stats.missileRate = v; if (it.base0) it.base0.missileRate = v; rackLevel(it); }   // magazines from before they sped up the reload
     const o = it && it.type === 'plating' && it.av !== PLATE_V && _OLD_PLATE[it.base]; if (!o) continue; it.av = PLATE_V;
@@ -872,8 +873,8 @@ export const SYSTEMS = {
   bypass:     { id: 'bypass', name: 'Systems Bypass', icon: '\u{1F50C}', heat: 1.5, desc: 'Weapons and their controls stay live while a repair bay or the take-off pad has the mech shut down.' },
   shieldcircuit: { id: 'shieldcircuit', name: 'Shield Circuit', icon: '\u{1F6E1}\uFE0F', heat: 1.3, desc: 'Puts the shield on its own power. Overheating, repair bays and take-off no longer switch it off. Enemy fire still can.' },
   ejector:    { id: 'ejector', name: 'Ejection Seat', icon: '\u{1F4BA}', heat: 0.4, desc: 'You always eject when this mech is destroyed, instead of 1 time in 10. The mech is still lost, and you need another mech to go on.' },
-  actuators:  { id: 'actuators', name: 'Drive Actuators', icon: '\u2699\uFE0F', heat: 1.0, desc: '+40% acceleration and braking.' },
-  servos:     { id: 'servos', name: 'Overclocked Servos', icon: '\u{1F3C3}', heat: 1.2, desc: '+12% top speed.' },
+  actuators:  { id: 'actuators', name: 'Kick Thrusters', icon: '\u2699\uFE0F', heat: 1.0, desc: '+40% acceleration and braking.' },
+  servos:     { id: 'servos', name: 'Speed Booster', icon: '\u{1F3C3}', heat: 1.2, desc: '+12% top speed.' },
   stabilizers:{ id: 'stabilizers', name: 'Chassis Stabilizers', icon: '\u{1F300}', heat: 1.2, desc: 'Smoother, faster turning (+20% turn rate, +50% turn acceleration) and much steadier when hit, rammed or spun.' },
   targeting:  { id: 'targeting', name: 'Targeting Computer', icon: '\u{1F3AF}', heat: 1.4, desc: '-35% weapon spread.' },
   // weapon-compatibility augmentations (see canMount): a little crossover between the three weapon classes

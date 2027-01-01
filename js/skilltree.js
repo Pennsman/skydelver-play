@@ -35,7 +35,7 @@ const AB = {
   brace: { name: 'Siege Stance', sm: 'A+rateMult0.05 A:upkeep-15 A+guard0.03', n: [['Rolling Siege', 'A+speed0.25', 'Move more than twice as fast while dug in'], ['Deep Anchors', 'A+guard0.12', 'Take another 12% less damage while dug in']], x: ['Full Barrage', 'A+boost0.25', '+25% damage while dug in'] },
   jumpJets: { name: 'Jump Jets', sm: 'A:range8 A:lock-8 A:dmg15', n: [['Hot Landing', 'A+fire1', 'Sets the ground alight where you land'], ['Hard Landing', 'A:dmg40 A:radius20']], x: ['Double Jump', 'A+charges1', 'Holds two jumps'] },
   scan: { name: 'Sensor Sweep', sm: 'A:maxT12 A:lock-8 A:range10', n: [['Jam Signal', 'A+slow1', 'Enemies it finds are slowed'], ['Painted Targets', 'A+dmgMult0.1', 'Enemies it finds take another 10% damage']], x: ['Fire Control', 'A+rateMult0.25', 'Fire 25% faster during a sweep'] },
-  smoke: { name: 'Smoke Screen', sm: 'A:radius10 A:maxT12 A:lock-8', n: [['Choking Smoke', 'A+dps22', 'Hurts enemies inside it'], ['Thick Smoke', 'A:maxT30 A:radius10']], x: ['Spare Canister', 'A+charges1', 'Holds two smoke screens'] },
+  smoke: { name: 'Smoke Screen', sm: 'A:radius10 A:maxT12 A:lock-8', n: [['Choking Smoke', 'A+dps22', 'Hurts enemies inside it'], ['Thick Smoke', 'A:maxT30 A:radius10'], ['Metallic Chaff', 'A+chaff1', 'Jams radar in the smoke: firing no longer gives you away, and missiles lose their lock']], x: ['Spare Canister', 'A+charges1', 'Holds two smoke screens'] },
   sentry: { name: 'Sentry Gun', sm: 'A:maxT12 A:lock-8 A:dmg12', n: [['Long Barrel', 'A:range25 A:dmg15'], ['Fast Feed', 'A:rate25']], x: ['Twin Guns', 'A+twin1', 'Sets down two guns'] },
   staticVeil: { name: 'Static Veil', sm: 'A:dmg15 A:radius10 A:regenMul10', n: [['Forked', 'A+targets2', 'Strikes up to 4 enemies at once'], ['Fast Pulse', 'A:interval-25']], x: ['Numbing Current', 'A+stun0.35 A:dmg25', 'Its lightning stuns for a moment'] },
   phaseShift: { name: 'Phase Shift', sm: 'A:maxT10 A:lock-8 A:upkeep-12', n: [['Violent Return', 'A+exit140', 'Coming back blasts everything around you'], ['Short Absence', 'A:lock-20']], x: ['Out of Nowhere', 'A+ambush0.6', '+60% damage for 3s after you come back'] },
@@ -82,7 +82,7 @@ const W = {
   bastion:   { ab: 'L', arms: [['big', 'L', 0], ['msl', 'F', 0, 1], ['armor', 'W', 0, 1], ['frame', 'D', 1, 0], ['cool', 'S', 1, 1], ['gun', 'D', 0, 0]], sig: ['Bigger Shells', 'big:d15 big:a25'], curl: 0, gap: [3] },
   hornet:    { ab: 'T', arms: [['msl', 'W', 0], ['drive', 'S', 0, 0], ['hull', 'D', 2, 0], ['cool', 'F', 0, 0], ['gun', 'S', 2, 2]], sig: ['Hornet Swarm', 'msl1 wh20'], curl: -0.55, gap: [0] },
   kestrel:   { ab: 'F', arms: [['gun', 'L', 2], ['drive', 'W', 0, 1], ['cool', 'T', 0, 1], ['beam', 'S', 2, 0]], sig: ['Endless Belts', 'machinegun:l60 machinegun:m40 machinegun:d10'], curl: 0.6, gap: [] },
-  brand:     { ab: 'T', arms: [['fire', 'F', 0], ['armor', 'D', 0, 2], ['cool', 'W', 1, 2], ['hull', 'S', 0, 0], ['gun', 'T', 3, 2]], sig: ['Burn It Down', 'fire:d16 fire:g12'], curl: -0.2, gap: [3] },
+  brand:     { ab: 'T3', arms: [['fire', 'F', 0], ['armor', 'D', 0, 2], ['cool', 'W', 1, 2], ['hull', 'S', 0, 0], ['gun', 'T', 3, 2]], sig: ['Burn It Down', 'fire:d16 fire:g12'], curl: -0.2, gap: [3] },
   anvil:     { ab: 'L', arms: [['gun', 'T', 0], ['big', 'D', 2, 1], ['frame', 'W', 0, 0], ['cool', 'S', 1, 0], ['armor', 'F', 0, 0], ['beam', 'D', 1, 0]], sig: ['Foreman', 'gun:r14 gun:m30'], curl: 0.1, gap: [2] },
   tempest:   { ab: 'T', arms: [['bolt', 'T', 1], ['cool', 'S', 1, 0], ['power', 'F', 1, 0], ['drive', 'D', 0, 1], ['shield', 'W', 0, 0]], sig: ['Eye of the Storm', 'bolt:c1 bolt:d10 sr20'], curl: 0.7, gap: [] },
   veil:      { ab: 'F', arms: [['void', 'F', 2], ['drive', 'S', 0, 1], ['cool', 'D', 0, 0], ['power', 'S', 0, 0], ['shield', 'T', 1, 2]], sig: ['Thousand Needles', 'needle:r16 void:p1'], curl: -0.7, gap: [1] },
@@ -107,6 +107,7 @@ const SHAPE = {
   S: [['s', 100, 0, -1], ['s', 168, 26, 0], ['s', 234, 50, 1], ['n', 306, 52, 2], ['s', 366, 14, 3], ['x', 344, -56, 4], ['s', 200, -36, 0]],
   D: [['s', 100, 0, -1], ['s', 168, 40, 0], ['s', 168, -40, 0], ['n', 236, 0, 1, 2], ['s', 302, 44, 3], ['s', 302, -44, 3], ['x', 370, 0, 4, 5]],
   L: [['s', 104, 27, -1], ['s', 104, -27, -1], ['s', 176, 35, 0], ['s', 176, -35, 1, 2], ['s', 248, 43, 2], ['s', 248, -43, 3], ['n', 320, 48, 4], ['n', 320, -48, 5], ['x', 382, 0, 6, 7]],
+  T3: [['s', 100, 0, -1], ['n', 176, 0, 0], ['s', 240, 54, 1], ['s', 250, 0, 1], ['s', 240, -54, 1], ['n', 314, 62, 2], ['x', 330, 0, 3], ['n', 314, -62, 4]],   // T with a third notable
   T: [['s', 100, 0, -1], ['n', 176, 0, 0], ['s', 240, 54, 1], ['s', 250, 0, 1], ['s', 240, -54, 1], ['n', 314, 62, 2], ['x', 330, 0, 3], ['s', 314, -62, 4]],
 };
 
