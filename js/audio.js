@@ -107,4 +107,4 @@ export function setListener(x, z) { ear.x = x; ear.z = z; }
 // ---- score
 export function setMusic(on) { musicOn = !!on; if (!ctx) return; if (musicOn) music.start(); else music.stop(); }
 export function musicState(o) { Object.assign(state, o); if (music) Object.assign(music.state, o); }
-export const audioDebug = () => ({ ctx: ctx && ctx.state, level: music && music.level, voices, ready: Object.keys(raw).length, of: QUEUE.length, takes: Object.fromEntries(Object.entries(takes).map(([k, t]) => [k, t.map(x => +(x.at * 1000).toFixed(0))])), state });
+export const audioDebug = () => ({ ctx: ctx && ctx.state, level: music && music.level, song: music && music.song, voices, ready: Object.keys(raw).length, of: QUEUE.length, takes: Object.fromEntries(Object.entries(takes).map(([k, t]) => [k, t.map(x => +(x.at * 1000).toFixed(0))])), state });

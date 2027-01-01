@@ -502,7 +502,7 @@ function updateDrop(r, dt, skip) {
 let scoreT = 0;
 function feedScore(now) {
   if (now - scoreT < 120) return; scoreT = now; const r = run, fight = state === 'run' && r && !r.over;
-  if (!fight) { musicState({ mode: 'menu', heat: 0, boss: false, low: false, paused: false }); return; }
+  if (!fight) { musicState({ mode: 'menu', heat: 0, boss: false, low: false, paused: false, song: rogue && profile.camp ? Math.min(2, profile.camp.act | 0) : 0 }); return; }
   const c = r.combat, P = c.player; setListener(r.camPos.x, r.camPos.z); let x = 0, boss = false;
   for (const e of c.enemies) { if (!e.alive || !e.alerted || (e.ent && !e.ent.done)) continue; const d = Math.hypot(e.pos.x - P.pos.x, e.pos.z - P.pos.z); if (d > 65) continue; if (e.boss || e.kind === 'titan') boss = true; x += (0.6 + e.radius) * (e.def.static && d > 40 ? 0.2 : d < 38 ? 1 : 0.45); }
   musicState({ mode: 'run', heat: 1 - Math.exp(-x / 9), boss, low: P.hp < P.maxHp * 0.25 && P.alive, paused: paused || power.dark, env: (r.mission && r.mission.env) || (r.def.id === 'station' ? 'station' : 'dune') });

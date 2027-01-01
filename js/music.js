@@ -1,7 +1,7 @@
 // Adaptive score. One endless pattern with many layers; what is happening in the fight decides which layers you hear:
 // hangar -> exploring (drone, oud, a lonely reed) -> hunted (bass, frame drum) -> battle (war drums, strings, anvil) -> boss (horns, choir, double drums).
 // Layers are always in step with each other, so they can come in the moment a fight starts and thin out slowly after it.
-// Outside a run the recorded title theme plays instead; the hangar layers are only the fallback if its file cannot be loaded.
+// Outside a run a recorded song plays instead (SONGS, by how far the campaign has come); the hangar layers are only the fallback if its file cannot be loaded.
 const BPM = [80, 88, 98, 106, 114];
 //             hangar explore hunted battle boss
 const MIX = {
@@ -24,22 +24,25 @@ const RIFF = [[0, 0, 1, 0, 4, 0, 1, 0, 0, 0, 1, 0, 5, 4, 1, 0], [0, 0, 4, 0, 5, 
 const OUD = [[[0, 0], [3, 1], [4, 2], [8, 1], [10, 0]], [[0, 4], [2, 5], [4, 4], [7, 2], [8, 1], [12, 0]], [[0, 0], [6, 4], [8, 5], [11, 4], [12, 2]], [[4, 7], [6, 5], [7, 4], [10, 2], [12, 1], [14, 0]]];
 const REED = [[[0, 4], [8, 5]], [[0, 4], [6, 2], [10, 1]], [[0, 0]], [[4, 7], [10, 5]]];
 
-// Title theme: "Last Man Aboard". The file repeats a little of itself at both ends, so the loop stays seamless even where a decoder adds padding.
-const TITLE = { url: new URL('../audio/title.mp3', import.meta.url), from: 0.25, length: 113.7, vol: 1.3 };
+// Menu songs: "Last Man Aboard" on the title screen and in act 1, "Three Cells of Fuel" from act 2, "Nobody Buries the Machine" from act 3.
+// Each file repeats a little of itself at both ends, so the loop stays seamless even where a decoder adds padding.
+const song = (url, length) => ({ url, from: 0.25, length, vol: 1.3 });
+const SONGS = [song(new URL('../audio/title.mp3', import.meta.url), 113.7), song(new URL('../audio/fuel.mp3', import.meta.url), 112.559), song(new URL('../audio/buries.mp3', import.meta.url), 118.153)];
 
 export function createMusic(ctx, out, buffer) {
   const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 14000; lp.Q.value = 0.4; lp.connect(out);
   const L = {}; for (const k in MIX) { L[k] = ctx.createGain(); L[k].gain.value = 0; L[k].connect(lp); }
   let on = false, level = 0, next = 0, step = 0, bar = 0, bpm = BPM[0], key = 0, heat = 0, hold = 0, last = 0, loops = [], accent = false, cut = 14000, sect = 0;
-  const S = { mode: 'menu', heat: 0, boss: false, low: false, paused: false, env: 'dune' };
+  const S = { mode: 'menu', heat: 0, boss: false, low: false, paused: false, env: 'dune', song: 0 };
   let s = 5; const rnd = () => { s = (s * 16807) % 2147483647; return s / 2147483647; }, pick = (a) => a[(rnd() * a.length) | 0];
   let now = { low: PAT.low[0], mid: PAT.mid[0], frame: PAT.frame[0], rim: PAT.rim[0], bass: PAT.bass[0], anvil: PAT.anvil[0], riff: RIFF[0], oud: null, reed: null };
 
   // Loaded when a menu opens and let go when a run starts: decoded, it takes about 40 MB, which a phone wants back during a fight.
   let theme = null; const themed = () => level === 0 && !(theme && theme.failed);
   function themeOn() {
-    if (theme) return; const me = theme = {};
-    fetch(TITLE.url).then(q => { if (!q.ok) throw new Error('title theme: ' + q.status); return q.arrayBuffer(); }).then(a => (theme === me ? ctx.decodeAudioData(a) : null)).then(b => {
+    if (theme && theme.song === S.song) return; if (theme) { const was = theme.failed; themeOff(0.5); if (was) mix(ctx.currentTime); }
+    const me = theme = { song: S.song }, TITLE = SONGS[S.song] || SONGS[0];
+    fetch(TITLE.url).then(q => { if (!q.ok) throw new Error('menu song: ' + q.status); return q.arrayBuffer(); }).then(a => (theme === me ? ctx.decodeAudioData(a) : null)).then(b => {
       if (!b || theme !== me) return; const n = me.n = ctx.createBufferSource(), g = me.g = ctx.createGain(), t = ctx.currentTime;
       n.buffer = b; n.loop = true; n.loopStart = TITLE.from; n.loopEnd = TITLE.from + TITLE.length; g.gain.value = 0; g.gain.setTargetAtTime(TITLE.vol, t, 0.15); n.connect(g); g.connect(lp); n.onended = () => g.disconnect(); n.start(t, TITLE.from);
     }).catch(() => { if (theme === me) { me.failed = true; if (on) mix(ctx.currentTime); } });
@@ -84,7 +87,7 @@ export function createMusic(ctx, out, buffer) {
     while (next < t + ahead) { if (step === 0) newBar(); if (!themed()) play(next); bpm += (BPM[level] - bpm) * 0.12; next += 15 / bpm; if (++step > 15) { step = 0; bar++; } }
   }
   return {
-    state: S, tick, get level() { return level; },
+    state: S, tick, get level() { return level; }, get song() { return theme && theme.n ? theme.song : -1; },
     start() { if (on) return; on = true; next = 0; last = ctx.currentTime; mix(ctx.currentTime); tick(); },
     stop() { if (!on) return; on = false; const t = ctx.currentTime; themeOff(0.25); for (const n in L) { L[n].gain.cancelScheduledValues(t); L[n].gain.setTargetAtTime(0, t, 0.25); } for (const l of loops) l.n.stop(t + 1.5); loops = []; },
   };
