@@ -1,10 +1,10 @@
 // Shared lighting for level + mech materials: world-space textures, a warm torch around the player, and 4 dynamic "event" lights
 // (muzzle flashes, explosions) that are plain uniforms, so they cost no extra draw calls and never recompile a shader.
 import * as THREE from 'three';
-import { getTex } from './tex.js';
+import { getTex, getRelief } from './tex.js';
 
 export const LEVEL_FX = {
-  uFloor: { value: null }, uWall: { value: null },
+  uFloor: { value: null }, uWall: { value: null }, uFloorN: { value: null }, uWallN: { value: null }, uGrime: { value: null }, uRelief: { value: 1 },   // uRelief 0 = low quality: skips the relief and wear altogether
   uPlayer: { value: new THREE.Vector3(1e5, 0, 1e5) }, uTime: { value: 0 }, uWarm: { value: new THREE.Color(1.0, 0.62, 0.3) },
   uFxP: { value: [0, 1, 2, 3].map(() => new THREE.Vector4(0, -1e4, 0, 1)) }, uFxC: { value: [0, 1, 2, 3].map(() => new THREE.Vector3()) },
 };
@@ -40,16 +40,16 @@ vec3 fxLit(vec3 wp, vec3 n){ vec3 s = vec3(0.0);
 
 // opt (campaign looks): {floor, wall: texture names, warm: torch colour hex, dirt: 0..1 how strongly walls darken toward the ground}. Per material, so the hangar keeps its own look.
 export function patchLevelMat(mat, opt) {
-  LEVEL_FX.uFloor.value = getTex('floor'); LEVEL_FX.uWall.value = getTex('wall');
-  const own = opt ? { uFloor: { value: getTex(opt.floor || 'floor') }, uWall: { value: getTex(opt.wall || 'wall') }, uWarm: { value: new THREE.Color(1, 0.62, 0.3) } } : null;
+  LEVEL_FX.uFloor.value = getTex('floor'); LEVEL_FX.uWall.value = getTex('wall'); LEVEL_FX.uFloorN.value = getRelief('floor'); LEVEL_FX.uWallN.value = getRelief('wall'); LEVEL_FX.uGrime.value = getTex('grime');
+  const own = opt ? { uFloor: { value: getTex(opt.floor || 'floor') }, uWall: { value: getTex(opt.wall || 'wall') }, uFloorN: { value: getRelief(opt.floor || 'floor') }, uWallN: { value: getRelief(opt.wall || 'wall') }, uWarm: { value: new THREE.Color(1, 0.62, 0.3) } } : null;
   if (own && opt.warm !== undefined) own.uWarm.value.setHex(opt.warm);
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, LEVEL_FX, own);
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWP; varying vec3 vWN;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWP = (modelMatrix * vec4(position, 1.0)).xyz; vWN = normalize(mat3(modelMatrix) * normal);');
+      .replace('#include <common>', '#include <common>\nattribute float aT; varying float vT; varying vec3 vWP; varying vec3 vWN;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWP = (modelMatrix * vec4(position, 1.0)).xyz; vWN = normalize(mat3(modelMatrix) * normal); vT = 6.0 - aT;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWP; varying vec3 vWN; uniform sampler2D uFloor; uniform sampler2D uWall; uniform vec3 uPlayer; uniform float uTime; uniform vec3 uWarm;\n' + FX_GLSL)
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWP; varying vec3 vWN; varying float vT; uniform sampler2D uFloor; uniform sampler2D uWall; uniform sampler2D uFloorN; uniform sampler2D uWallN; uniform sampler2D uGrime; uniform float uRelief; uniform vec3 uPlayer; uniform float uTime; uniform vec3 uWarm;\n' + FX_GLSL)
       .replace('#include <color_fragment>', `#include <color_fragment>
         vec3 lN = normalize(vWN);
         float lUp = smoothstep(0.5, 0.85, lN.y);
@@ -59,7 +59,18 @@ export function patchLevelMat(mat, opt) {
         float big = texture2D(uFloor, vWP.xz * 0.019 + 0.37).g;
         float baseDark = mix(0.55, 1.0, smoothstep(0.0, 3.2, vWP.y));
         diffuseColor.rgb *= tex * 1.22 * (0.82 + 0.34 * big) * mix(baseDark, 1.0, lUp * 0.8);
-        diffuseColor.rgb *= mix(1.0, 1.18, smoothstep(5.0, 9.0, vWP.y) * (1.0 - lUp));`)
+        diffuseColor.rgb *= mix(1.0, 1.18, smoothstep(5.0, 9.0, vWP.y) * (1.0 - lUp));
+        if (uRelief > 0.0) {   // wear: blotches, stains running down from the top edge, a pale chipped lip, damp feet
+          float wl = 1.0 - lUp, along = abs(lN.x) > abs(lN.z) ? vWP.z : vWP.x;
+          float g1 = texture2D(uGrime, mix(vec2(along, vWP.y), vWP.xz, lUp) * 0.061).r, g2 = texture2D(uGrime, vec2(along * 0.083, vWP.y * 0.02)).g;
+          float run = g2 * smoothstep(5.0, 0.2, vT) * wl, lip = smoothstep(0.2 + 0.4 * g1, 0.06, vT) * wl;
+          diffuseColor.rgb *= mix(1.0, mix(0.5, 1.32, g1), max(wl, 0.85 * smoothstep(2.0, 4.0, vWP.y)));
+          diffuseColor.rgb *= mix(vec3(1.0), vec3(0.4, 0.34, 0.27), run) * (1.0 + 0.8 * lip) * mix(1.0, mix(0.6, 1.0, smoothstep(0.0, 2.6, vWP.y)), wl); }`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        if (uRelief > 0.0) {   // relief: light catches joints and chips instead of meeting one flat sheet
+          bool ax = abs(lN.x) > abs(lN.z); vec2 q = (mix(texture2D(uWallN, (ax ? vWP.zy : vWP.xy) * 0.2).rg, texture2D(uFloorN, vWP.xz * 0.2).rg, lUp) - 0.502) * (6.0 - 2.8 * lUp) * uRelief;
+          lN = normalize(lN - (lUp > 0.5 || !ax ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0)) * q.x - (lUp > 0.5 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0)) * q.y);
+          normal = normalize((viewMatrix * vec4(lN, 0.0)).xyz); }`)
       .replace('#include <opaque_fragment>', `
         { float dTorch = distance(vWP.xz, uPlayer.xz);
           float fall = smoothstep(34.0, 2.0, dTorch);
@@ -75,7 +86,7 @@ export function patchLevelMat(mat, opt) {
           outgoingLight += uWarm * smoothstep(0.55, 1.0, hz) * 0.03 * smoothstep(7.0, 0.0, vWP.y) * smoothstep(4.0, 26.0, dTorch); }
         #include <opaque_fragment>`);
   };
-  mat.customProgramCacheKey = () => 'levelfx2';
+  mat.customProgramCacheKey = () => 'levelfx3';
   mat.needsUpdate = true;
 }
 

@@ -103,7 +103,7 @@ export class AutoQuality {
     if (rawDt > 0.25 && ++this.hitch < 4) { this._win(0.4); return; }   // tab switch / loading hitch, unless they keep coming
     if (rawDt <= 0.25) this.hitch = 0;
     if (this.skip > 0) { this.skip -= rawDt; return; }   // windows are in seconds, so a struggling phone steps down just as fast
-    this.n++; this.el += rawDt; if (rawDt > 0.0225) this.slow++;
+    this.n++; this.el += rawDt; if (rawDt > 0.024) this.slow++;
     if (this.el < 1.6) return;
     const ms = this.el / this.n, bad = this.slow > this.n * 0.6, good = this.slow < this.n * 0.05; this._win(0);
     this.bad = bad ? this.bad + 1 : 0; this.good = good ? this.good + 1 : 0;
@@ -116,4 +116,6 @@ export class AutoQuality {
 }
 // auto ladder: [quality, max device pixel ratio]
 export const LADDER = [[0, 1], [1, 1], [1, 1.35], [2, 1.5], [2, 2]];
+// phones stop one step short of the top on auto: it looks nearly the same in the hand and runs much cooler
+export const topLevel = () => LADDER.length - (window.matchMedia && matchMedia('(pointer: coarse)').matches ? 2 : 1);
 export const FIXED = { low: [0, 1], medium: [1, 1.35], high: [2, 2] };

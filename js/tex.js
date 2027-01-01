@@ -171,9 +171,22 @@ function skinTex() {
   return field((i) => { const e = Math.min(1, v.ed[i] / 0.34), b = st(0, 0.16, w.ed[i] + (n[i] - 0.5) * 0.12); const h = 0.18 + 0.42 * Math.sqrt(e) + 0.24 * b + (n[i] - 0.5) * 0.35 + (g[i] - 0.5) * 0.18; return [h, 0.72 + (n[i] - 0.5) * 0.9 + (v.ci[i] - 0.5) * 0.16, h]; }, 4);
 }
 
+// GRIME: R = broad blotches, G = narrow streaks that run down a wall. Tiny: it is only ever seen blown up
+function grimeTex() {
+  const S = 128, a = fbm(S, 4, 4, 201), b = fbm(S, 24, 2, 203), c = fbm(S, 5, 3, 207), [k, ctx] = mk(S);
+  paintField(ctx, S, (x, y) => { const i = y * S + x; return [st(0.28, 0.72, a[i]) * 255, st(0.5, 0.78, b[((y >> 5) * 8 % S) * S + x] * 0.6 + c[i] * 0.4) * 255, 0]; }); return toTexture(k, 2);
+}
+// relief for a surface, worked out from the brightness of its own texture (dark joints sink, pale faces stand out): RG = slope. Nothing to download
+const reliefs = {};
+export function getRelief(name) {
+  if (reliefs[name]) return reliefs[name]; const src = getTex(name).image, S = src.width, s = src.getContext('2d').getImageData(0, 0, S, S).data, d = new Uint8Array(S * S * 4), m = S - 1, h = (x, y) => s[((y & m) * S + (x & m)) * 4 + 1];
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const i = ((m - y) * S + x) * 4, gx = (h(x + 1, y) - h(x - 1, y) + h(x + 2, y) - h(x - 2, y)) * 0.6, gy = (h(x, y - 1) - h(x, y + 1) + h(x, y - 2) - h(x, y + 2)) * 0.6; d[i] = Math.max(0, Math.min(255, 128 + gx)); d[i + 1] = Math.max(0, Math.min(255, 128 + gy)); d[i + 2] = 255; d[i + 3] = 255; }
+  const t = new THREE.DataTexture(d, S, S, THREE.RGBAFormat); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; return (reliefs[name] = t);
+}
+
 const cache = {};
 export function getTex(name) {
-  if (!cache[name]) cache[name] = ({ floor: floorTex, wall: wallTex, armor: armorTex, steel: steelTex, hide: hideTex, skin: skinTex,
+  if (!cache[name]) cache[name] = ({ floor: floorTex, wall: wallTex, armor: armorTex, steel: steelTex, hide: hideTex, skin: skinTex, grime: grimeTex,
     sand: sandTex, rockF: () => rockTex(false), rockW: () => rockTex(true), slabF: () => slabTex(false), slabW: () => slabTex(true), iceF: () => iceTex(false), iceW: () => iceTex(true), hiveF: () => hiveTex(false), hiveW: () => hiveTex(true) })[name]();
   return cache[name];
 }

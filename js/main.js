@@ -11,7 +11,7 @@ import { Pad } from './gamepad.js';
 import { UI } from './ui.js';
 import { LEVEL_FX } from './levelfx.js';
 import { AMB } from './ambient.js';
-import { PostFX, AutoQuality, LADDER, FIXED } from './postfx.js';
+import { PostFX, AutoQuality, LADDER, FIXED, topLevel } from './postfx.js';
 import { Hangar } from './hangar.js';
 import { TitleScene } from './titlescene.js';
 import * as Mechs from './mechs.js';
@@ -33,7 +33,7 @@ function resize() {
   const pr = Math.min(window.devicePixelRatio || 1, cap);
   if (renderer.getPixelRatio() !== pr) renderer.setPixelRatio(pr);
   renderer.setSize(w, h, false); post.setup(q, w * pr, h * pr); root.classList.toggle('post', post.on);
-  camera.aspect = w / h; camera.updateProjectionMatrix(); viewH = h * pr; AMB.scale.value = viewH * 0.98; AMB.n = [500, 1100, 2000][q];
+  camera.aspect = w / h; camera.updateProjectionMatrix(); viewH = h * pr; AMB.scale.value = viewH * 0.98; AMB.n = [500, 1100, 2000][q]; LEVEL_FX.uRelief.value = q ? 1 : 0;
   if (run) run.combat.setViewportHeight(viewH);
 }
 let viewH = 700;
@@ -133,7 +133,7 @@ const handlers = {
   inRun: () => state === 'run' && !!run,
   onPause: (v) => setPaused(v),
   getSettings: () => settings,
-  onSetting: (k, v) => { settings[k] = v; saveSettings(); if (k === 'volume') setMasterVolume(v); if (k === 'music') setMusic(v); if (k === 'gfx') { autoQ.reset(LADDER.length - 1); settings.autoQ = autoQ.level; saveSettings(); resize(); } if (k === 'buzz' && v) buzz(30); },
+  onSetting: (k, v) => { settings[k] = v; saveSettings(); if (k === 'volume') setMasterVolume(v); if (k === 'music') setMusic(v); if (k === 'gfx') { autoQ.reset(topLevel()); settings.autoQ = autoQ.level; saveSettings(); resize(); } if (k === 'buzz' && v) buzz(30); },
   onPreview: (cid, weapons, offset) => hangar.show(cid, weapons, offset, chassisFor(cid, mechOf(profile, cid))),
   onLibPreview: (it) => { if (it.foe) return hangar.showFoe(it.foe, -0.08); if (it.mech) hangar.show(it.mech[0], it.mech[1], -0.08); return null; },
   onAbandon: () => abandonRun(),
@@ -199,7 +199,7 @@ pad = ui.pad = new Pad(root, input, ui, { inRun: () => state === 'run' && !!run 
 
 let state = 'menu';
 let run = null;
-autoQ = new AutoQuality(Math.max(0, settings.autoQ | 0), LADDER.length - 1, (l) => { settings.autoQ = l; saveSettings(); resize(); });
+autoQ = new AutoQuality(Math.max(0, settings.autoQ | 0), topLevel(), (l) => { settings.autoQ = l; saveSettings(); resize(); });
 let title = new TitleScene(renderer);
 hangar.bind(ui.el.menu, () => state === 'menu' || ui.libOpen);
 new ResizeObserver(resize).observe(root); window.addEventListener('resize', resize); resize();
@@ -721,13 +721,16 @@ input.aimFn = (cx, cy) => {
 };
 
 // ---------- loop ----------
-let last = performance.now();
+let last = performance.now(), due = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   if (document.hidden) { last = now; return; }
   pad.poll(now);
   const menu = state === 'menu' || ui.libOpen;   // the library can also open over a paused run
   if (menu && now - last < 30) return;   // the hangar runs at ~30 fps: cool phone, long battery
+  if (!menu) {   // 60 a second is enough on any screen (a 120 Hz phone would draw everything twice); a paused picture barely needs drawing at all
+    if (state === 'run' && paused ? now - last < 95 : now < due - 1.5) return; due = Math.max(due + 1000 / 61.5, now);
+  }
   const raw = (now - last) / 1000, dt = Math.min(0.05, raw); last = now; feedScore(now);
   if (state === 'run' && !paused && !FIXED[settings.gfx]) autoQ.frame(raw);
   if (state === 'run' && run && !paused) updateRun(dt * (run.combat && run.combat.timeScale || 1));

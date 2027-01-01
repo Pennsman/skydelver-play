@@ -11,7 +11,7 @@ const FACES = [
   { n: [0, 0, -1], v: [[1, -1, -1], [-1, -1, -1], [-1, 1, -1], [1, 1, -1]] },
 ];
 export class Batch {
-  constructor() { this.p = []; this.n = []; this.c = []; this.i = []; this.v = 0; }
+  constructor() { this.p = []; this.n = []; this.c = []; this.i = []; this.v = 0; this.e = []; }   // e: [vertex, distance below the top edge] on upright faces, for wear along edges
   box(cx, cy, cz, sx, sy, sz, col, rot = 0) {
     if (sx <= 0 || sy <= 0 || sz <= 0) return;
     const hx = sx / 2, hy = sy / 2, hz = sz / 2;
@@ -23,6 +23,7 @@ export class Batch {
         this.p.push(cx + lx * cs + lz * sn, cy + q[1] * hy, cz - lx * sn + lz * cs);
         this.n.push(nx, f.n[1], nz);
         this.c.push(col[0], col[1], col[2]);
+        if (!f.n[1] && sy > 0.6) this.e.push(this.p.length / 3 - 1, hy - q[1] * hy);
       }
       const b = this.v;
       this.i.push(b, b + 1, b + 2, b, b + 2, b + 3);
@@ -91,7 +92,8 @@ export class Batch {
   quad(a, b, c, d, na, nb, nc, nd, ca, cb, cc, cd) {
     const ux = c[0] - a[0], uy = c[1] - a[1], uz = c[2] - a[2], vx = d[0] - b[0], vy = d[1] - b[1], vz = d[2] - b[2], fl = (uy * vz - uz * vy) * na[0] + (uz * vx - ux * vz) * na[1] + (ux * vy - uy * vx) * na[2] < 0;
     this.p.push(...a, ...b, ...c, ...d); this.n.push(...na, ...nb, ...nc, ...nd); this.c.push(ca[0], ca[1], ca[2], cb[0], cb[1], cb[2], cc[0], cc[1], cc[2], cd[0], cd[1], cd[2]);
-    const v = this.v; if (fl) this.i.push(v, v + 2, v + 1, v, v + 3, v + 2); else this.i.push(v, v + 1, v + 2, v, v + 2, v + 3); this.v += 4;
+    const v = this.v, top = Math.max(a[1], b[1], c[1], d[1]); if (Math.abs(na[1]) < 0.5 && top - Math.min(a[1], b[1], c[1], d[1]) > 0.6) this.e.push(v, top - a[1], v + 1, top - b[1], v + 2, top - c[1], v + 3, top - d[1]);
+    if (fl) this.i.push(v, v + 2, v + 1, v, v + 3, v + 2); else this.i.push(v, v + 1, v + 2, v, v + 2, v + 3); this.v += 4;
   }
   // upright drum with smooth sides and a flat lid
   drum(x, y, z, r, h, col, lid = col, seg = 10, r2 = r) {
@@ -111,6 +113,7 @@ export class Batch {
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.p), 3));
     g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(this.n), 3));
     g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(this.c), 3));
+    if (this.e.length) { const t = new Float32Array(this.v), e = this.e; for (let i = 0; i < e.length; i += 2) t[e[i]] = 6 - e[i + 1]; g.setAttribute('aT', new THREE.BufferAttribute(t, 1)); }   // 0 (or no attribute) = nowhere near an edge
     g.setIndex(new THREE.BufferAttribute(this.v > 65000 ? new Uint32Array(this.i) : new Uint16Array(this.i), 1));
     g.computeBoundingSphere();
     return new THREE.Mesh(g, mat);
