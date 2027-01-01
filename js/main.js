@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CHASSIS, DUNGEONS, ENEMY_KINDS, MECH_WT, isGun, SAVE_KEY, OLD_SAVE_KEYS, fixPlates, computeStats, makeRng, DEFAULT_SYSTEMS, newProfile, migrateProfile, enabledItems, enabledOn, weaponLoc, toggleItem, equipWeapon, equipItem, unequipItem, weaponItems, superItem, sanitizeWeapons, syncGroups, ensureWeapons, CLASS_LABEL, MODELS, SUPER_MODELS, makeComponent, makeSuper, COMP_ORDER, RARITY, enabledIds, chassisFor, mechOf, mechRarity, MECH_BASE_RARITY, GEAR_UP_MAX, gearUpCost, upgradeGear } from './data.js';
 import { fixMech, growTree, headStart, taken, pathTo, pathCost, takeNode, treeOf } from './skilltree.js';
-import { newCampaign, curAct, nodeById, reachable, jump, services, completeNode, missionFor, siegeMission, rollMech, storeStock, buyPrice, EJECT_CHANCE } from './campaign.js';
+import { newCampaign, curAct, nodeById, reachable, jump, actBossDown, services, completeNode, missionFor, siegeMission, rollMech, storeStock, buyPrice, EJECT_CHANCE } from './campaign.js';
 import { createDungeon } from './world.js';
 import { loadMeta, saveMeta, rarCap, fits, buyUp, cargo, schemOf, SIZES, HOLD } from './shuttle.js';
 import { Combat } from './combat.js';
@@ -146,7 +146,7 @@ const handlers = {
   onWorth: (it) => ({ shop: atStore(), val: worth(it) }), gearWorth,
   onJettison: partWith,
   onLeaveMech: (cid) => { if (!profile.camp || profile.owned.length < 2 || !profile.owned.includes(cid)) return false; profile.scrap += gearWorth(cid); loseMech(profile, cid); profile.camp.lost--; save(); return true; },
-  onJump: () => { const ok = !overHold() && !!profile.camp && jump(profile.camp); if (ok) save(); return ok; },
+  onJump: () => { const ok = !!profile.camp && (!overHold() || actBossDown(profile.camp)) && jump(profile.camp); if (ok) save(); return ok; },
   onStore: () => { if (!profile.camp || !services(profile.camp).store) return []; const st = storeStock(profile.camp, roll); save(); return st; },
   onBuy: (itemId) => {
     const it = profile.camp && services(profile.camp).store && storeStock(profile.camp, roll).find(x => x.id === itemId);

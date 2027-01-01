@@ -175,6 +175,8 @@ export function reachable(c) {
   const p = nodeById(c, c.pos); return p ? p.next.map(id => nodeById(c, id)) : [];
 }
 export const canJump = (c) => !c.won && c.act < 2 && c.fuel >= FUEL_NEED;
+// the act boss is down and the ship still there: it may leave at any weight, the next port has a store and a garage
+export const actBossDown = (c) => { const n = c.pos && nodeById(c, c.pos); return !!(n && n.actBoss && n.done); };
 export function jump(c) { if (!canJump(c)) return false; c.fuel -= FUEL_NEED; c.act++; c.pos = null; return true; }
 // services where the ship is docked: the landing port of every act has both; later sites only what the node lists
 export function services(c) { if (c.siege) return { store: true, garage: true }; const n = c.pos && nodeById(c, c.pos); return n ? { store: n.features.includes('store'), garage: n.features.includes('garage') } : { store: true, garage: true }; }

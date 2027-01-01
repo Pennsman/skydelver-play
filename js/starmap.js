@@ -1,6 +1,6 @@
 // Campaign screens: star map, store, garage, abort card and campaign results. `ui` is the UI instance (ui.js); state in ui.state, handlers in ui.h.
 import { CHASSIS, RARITY, mechOf, mechRarity, GEAR_UP_MAX, gearUpCost, upgradeGear, canUpgrade, statLines, enabledItems, enabledOn, weaponItems, superItem, weaponLoc, makeRng } from './data.js';
-import { FAC_NAME, forceOf, missionFor, condOf, ENVS, ACT_BOSSES, FUEL_NEED, curAct, nodeById, reachable, canJump, services, dockKey, buyPrice } from './campaign.js';
+import { FAC_NAME, forceOf, missionFor, condOf, ENVS, ACT_BOSSES, FUEL_NEED, curAct, nodeById, reachable, canJump, actBossDown, services, dockKey, buyPrice } from './campaign.js';
 import { icon, hasIcon } from './icons.js';
 import { sfx } from './audio.js';
 import { drawPlace } from './places.js';
@@ -56,6 +56,10 @@ export function renderMap(ui, M) {
   inner.appendChild(el('', `<svg class="links" width="${W}" height="${H}" aria-hidden="true">${order.map(([k, d]) => `<path class="under" d="${d}"/><path class="${k}" d="${d}"/>`).join('')}</svg>`)).className = 'linkw';
 
   const dock = el('landing' + (cur ? '' : ' here'), icon(cur ? 'pad' : 'ship')); dock.style.left = land[0] + 'px'; dock.style.top = land[1] + 'px'; inner.appendChild(dock);
+  if (!cur) for (const [id, dy] of [['store', -44], ['garage', 44]]) {   // every map starts at a port with both
+    const b = el('landing svcp', icon(id)); b.style.left = land[0] + 'px'; b.style.top = land[1] + dy * K + 'px'; b.setAttribute('role', 'button'); b.setAttribute('aria-label', id);
+    ui._on(b, () => { S.tab = id; S.node = null; S.cargo = false; S.svcMsg = ''; S.svcScroll = 0; ui._renderMenu(); }); inner.appendChild(b);
+  }
   for (const n of A.nodes) {
     const [x, y] = pos.get(n.id), st = n.id === cur ? 'cur' : n.done ? 'done' : reach.has(n.id) ? 'reach' : open.has(n.id) ? 'open' : 'shut', lv = dLevel(n.difficulty);
     const b = el(`node ${st}${n.actBoss ? ' act' : ''}${S.node === n.id ? ' sel' : ''}`); b.dataset.id = n.id; b.style.cssText = `left:${x}px;top:${y}px;--d:${DCOL[lv - 1]};--i:${n.col}${n.faction ? ';border-left:3px solid ' + FAC_NAME[n.faction][1] : ''}`;
@@ -132,8 +136,8 @@ function nodePanel(ui, camp, n, can, ahead) {
 }
 function jumpPanel(ui, camp) {
   const nx = camp.acts[camp.act + 1], P = el('npanel jp'), left = curAct(camp).nodes.some(n => n.actBoss && !n.done); P.style.setProperty('--env', ENVS[nx.env].color);
-  P.appendChild(el('npb', `<div class="role">ACT ${ROMAN[camp.act + 1]}</div><h3>${esc(nx.name)}</h3><p>${esc(nx.kind)}</p><div class="jcost">${icon('fuel')}<b>\u2212${FUEL_NEED}</b><small>${camp.fuel - FUEL_NEED} left</small></div>${left ? `<div class="nfeat">${icon('jump')}<div><b>Skips the boss</b><small>No way back</small></div></div>` : ''}`));
-  const ft = el('npf'), over = ui.h.onCargo().over > 0, d = el('deploy' + (over ? ' off' : ''), over ? 'TOO HEAVY' : 'JUMP'); ui._on(d, () => { if (over) { S.cargo = true; ui._renderMenu(); } else doJump(ui, camp, nx); }); ft.appendChild(d); P.appendChild(ft); ui._on(P, () => {}); return P;
+  P.appendChild(el('npb', `<div class="role">ACT ${ROMAN[camp.act + 1]}</div><h3>${esc(nx.name)}</h3><p>${esc(nx.kind)}</p><div class="jcost">${icon('fuel')}<b>\u2212${FUEL_NEED}</b><small>${camp.fuel - FUEL_NEED} left</small></div>${left ? `<div class="nfeat">${icon('jump')}<div><b>Skips the boss</b><small>No way back</small></div></div>` : ''}<div class="nfeat">${icon('store')}<div><b>Store and garage</b><small>Open on arrival</small></div></div>`));
+  const ft = el('npf'), over = ui.h.onCargo().over > 0 && !actBossDown(camp), d = el('deploy' + (over ? ' off' : ''), over ? 'TOO HEAVY' : 'JUMP'); ui._on(d, () => { if (over) { S.cargo = true; ui._renderMenu(); } else doJump(ui, camp, nx); }); ft.appendChild(d); P.appendChild(ft); ui._on(P, () => {}); return P;
 }
 function doJump(ui, camp, nx) {
   if (ui._jumping) return; const ok = ui.h.onJump && ui.h.onJump(); if (!ok) return;
