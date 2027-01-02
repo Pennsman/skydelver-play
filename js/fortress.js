@@ -72,6 +72,7 @@ export function parseWave(s) {
   const out = []; for (const t of s.match(/[a-z_]+(?:\*\d+|![a-z]+:[A-Z][^ ]*(?: [A-Z][^ ]*)*)/g) || []) { const [kind, rest] = t.split(/[*!]/); if (!ENEMY_KINDS[kind]) throw new Error('fortress: ' + kind); if (t.includes('!')) { const [champ, name] = rest.split(':'); out.push({ kind, champ, name }); } else for (let i = +rest; i > 0; i--) out.push({ kind }); } return out;
 }
 export function fortRoster(F) { const n = [0, 0, 0]; for (const r of F.rooms) for (const w of r[5].w || []) for (const u of parseWave(w)) if (MECH_WT[u.kind]) n[MECH_WT[u.kind] - 1]++; return n; }
+export const fortMechs = (F) => F.rooms.flatMap((r) => (r[5].w || []).flatMap(parseWave)).map((u) => u.kind).filter((k) => MECH_WT[k]).sort((a, b) => MECH_WT[b] - MECH_WT[a]);
 // the rooms as a graph for the level builder. dice only choose which way the map is turned
 export function genFort(F, rng, comb) {
   const N = F.rooms.length, rooms = F.rooms.map(([title, gx, gz, from, type, x], i) => ({ id: i, title, gx, gz, nbrs: [], main: gz ? -1 : gx, spec: x.spec ? [x.spec] : [], type, depth: 0, prog: Math.max(0, i) / (N - 1), plan0: x.p || null, size0: x.s || null, fort: x })), edges = [];

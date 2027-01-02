@@ -1,24 +1,29 @@
-// The mechanic: one tiny figure in a boom lift who works his way round the mech, there to show how big it is. Four jobs: welding, sawing, hammering, wrenching.
+// The mechanic: one tiny figure in a boom lift who works his way round the mech, there to show how big it is. He works only at the mech's hardpoints: steel service fittings bolted to its hull (or clamped into a Bioid's hide).
+// Four jobs: welding, sawing, hammering, wrenching.
 import * as THREE from 'three';
 import { Baker, loft, tube, lathe, plate, ball, bar } from './meshkit.js';
 import { getTex } from './tex.js';
 import { LEVEL_FX, patchArmorMat } from './levelfx.js';
 
-const JOBS = ['weld', 'saw', 'hammer', 'wrench'], K = 0.264, SH = 0.76, REACH = 0.64, STOW = [0.62, 0.95], PIV = [0.52, -0.28];   // K: world size of one unit (he stands one unit tall). STOW / PIV: height and depth of the folded platform and of the boom's pivot
-const ease = (k) => k * k * (3 - 2 * k), rnd = (a, b) => a + Math.random() * (b - a), lerp = (a, b, k) => a + (b - a) * k, part01 = (k, a, b) => ease(Math.min(1, Math.max(0, (k - a) / (b - a))));
+const Q = Math.PI / 2, JOBS = ['weld', 'saw', 'hammer', 'wrench'], K = 0.264, SH = 0.76, REACH = 0.64, STOW = [0.62, 0.95], PIV = [0.52, -0.28];   // K: world size of one unit (he stands one unit tall). STOW / PIV: height and depth of the folded platform and of the boom's pivot
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a)), ease = (k) => k * k * (3 - 2 * k), rnd = (a, b) => a + Math.random() * (b - a), lerp = (a, b, k) => a + (b - a) * k, part01 = (k, a, b) => ease(Math.min(1, Math.max(0, (k - a) / (b - a))));
 // [colour, metal] for face, trim, inside
-const COAT = [[0x8a5c34, 0], [0x54361f, 0], [0x3a2618, 0]], HOOD = [[0xa8875a, 0], [0x6e5434, 0], [0x3a2c1c, 0]], HIDE = [[0x3c2a1e, 0.1], [0x2a1d15, 0.1]], TROU = [[0x4c4436, 0], [0x332d24, 0]], IRON = [[0x6c6a68, 0.8], [0xa09c94, 0.9]], DARK = [[0x2c2b2c, 0.6], [0x4a4846, 0.7]], PAINT = [[0xb87a24, 0.35], [0x6a5a48, 0.8]], BRASS = [[0xb08a44, 0.9], [0xd8b468, 1]], RUST = [[0x7a3a20, 0.3], [0x503022, 0.4]];
+const COAT = [[0x8a5c34, 0], [0x54361f, 0], [0x3a2618, 0]], HOOD = [[0xa8875a, 0], [0x6e5434, 0], [0x3a2c1c, 0]], HIDE = [[0x3c2a1e, 0.1], [0x2a1d15, 0.1]], TROU = [[0x4c4436, 0], [0x332d24, 0]], IRON = [[0x6c6a68, 0.8], [0xa09c94, 0.9]], DARK = [[0x2c2b2c, 0.6], [0x4a4846, 0.7]], PAINT = [[0xb87a24, 0.35], [0x6a5a48, 0.8]], BRASS = [[0xb08a44, 0.9], [0xd8b468, 1]], RUST = [[0x7a3a20, 0.3], [0x503022, 0.4]], HIDEPL = [[0x4e3c32, 0.55], [0x8a7460, 0.8]];
+const LIFT = 0.5, DRIVE = 0.6, SLEW = 0.9, TIP = 0.085, ROOM = 0.4, SPOTS = new Map();   // speeds (units, radians per second), how far a fitting stands out, the lift's clearance on the ground, chosen hardpoints per mech [angle, height]
 const U = 4;   // sculpted four times up, so the baked shading has room for the small shapes
 
 export class Mechanic {
   constructor(parts) {
     this.fx = parts; this.mat = patchArmorMat(new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, map: getTex('steel') })); this.glow = new THREE.MeshBasicMaterial({ vertexColors: true });
     const mk = (f, p) => { const b = new Baker(), g = new THREE.Group(), at = (q) => [(q[0] || 0) * U, (q[1] || 0) * U, (q[2] || 0) * U, q[3] || 0, q[4] || 0, q[5] || 0, U]; f({ a: (m, c, ...q) => b.a(m, c, ...at(q)), g: (m, c, ...q) => b.g(m, c, ...at(q)), both: (fn) => b.both(fn) }); const r = b.finish(); for (const [k, m] of [['armor', this.mat], ['lit', this.glow]]) if (r[k]) { r[k].scale(1 / U, 1 / U, 1 / U); g.add(new THREE.Mesh(r[k], m)); } if (p) p.add(g); return g; };
-    const rod = (a, b, r, n = 6) => tube([[...a, r], [...b, r]], n), R = this.root = new THREE.Group(); R.visible = false; R.scale.setScalar(K);
-    // crawler: two tracks, a deck, a turntable with its counterweight
-    mk((b) => {
+    const rod = (a, b, r, n = 6) => tube([[...a, r], [...b, r]], n), root = this.root = new THREE.Group(), R = this.turret = new THREE.Group(); root.visible = false; root.scale.setScalar(K); root.add(R);
+    // crawler: two tracks and a deck that point where it drives; on top a turntable with the counterweight and the boom, free to face the mech
+    this.crawler = mk((b) => {
       b.both(() => { b.a(loft([[0, 0.1, 0.5, 0, 0.3], [0.06, 0.12, 0.66, 0, 0.3], [0.2, 0.12, 0.7, 0, 0.3], [0.27, 0.1, 0.56, 0, 0.3]]), DARK, 0.4, 0, 0); for (let i = 0; i < 4; i++) b.a(lathe([[0, 0], [0.07, 0], [0.085, 0.03, 1], [0.03, 0.045], [0, 0.05]], 9), IRON, 0.51, 0.12, -0.42 + i * 0.28, 0, 0, -Math.PI / 2); b.a(bar(0.28, 0.04, 1.2), PAINT, 0.4, 0.3, 0); });
-      b.a(bar(0.56, 0.17, 1.02), PAINT, 0, 0.27, 0); b.a(lathe([[0, 0], [0.27, 0], [0.27, 0.05, 1], [0.22, 0.09], [0, 0.09]], 12), IRON, 0, 0.35, -0.16); b.a(bar(0.52, 0.3, 0.26), RUST, 0, 0.56, -0.52); b.a(bar(0.34, 0.2, 0.2), DARK, 0, 0.5, 0.06);
+      b.a(bar(0.56, 0.17, 1.02), PAINT, 0, 0.27, 0); b.a(bar(0.46, 0.1, 0.06), DARK, 0, 0.27, 0.53); b.both(() => b.g(ball(0.035, 6), 0xffe2a8, 0.17, 0.3, 0.56)); b.g(bar(0.3, 0.03, 0.02), 0xff4020, 0, 0.3, -0.52);
+    }, root);
+    mk((b) => {
+      b.a(lathe([[0, 0], [0.27, 0], [0.27, 0.05, 1], [0.22, 0.09], [0, 0.09]], 12), IRON, 0, 0.35, 0); b.a(bar(0.52, 0.3, 0.26), RUST, 0, 0.56, -0.52); b.a(bar(0.34, 0.2, 0.2), DARK, 0, 0.5, 0.06);
       b.both(() => { b.a(plate([[-0.16, -0.12], [0.16, -0.12], [0.08, 0.16], [-0.08, 0.16]], 0.05, 0.015), PAINT, 0.13, 0.52, PIV[1], 0, Math.PI / 2, 0); b.a(rod([0.2, 0.68, -0.6], [0.2, 0.86, -0.6], 0.018), IRON); }); b.g(ball(0.045, 7), 0xff9a30, 0.2, 0.89, -0.6);
     }, R);
     // telescoping boom: three nested lengths, stretched to fit every frame
@@ -50,47 +55,84 @@ export class Mechanic {
     this.blade = mk((b) => { b.a(lathe([[0, -0.01], [0.145, -0.006], [0.145, 0.006], [0, 0.01]], 14), IRON, 0, 0, 0, 0, 0, Math.PI / 2); for (let i = 0; i < 7; i++) { const a = i / 7 * 6.283; b.a(bar(0.016, 0.04, 0.03), DARK, 0, Math.sin(a) * 0.13, Math.cos(a) * 0.13, -a, 0, 0); } }, T.saw); this.blade.position.set(-0.01, 0, 0.22);
     T.hammer = mk((b) => { b.a(rod([0, -0.08, 0.02], [0, 0.33, 0.02], 0.018), HIDE); b.a(bar(0.1, 0.1, 0.23), IRON, 0, 0.33, 0.04); }, hold);
     T.wrench = mk((b) => { b.a(bar(0.045, 0.032, 0.4), IRON, 0, 0, 0.13); b.both(() => b.a(bar(0.042, 0.038, 0.1), IRON, 0.045, 0, 0.35)); }, hold);
-    this.queue = []; this.pt = null; this.w = new THREE.Vector3(); this.v = new THREE.Vector3(); this.nx = new THREE.Vector3(); this.th = 0; this.rad = 6; this.py = STOW[0]; this.pz = STOW[1]; this.phase = 'off'; this.t = 0; this.pulse = 0; this.beat = 0; this.prof = new Float32Array(160);
+    // hardpoints: a bolted flange with a brass drive nut, a pipe stub and a lamp. Hide gets a wider collar whose clamps bite into it
+    const fit = (flesh) => mk((b) => { const z = (pr, pal, x, y, d, s) => b.a(pr, pal, x, y, d, Q, 0, s || 0), r = flesh ? 0.19 : 0.17;
+      z(lathe([[0, -0.16], [r * 1.12, -0.16], [r * 1.12, 0.005, 1], [r, 0.03], [0, 0.03]], flesh ? 10 : 8), flesh ? HIDEPL : DARK, 0, 0, 0); z(lathe([[0, 0.02], [0.105, 0.02], [0.105, 0.055, 1], [0.08, 0.062, 1], [0.072, 0.045], [0, 0.045]], 14), IRON, 0, 0, 0); z(lathe([[0, 0.03], [0.045, 0.03], [0.045, TIP - 0.006, 1], [0.03, TIP], [0, TIP]], 6), BRASS, 0, 0, 0);
+      for (let i = 0; i < 6; i++) { const a = (i + 0.5) / 6 * 6.283; z(lathe([[0, 0.02], [0.018, 0.02], [0.018, 0.046, 1], [0, 0.05]], 6), IRON, Math.cos(a) * r * 0.82, Math.sin(a) * r * 0.82, 0); }
+      b.a(tube([[-0.07, -0.1, 0.03, 0.016], [-0.09, -0.16, 0.055, 0.016], [-0.1, -0.24, 0.01, 0.016], [-0.1, -0.28, -0.08, 0.016]], 6), flesh ? HIDE : BRASS); b.a(bar(0.06, 0.035, 0.05), DARK, 0.02, r * 0.86, 0.04); b.g(ball(0.014, 6), flesh ? 0xffa040 : 0x8affb0, 0.02, r * 0.86, 0.068);
+      if (flesh) for (let i = 0; i < 4; i++) { const a = (i + 0.5) / 4 * 6.283, c = Math.cos(a), s = Math.sin(a); b.a(tube([[c * 0.14, s * 0.14, 0.03, 0.03], [c * 0.24, s * 0.24, 0.045, 0.026], [c * 0.31, s * 0.31, 0, 0.02], [c * 0.32, s * 0.32, -0.12, 0.008]], 6), IRON); }
+    }); this.fitG = [fit(false), fit(true)]; this.fits = [];
+    this.queue = []; this.pt = null; this.w = new THREE.Vector3(); this.v = new THREE.Vector3(); this.nx = new THREE.Vector3(); this.x = 0; this.z = 0; this.hdg = 0; this.slew = 0; this.py = STOW[0]; this.pz = STOW[1]; this.phase = 'off'; this.t = 0; this.pulse = 0; this.beat = 0; this.prof = new Float32Array(160);
   }
-  clear() { this.pt = null; this.phase = 'off'; this.root.visible = false; this.root.removeFromParent(); this.light(0); }
+  clear() { for (const f of this.fits) f.o.removeFromParent(); this.fits = []; this.to = null; this.pt = null; this.phase = 'off'; this.root.visible = false; this.root.removeFromParent(); this.light(0); }
   light(k, r = 0.5, g = 0.75, b = 1) { const w = this.w; LEVEL_FX.uFxP.value[0].set(w.x, w.y, w.z, 1.15); LEVEL_FX.uFxC.value[0].set(r * k * 0.4, g * k * 0.4, b * k * 0.4); }
-  // remember the mech's surface once, as points: cheap to ask "how far out is it at this height, from this side?"
-  attach(holder, m) {
-    this.holder = holder; const out = [], src = [], ref = [], v = this.v; this.parts = []; holder.updateMatrixWorld(true);
-    m.root.traverseVisible((o) => { if (!o.isMesh || !o.geometry.attributes.position || (o.material && o.material.transparent)) return; const me = this.parts.push(o) - 1, n = o.geometry.attributes.position.count, st = Math.max(1, Math.floor(n / 9000)); for (let i = 0; i < n; i += st) { o.getVertexPosition(i, v); v.applyMatrix4(o.matrixWorld); holder.worldToLocal(v); out.push(v.x, v.y, v.z); src.push(me, i); ref.push(v.x, v.y, v.z); }
-      const ix = o.geometry.index, N = ix ? ix.count : n, q = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];   // big flat plates have points only at their corners: fill them in
-      for (let i = 0; i + 2 < N; i += 3) { for (let j = 0; j < 3; j++) { o.getVertexPosition(ix ? ix.getX(i + j) : i + j, v); v.applyMatrix4(o.matrixWorld); holder.worldToLocal(v); q[j][0] = v.x; q[j][1] = v.y; q[j][2] = v.z; }
-        const [A, B, C] = q, e = (S, T) => Math.hypot(S[0] - T[0], S[1] - T[1], S[2] - T[2]), L = Math.max(e(A, B), e(B, C), e(C, A)); if (L < 0.22) continue; const m = Math.min(14, Math.ceil(L / 0.14));
-        for (let a = 0; a <= m; a++) for (let b = 0; b <= m - a; b++) { const c = m - a - b; if (a === m || b === m || c === m) continue; out.push((A[0] * a + B[0] * b + C[0] * c) / m, (A[1] * a + B[1] * b + C[1] * c) / m, (A[2] * a + B[2] * b + C[2] * c) / m); src.push(me, ix ? ix.getX(i) : i); ref.push(A[0], A[1], A[2]); } } });
-    this.pt = new Float32Array(out); this.src = new Int32Array(src); this.ref = new Float32Array(ref); this.top = 0; this.wide = 0; for (let i = 1; i < out.length; i += 3) { this.top = Math.max(this.top, out[i]); this.wide = Math.max(this.wide, Math.hypot(out[i - 1], out[i + 1])); } holder.add(this.root); this.root.visible = true; this.next(true);
+  // remember the mech's surface once: points (how far out is it at this height, from this side?) and triangles (where could a fitting sit?)
+  attach(holder, m, key) {
+    this.holder = holder; holder.updateMatrixWorld(true); const out = [], tri = [], meshes = [], inv = new THREE.Matrix4().copy(holder.matrixWorld).invert(), M = new THREE.Matrix4(), v = this.v, off = new Set(); for (const w of m.wmodels || []) if (w && w.group) w.group.traverse((o) => off.add(o)); if (m.cape) m.cape.traverse((o) => off.add(o));
+    m.root.traverseVisible((o) => { if (!o.isMesh || !o.geometry.attributes.position || (o.material && o.material.transparent)) return; const n = o.geometry.attributes.position.count, V = new Float32Array(n * 3), st = Math.max(1, Math.floor(n / 9000)), me = off.has(o) ? -1 : meshes.push(o) - 1; M.multiplyMatrices(inv, o.matrixWorld);
+      for (let i = 0; i < n; i++) { o.getVertexPosition(i, v).applyMatrix4(M); V[i * 3] = v.x; V[i * 3 + 1] = v.y; V[i * 3 + 2] = v.z; if (i % st === 0) out.push(v.x, v.y, v.z); }
+      const ix = o.geometry.index, N = ix ? ix.count : n; for (let i = 0; i + 2 < N; i += 3) { const a = (ix ? ix.getX(i) : i) * 3, b = (ix ? ix.getX(i + 1) : i + 1) * 3, c = (ix ? ix.getX(i + 2) : i + 2) * 3; tri.push([V[a], V[a + 1], V[a + 2], V[b], V[b + 1], V[b + 2], V[c], V[c + 1], V[c + 2], me, a / 3]);
+        const e = (S, T) => Math.hypot(V[S] - V[T], V[S + 1] - V[T + 1], V[S + 2] - V[T + 2]), L = Math.max(e(a, b), e(b, c), e(c, a)); if (L < 0.22) continue; const q = Math.min(14, Math.ceil(L / 0.14));   // big flat plates have points only at their corners: fill them in
+        for (let i1 = 0; i1 <= q; i1++) for (let i2 = 0; i2 <= q - i1; i2++) { const i3 = q - i1 - i2; if (i1 === q || i2 === q || i3 === q) continue; for (let k = 0; k < 3; k++) out.push((V[a + k] * i1 + V[b + k] * i2 + V[c + k] * i3) / q); } } });
+    this.pt = new Float32Array(out); this.top = 0; const low = this.low = []; for (let i = 0; i < out.length; i += 3) { this.top = Math.max(this.top, out[i + 1]); if (out[i + 1] < 0.65) { const a = Math.atan2(out[i], out[i + 2]), j = Math.floor((a / 6.2832 + 0.5) * 72) % 72, r = Math.hypot(out[i], out[i + 2]); if (!low[j] || r > low[j][1]) low[j] = [a, r]; } }
+    this.tri = tri; this.strips = new Map();
+    this.place(m, meshes, key); this.tri = this.strips = null; holder.add(this.root); this.root.visible = true; this.next(true);
   }
-  out(th, y0, y1, w) { const P = this.pt, s = Math.sin(th), c = Math.cos(th); let d = -1; this.hit = -1; for (let i = 0; i < P.length; i += 3) { if (P[i + 1] < y0 || P[i + 1] > y1) continue; const l = P[i] * c - P[i + 2] * s; if (l > w || l < -w) continue; const q = P[i] * s + P[i + 2] * c; if (q > d) { d = q; this.hit = i; } } return d; }
-  // the mech breathes and sways: where is the spot he works on right now? (holder space)
-  spot(g) { const o = this.parts[g.src[0]], v = this.v; o.getVertexPosition(g.src[1], v); v.applyMatrix4(o.matrixWorld); this.holder.worldToLocal(v); if (!g.at0) g.at0 = g.at.slice();
-    g.at[0] = g.at0[0] + v.x - g.v0.x; g.at[1] = g.at0[1] + v.y - g.v0.y; g.at[2] = g.at0[2] + v.z - g.v0.z; const th = Math.atan2(g.at[0], g.at[2]); g.dth = Math.atan2(Math.sin(th - g.th), Math.cos(th - g.th)); g.r = Math.hypot(g.at[0], g.at[2]) + REACH * K; g.py = Math.max(STOW[0], g.at[1] / K - SH); g.pz = (g.base - g.r) / K; }
+  // the triangles that can be seen from angle th near its middle line, sorted by height (5 steps per unit)
+  strip(th, s, c) { let b = this.strips.get(th); if (b) return b; this.strips.set(th, b = []); const w = this.pad + 0.01; for (const t of this.tri) { const u0 = t[0] * c - t[2] * s, u1 = t[3] * c - t[5] * s, u2 = t[6] * c - t[8] * s; if ((u0 > w && u1 > w && u2 > w) || (u0 < -w && u1 < -w && u2 < -w) || t[0] * s + t[2] * c < -0.3) continue; const y0 = Math.max(0, Math.floor(Math.min(t[1], t[4], t[7]) * 5)), y1 = Math.floor(Math.max(t[1], t[4], t[7]) * 5); for (let y = y0; y <= y1; y++) (b[y] || (b[y] = [])).push(t); } return b; }
+  // first surface met coming in from outside at angle th, height y, l to the side -> [distance from the middle, triangle]
+  ray(bins, s, c, y, l) { let d = -1, hit = null; for (const t of bins[Math.floor(y * 5)] || []) { const u0 = t[0] * c - t[2] * s - l, u1 = t[3] * c - t[5] * s - l, u2 = t[6] * c - t[8] * s - l, v0 = t[1] - y, v1 = t[4] - y, v2 = t[7] - y, a = u1 * v2 - u2 * v1, b = u2 * v0 - u0 * v2, e = u0 * v1 - u1 * v0; if (!((a >= 0 && b >= 0 && e >= 0) || (a <= 0 && b <= 0 && e <= 0))) continue; const w = a + b + e; if (Math.abs(w) < 1e-9) continue; const q = ((t[0] * s + t[2] * c) * a + (t[3] * s + t[5] * c) * b + (t[6] * s + t[8] * c) * e) / w; if (q > d) { d = q; hit = t; } } return hit ? [d, hit] : null; }
+  // would a fitting sit flat here? score 0 = perfect. null = no body there, or a gun is in the way
+  seat(th, h) {
+    const s = Math.sin(th), c = Math.cos(th), W = this.pad, B = this.strip(th, s, c), r = []; for (const [l, y] of [[0, 0], [W, 0], [-W, 0], [0, W], [0, -W]]) { const q = this.ray(B, s, c, h + y, l); if (!q || q[1][9] < 0) return null; r.push(q); } if (r[0][0] < 0.16) return null;
+    const d = r.map((q) => q[0]), sl = (d[1] - d[2]) / (2 * W), sy = (d[3] - d[4]) / (2 * W), n = new THREE.Vector3(s - sl * c, -sy, c + sl * s).normalize(), f = n.x * s + n.z * c, bump = Math.abs(d[1] + d[2] - 2 * d[0]) + Math.abs(d[3] + d[4] - 2 * d[0]), o = Math.max(0, d[0] - (d[1] + d[2] + d[3] + d[4]) / 4);
+    return { th, h, d: d[0] + Math.min(0.03, o * 0.3), n, t: r[0][1], score: bump * 3 + Math.max(0, 0.9 - f) * 3, f };
+  }
+  // room for the platform at the top, then for the boom under it
+  reach(g) { const r = g.d + this.tip + REACH * K, pr = this.profile(g.th, 0.16), up = (y0, y1) => { let m = 0; for (let j = Math.max(0, Math.floor(y0 * 20)); j <= Math.min(159, Math.floor(y1 * 20)); j++) m = Math.max(m, pr[j]); return m; }; g.base = Math.max(this.clearAt(g.th), r + 0.25 + g.h * 0.34);
+    let bad = Math.max(0, up(g.h - 0.24, g.h + 0.14) - g.d - 0.1) * 4; for (let j = 1; j < 8; j++) { const k = j / 8, y = k * (g.h - 0.25); bad += Math.max(0, up(y - 0.06, y + 0.06) + 0.05 - lerp(g.base, r + 0.1, k)) * 2; } return bad; }
+  // nearest the crawler may pass to the middle at this angle without touching a foot
+  clearAt(a) { let m = 0.6; for (const q of this.low) if (q) { const e = a - q[0], l = Math.abs(q[1] * Math.sin(e)), c = Math.cos(e); if (c > 0 && l < ROOM) m = Math.max(m, q[1] * c + Math.sqrt(ROOM * ROOM - l * l)); } return m; }
+  // bolt the fittings on: one in every eighth of a turn, then the best of the rest at other heights
+  place(m, meshes, key) {
+    const flesh = m.creature && !m.energy, thin = !!m.energy, T = this.top, na = thin ? 11 : 5, nh = thin ? 6 : 4; this.pad = thin ? 0.05 : 0.13; this.tip = TIP * (this.fs = thin ? 0.55 : 1);   // Ascendants are bare frames: smaller fittings, clamped to a limb
+    let pick = []; const old = SPOTS.get(key);
+    if (old) { for (const [a, h] of old) { const g = this.seat(a, h); if (g && this.reach(g) < 0.5) pick.push(g); } } if (pick.length < 4) { pick = []; const all = [];
+      for (let q = 0; q < 8; q++) for (let b = 0; b < 3; b++) { const l = []; for (let i = 0; i < na; i++) for (let j = 0; j < nh; j++) { const g = this.seat((q + (i + 0.5) / na) / 8 * 6.2832 - Math.PI, T * (0.15 + (b + (j + 0.5) / nh) * 0.2)); if (g) l.push(g); } l.sort((x, y) => x.score - y.score); for (const g of l.slice(0, 3)) { g.bad = this.reach(g); g.score += g.bad; g.q = q; } l.length = Math.min(3, l.length); l.sort((x, y) => x.score - y.score); if (l[0]) all.push(l[0]); }
+      all.sort((x, y) => x.score - y.score); const far = (g) => pick.every((o) => Math.hypot(Math.sin(g.th) * g.d - Math.sin(o.th) * o.d, g.h - o.h, Math.cos(g.th) * g.d - Math.cos(o.th) * o.d) > 0.75), had = new Set();
+      for (const g of all) if (!had.has(g.q) && g.score < 1.2 && g.bad < 0.3 && far(g)) { had.add(g.q); pick.push(g); } for (const g of all) if (pick.length < 10 && !pick.includes(g) && g.score < 0.5 && far(g)) pick.push(g); if (!pick.length && all[0]) pick.push(all[0]); SPOTS.set(key, pick.map((g) => [g.th, g.h])); }
+    const X = new THREE.Matrix4(), q = new THREE.Quaternion(), z = new THREE.Vector3(), x = new THREE.Vector3(), y = new THREE.Vector3(), one = new THREE.Vector3().setScalar(this.fs);
+    for (const g of pick) { const o = g.o = this.fitG[flesh ? 1 : 0].clone(), k = meshes[g.t[9]]; z.copy(g.n); x.set(z.z, 0, -z.x).normalize(); y.crossVectors(z, x); q.setFromRotationMatrix(X.makeBasis(x, y, z)); o.position.set(Math.sin(g.th) * g.d, g.h, Math.cos(g.th) * g.d); o.quaternion.copy(q); o.scale.copy(one); g.at = [0, 0, 0];
+      if (k.isSkinnedMesh) { g.k = k; g.i = g.t[10]; g.p0 = o.position.clone(); g.v0 = k.getVertexPosition(g.i, new THREE.Vector3()).applyMatrix4(k.matrixWorld); this.holder.worldToLocal(g.v0); this.holder.add(o); } else { X.compose(o.position, q, one).premultiply(this.holder.matrixWorld).premultiply(new THREE.Matrix4().copy(k.matrixWorld).invert()); X.decompose(o.position, o.quaternion, o.scale); k.add(o); }
+      o.updateMatrixWorld(true); this.reach(g); g.t = null; this.fits.push(g); }
+  }
+  // the mech breathes and sways: skinned bodies carry their fittings along here, rigid ones have them as children. Then: where is the fitting he works on? (holder space)
+  follow() { const v = this.v; for (const g of this.fits) if (g.k) { g.k.getVertexPosition(g.i, v).applyMatrix4(g.k.matrixWorld); this.holder.worldToLocal(v); g.o.position.copy(g.p0).add(v).sub(g.v0); g.o.updateMatrixWorld(true); } const g = this.to; if (g && g.o) { v.set(0, 0, TIP).applyMatrix4(g.o.matrixWorld); this.holder.worldToLocal(v); v.toArray(g.at); } }
   // how far the surface reaches at each height (20 steps per unit) inside a strip w to either side
   profile(th, w) { const P = this.pt, s = Math.sin(th), c = Math.cos(th), o = this.prof.fill(0); for (let i = 0; i < P.length; i += 3) { const l = P[i] * c - P[i + 2] * s; if (l > w || l < -w) continue; const j = Math.floor(P[i + 1] * 20), q = P[i] * s + P[i + 2] * c; if (j >= 0 && j < 160 && q > o[j]) o[j] = q; } return o; }
   next(first) {
-    if (!this.queue.length) this.queue = JOBS.slice().sort(() => Math.random() - 0.5); this.job = this.queue.pop(); const yaw = this.holder.rotation.y; let best = null; const P0 = this.pt;
-    for (let i = 0; i < 20; i++) {   // somewhere on the side facing us that stays in view while the stand turns
-      const a = (this.front ? rnd(-0.7, 0.3) : rnd(-1.5, -0.7)) - yaw, h0 = rnd(this.top * 0.2, this.top * 0.74), d0 = this.out(a, h0 - 0.2, h0 + 0.2, 0.24); if (d0 < 0.3) continue;
-      const id = this.hit / 3 * 2, src = [this.src[id], this.src[id + 1]], v0 = new THREE.Vector3().fromArray(this.ref, this.hit), at = [P0[this.hit], P0[this.hit + 1], P0[this.hit + 2]], th = Math.atan2(at[0], at[2]), d = Math.hypot(at[0], at[2]), h = at[1], r = d + REACH * K, pr = this.profile(th, 0.16), up = (y0, y1) => { let m = 0; for (let j = Math.max(0, Math.floor(y0 * 20)); j <= Math.min(159, Math.floor(y1 * 20)); j++) m = Math.max(m, pr[j]); return m; };
-      const base = Math.max(up(0, 0.35) + 0.3, r + 0.25 + h * 0.34); let bad = Math.max(0, up(h - 0.24, h + 0.14) - d - 0.07) * 4;   // room for the platform, then for the boom under it
-      for (let j = 1; j < 8; j++) { const k = j / 8, y = k * (h - 0.25); bad += Math.max(0, up(y - 0.06, y + 0.06) + 0.05 - lerp(base, r + 0.1, k)) * 2; }
-      const score = bad + Math.random() * 0.03; if (!best || score < best.score) best = { th, h, d, r, base, score, at, src, v0 }; if (bad < 0.02) break;
-    }
-    if (!best) { const a = -yaw - 1, s = Math.sin(a), c = Math.cos(a); best = { th: a, h: 1.6, d: 1.2, r: 1.2 + REACH * K, base: 2.2, at: [s * 1.2, 1.6, c * 1.2] }; } const turn = (a) => Math.atan2(Math.sin(a), Math.cos(a));
-    this.to = best; best.py = Math.max(STOW[0], best.h / K - SH); best.pz = (best.base - best.r) / K; this.from = first ? { th: best.th - 0.5, r: best.base + 0.6, py: STOW[0], pz: STOW[1] } : { th: this.th, r: this.rad, py: this.py, pz: this.pz }; this.dth = turn(best.th - this.from.th); this.phase = 'go'; this.t = 0; this.goT = (first ? 3 : 4.5 + Math.abs(this.dth) * 1.8) + best.h * 0.9; this.far = first ? this.from.r : Math.max(best.base, this.from.r, Math.min(4.6, this.wide + 0.3));
+    if (!this.queue.length) this.queue = JOBS.slice().sort(() => Math.random() - 0.5); this.job = this.queue.pop(); const yaw = this.holder.rotation.y, [a0, a1] = this.front ? [-0.7, 0.3] : [-1.5, -0.7], was = this.to; let g = null, top = 1e9;
+    for (const f of this.fits) { const a = wrap(f.th + yaw), s = (a < a0 ? a0 - a : a > a1 ? a - a1 : 0) * 3 + Math.random() + (f === was ? 1.5 : 0); if (s < top) { top = s; g = f; } }   // a hardpoint on the side facing us, where it stays in view while the stand turns
+    if (!g) { this.phase = 'off'; this.root.visible = false; return; } this.to = g; this.follow();
+    if (first) { const a = g.th - 0.55, r = Math.max(g.base, this.clearAt(a)) + 0.5; this.x = Math.sin(a) * r; this.z = Math.cos(a) * r; this.py = STOW[0]; this.pz = STOW[1]; this.slew = 0; }
+    // the way round: from here to below the fitting, never closer than the feet allow
+    const N = 48, t0 = Math.atan2(this.x, this.z), r0 = Math.hypot(this.x, this.z), dt = wrap(g.th - t0), ang = [], min = []; let R = []; for (let i = 0; i <= N; i++) { const u = i / N; ang.push(t0 + dt * u); min.push(this.clearAt(ang[i])); R.push(Math.max(min[i], lerp(r0, g.base, u))); } R[0] = r0; R[N] = g.base;
+    for (let k = 0; k < 40; k++) R = R.map((r, i) => (i && i < N ? Math.max(min[i], (R[i - 1] + 2 * r + R[i + 1]) / 4) : r)); const P = this.path = []; let L = 0; for (let i = 0; i <= N; i++) { const x = Math.sin(ang[i]) * R[i], z = Math.cos(ang[i]) * R[i]; if (i) L += Math.hypot(x - P[i - 1][0], z - P[i - 1][1]); P.push([x, z, L]); } this.len = L;
+    if (first) this.hdg = this.along(0)[2]; this.py0 = this.py; this.pz0 = this.pz; this.go('lower', first ? 0 : Math.abs(this.py - STOW[0]) * K / LIFT + 0.8);
     for (const k of JOBS) this.tools[k].visible = k === this.job; this.mask.visible = this.job === 'weld' || this.job === 'saw';
   }
+  go(phase, T) { this.phase = phase; this.T = T; this.t = 0; this.h0 = this.hdg; this.s0 = this.slew; }
+  // place on the way after d units, and which way it runs there
+  along(d) { const at = (s) => { const P = this.path; s = Math.min(this.len, Math.max(0, s)); let i = 1; while (i < P.length - 1 && P[i][2] < s) i++; const a = P[i - 1], b = P[i], k = (s - a[2]) / (b[2] - a[2] || 1); return [lerp(a[0], b[0], k), lerp(a[1], b[1], k)]; }, p = at(d), a = at(d - 0.1), b = at(d + 0.1); return [p[0], p[1], Math.atan2(b[0] - a[0], b[1] - a[1])]; }
   update(dt, t) {
-    if (!this.pt || this.phase === 'off') return; this.t += dt; const g = this.to, f = this.from; if (g.src) this.spot(g); let work = 0;
-    if (this.phase === 'go') {
-      const k = Math.min(1, this.t / this.goT), a = part01(k, 0.06, 0.2), b = part01(k, 0.16, 0.66), c = part01(k, 0.56, 0.7);   // fold down, back off, drive round, close in, rise, reach out
-      this.th = f.th + (this.dth + (g.dth || 0)) * b; this.rad = lerp(lerp(f.r, this.far, a), g.base, c); this.py = lerp(lerp(f.py, STOW[0], part01(k, 0.03, 0.18)), g.py, part01(k, 0.66, 0.93)); this.pz = lerp(lerp(f.pz, STOW[1], part01(k, 0, 0.1)), g.pz, part01(k, 0.86, 1)); if (k >= 1) { this.phase = 'work'; this.t = 0; this.len = rnd(8, 11); this.beat = 0; }
-    } else { work = Math.min(1, this.t * 2.5, (this.len - this.t) * 2.5); if (this.t > this.len) { this.next(); return; } }
-    if (this.phase === 'work') { this.th = g.th + (g.dth || 0); this.rad = g.base; this.py = g.py; this.pz = g.pz; }
-    const R = this.root, s = Math.sin(this.th), c = Math.cos(this.th); R.position.set(s * this.rad, 0, c * this.rad); R.rotation.y = this.th + Math.PI; this.deck.position.set(0, this.py, this.pz);
+    if (!this.pt || this.phase === 'off') return; this.t += dt; this.follow(); const g = this.to, k = this.T ? Math.min(1, this.t / this.T) : 1, done = k >= 1, dx = g.at[0] - this.x, dz = g.at[2] - this.z, aim = Math.atan2(dx, dz), far = Math.max(STOW[1] * 0.6, Math.hypot(dx, dz) / K - REACH), high = Math.max(STOW[0], g.at[1] / K - SH); let work = 0;
+    // pull back and come down, turn on the spot, drive there nose first, swing the boom to the mech, go up, reach out, work
+    if (this.phase === 'lower') { this.pz = lerp(this.pz0, STOW[1], part01(k, 0, 0.35)); this.py = lerp(this.py0, STOW[0], part01(k, 0.12, 1)); if (done) { const a = this.along(0)[2], move = this.len > 0.25; this.go(move ? 'turn' : 'swing', move ? Math.max(Math.abs(wrap(a - this.hdg)), Math.abs(wrap(this.slew))) / SLEW * 1.3 : 0.1); } }
+    else if (this.phase === 'turn') { this.hdg = this.h0 + wrap(this.along(0)[2] - this.h0) * ease(k); this.slew = wrap(this.s0) * (1 - ease(k)); if (done) this.go('drive', this.len / DRIVE + 0.6); }
+    else if (this.phase === 'drive') { const q = this.along(this.len * ease(k)); this.x = q[0]; this.z = q[1]; this.hdg = q[2]; if (done) this.go('swing', Math.abs(wrap(aim - this.hdg)) / SLEW * 1.3 + 0.2); }
+    else if (this.phase === 'swing') { this.slew = this.s0 + wrap(aim - this.hdg - this.s0) * ease(k); if (done) { this.py0 = this.py; this.pz0 = this.pz; this.go('rise', Math.abs(high - this.py) * K / LIFT + 1); } }
+    else { this.slew = wrap(aim - this.hdg); if (this.phase === 'rise') { this.py = lerp(this.py0, high, part01(k, 0, 0.88)); this.pz = lerp(this.pz0, far, part01(k, 0.65, 1)); if (done) { this.go('work', rnd(12, 16)); this.beat = 0; } } else { this.py = high; this.pz = far; work = Math.max(0, Math.min(1, this.t * 2.5, (this.T - this.t) * 2.5)); if (done) { this.next(); return; } } }
+    const R = this.root, face = this.hdg + this.slew, s = -Math.sin(face), c = -Math.cos(face); R.position.set(this.x, 0, this.z); R.rotation.y = this.hdg; this.turret.rotation.y = this.slew; this.deck.position.set(0, this.py, this.pz);   // s, c: from the mech out toward him
     { const y = this.py - 0.1 - PIV[0], z = this.pz - 0.2 - PIV[1], n = Math.hypot(y, z), q = Math.min(1, 0.45 + 0.5 / n); this.boom.rotation.x = -Math.atan2(y, z); this.segs.forEach((o, i) => { const f0 = n * (1 - q) * i / 2; o.position.z = f0; o.scale.z = n * q; }); }
     // he stands a little to one side, so the work can be seen past him
     const M = this.man, sx = -0.3, gap = REACH, a = Math.atan2(-sx, gap); M.position.set(sx, 0, -0.06); M.rotation.y = a * work; M.position.z = (gap - REACH * 0.92) * work * 0.8 - 0.06 * (1 - work); M.position.z = Math.min(0.14, Math.max(-0.16, M.position.z));

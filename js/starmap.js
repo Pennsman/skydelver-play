@@ -1,6 +1,6 @@
 // Campaign screens: star map, store, garage, abort card and campaign results. `ui` is the UI instance (ui.js); state in ui.state, handlers in ui.h.
-import { CHASSIS, RARITY, mechOf, mechRarity, GEAR_UP_MAX, gearUpCost, upgradeGear, canUpgrade, statLines, enabledItems, enabledOn, weaponItems, superItem, weaponLoc, makeRng } from './data.js';
-import { FAC_NAME, forceOf, missionFor, condOf, ENVS, ACT_BOSSES, FUEL_NEED, curAct, nodeById, reachable, canJump, actBossDown, services, dockKey, buyPrice } from './campaign.js';
+import { CHASSIS, RARITY, mechOf, mechRarity, GEAR_UP_MAX, gearUpCost, upgradeGear, ENEMY_KINDS, MECH_WT, canUpgrade, statLines, enabledItems, enabledOn, weaponItems, superItem, weaponLoc, makeRng } from './data.js';
+import { FAC_NAME, forceOf, missionFor, condOf, ENVS, ACT_BOSSES, FUEL_NEED, curAct, nodeById, reachable, canJump, actBossDown, services, dockKey, mechsOf, likelyFoes } from './campaign.js';
 import { icon, hasIcon } from './icons.js';
 import { sfx } from './audio.js';
 import { drawPlace } from './places.js';
@@ -16,6 +16,9 @@ const DCOL = ['#8fbf5a', '#d8c04a', '#f09a38', '#ee5a30', '#e0305a'];
 const dLevel = (d) => Math.max(1, Math.min(5, Math.ceil(d / 20)));
 const skulls = (d) => { const n = dLevel(d); return `<span class="skulls" style="--c:${DCOL[n - 1]}">${[1, 2, 3, 4, 5].map(i => `<i class="${i <= n ? 'on' : ''}">${icon('skull')}</i>`).join('')}</span>`; };
 const cells = (n, need = FUEL_NEED) => `<span class="cells">${Array.from({ length: Math.max(need, Math.min(n, 6)) }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('')}</span>`;
+const foe = (k) => esc((ENEMY_KINDS[k] || {}).label || k);
+// exactly which mechs: the best scan grade. kinds = ['mech_anvil', ...], heaviest first
+export const mechNames = (kinds) => { const c = new Map(); for (const k of kinds) c.set(k, (c.get(k) || 0) + 1); return kinds.length ? `<div class="mnames">${[...c].map(([k, n]) => `<span class="w${MECH_WT[k] - 1}">${icon('mechs')}${foe(k)}${n > 1 ? ' \u00d7' + n : ''}</span>`).join('')}</div>` : ''; };
 const nodeIcon = (n) => (n.actBoss ? n.boss : null);
 
 export function mechTag(cid, mech) { const r = RARITY[mechRarity(cid, mech)]; return `<span class="mtag" style="--c:${r.color}"><b>${esc(CHASSIS[cid].name)}</b><small>${r.name}</small></span>`; }
@@ -100,6 +103,7 @@ export function renderService(ui, M, id) {
   if (!here && id === 'garage') { ui.state.garTab = 'mech'; renderGarage(ui, W0); return; }   // no garage here: the webs can still be read
   if (!here) { W0.appendChild(el('nosvc', `${icon(id)}<b>No ${id} at this site</b><small>Clear a site marked ${icon(id)} on the map.</small>`)); return; }
   const s = el('mstrip'); svcBar(ui, s, id === 'store' ? 'storeTab' : 'garTab', id === 'store' ? [['buy', 'BUY'], ['sell', 'SELL']] : [['mech', 'MECH'], ['gear', 'GEAR']]); W0.appendChild(s);
+  if (id === 'store' && ui.state.storeTab === 'buy' && ui.h.canRestock()) { const b = el('segb rest', icon('loot') + 'NEW DELIVERY'); ui._on(b, () => { ui.h.onRestock(); sfx('loot', 0.7); ui.state.svcScroll = 0; ui._renderMenu(); }); s.appendChild(b); }
   if (id === 'store') renderStore(ui, W0); else renderGarage(ui, W0);
 }
 
@@ -125,10 +129,11 @@ export const mechRow = (r, big) => `<div class="mw${big ? ' big' : ''}">${['LIGH
 function nodePanel(ui, camp, n, can, ahead) {
   const S = ui.state, P = el('npanel'), body = el('npb'), lv = dLevel(n.difficulty);
   const fact = (ic, v, l) => `<div>${icon(ic)}<b>${v}</b><small>${l}</small></div>`;
-  const cond = condOf(n, camp.acts[camp.act].env);
+  const cond = condOf(n, camp.acts[camp.act].env), scan = n.done ? 0 : ui.h.perks().scan, seen = scan ? ui.h.onScout(n.id) : null;   // what the shuttle's scanners add, grade by grade
   const bl = n.actBoss ? [[n.boss, 'Act boss', { colossus: 'A smaller one hides inside', hivelord: 'Never stops launching fliers', phantom: 'Illusions. Flees twice' }[n.boss]], camp.act < 2 ? ['fuel', 'Fuel', '3 cells'] : ['len', fortFor(camp.diff || 1).name, 'Opens the way in']] : n.features.map(f => [f, ...FEAT[f]]);
-  body.innerHTML = `<h3>${esc(n.name)}</h3><div class="nhead">${n.faction ? `<div class="role" style="color:${FAC_NAME[n.faction][1]}">${FAC_NAME[n.faction][0]}${forceOf(n) ? ' \u00b7 ' + forceOf(n).name : ''}</div>` : ''}<div class="nfacts">${fact('len', n.length, 'LENGTH')}</div></div>${mechRow(missionFor(camp, n.id).roster, true)}<div class="ndiff" style="--c:${DCOL[lv - 1]}"><small>DIFFICULTY</small>${skulls(n.difficulty)}<b>${n.difficulty}</b></div>${cond ? `<div class="nfeat cond">${icon(cond.ic)}<div><b>${cond.name}</b><small>${cond.desc}</small></div></div>` : ''}${bl.map(([i, t, d]) => `<div class="nfeat f-${i}">${icon(i)}<div><b>${t}</b><small>${d}</small></div></div>`).join('')}`;
-  if (can && cond && bl.length > 1) { body.classList.add('tight'); const two = el('two'); two.append(...body.querySelectorAll('.nfeat:not(.cond)')); body.appendChild(two); }
+  for (const b of bl) { if (b[0] === 'boss' && !n.actBoss && scan >= 1 && n.boss) b[1] = foe(n.boss); if (b[0] === 'mechport' && scan >= 3 && seen.port) { const q = RARITY[seen.port.rarity]; b[1] = esc(CHASSIS[seen.port.cid].name); b[2] = `<span style="color:${q.color}">${q.name}</span> mech to claim`; } if (b[0] === 'store' && scan >= 4 && seen.stock) b[2] = seen.stock.slice().sort((x, y) => y.rarity - x.rarity).map(it => `<span style="color:${RARITY[it.rarity].color}">${esc(it.name)}</span>`).join(', '); }
+  body.innerHTML = `<h3>${esc(n.name)}</h3><div class="nhead">${n.faction ? `<div class="role" style="color:${FAC_NAME[n.faction][1]}">${FAC_NAME[n.faction][0]}${forceOf(n) ? ' \u00b7 ' + forceOf(n).name : ''}</div>` : ''}<div class="nfacts">${fact('len', n.length, 'LENGTH')}${scan >= 1 ? fact('kills', mechsOf(n), 'FOES') : ''}</div></div>${scan >= 5 ? mechNames(seen.m.mechKinds) || '<div class="mnames none">No mechs here</div>' : mechRow(missionFor(camp, n.id).roster, true)}${scan >= 2 && n.faction ? `<div class="likely"><small>MOSTLY</small>${likelyFoes(seen.m).map(foe).join(', ')}</div>` : ''}<div class="ndiff" style="--c:${DCOL[lv - 1]}"><small>DIFFICULTY</small>${skulls(n.difficulty)}<b>${n.difficulty}</b></div>${cond ? `<div class="nfeat cond">${icon(cond.ic)}<div><b>${cond.name}</b><small>${cond.desc}</small></div></div>` : ''}${bl.map(([i, t, d]) => `<div class="nfeat f-${i}">${icon(i)}<div><b>${t}</b><small>${d}</small></div></div>`).join('')}`;
+  if (can && cond && bl.length > 1 && scan < 3) { body.classList.add('tight'); const two = el('two'); two.append(...body.querySelectorAll('.nfeat:not(.cond)')); body.appendChild(two); }
   const ft = el('npf');
   if (can) { ft.appendChild(mechPick(ui)); const over = ui.h.onCargo().over > 0, d = el('deploy' + (over ? ' off' : ''), over ? 'TOO HEAVY' : 'DEPLOY'); ui._on(d, () => { if (over) { S.cargo = true; ui._renderMenu(); return; } S.profile.lastChassis = S.chassis; ui.h.onDeployNode && ui.h.onDeployNode(n.id, S.chassis); }); ft.appendChild(d); }
   else ft.appendChild(el('nstate' + (n.done ? ' ok' : ''), n.done ? icon('check') + 'CLEARED' : ahead ? icon('len') + 'AHEAD' : icon('lock') + 'OUT OF REACH'));
@@ -180,13 +185,13 @@ function renderStore(ui, W0) {
   if (S.storeTab === 'buy') {
     const stock = (ui.h.onStore && ui.h.onStore()) || []; if (!stock.length) g.appendChild(el('empty-note', 'Shelves are empty.'));
     for (const it of stock) {
-      const c = buyPrice(it), b = it.sold ? el('price no', '<b>SOLD</b>') : priceBtn(c, p.scrap, 'BUY', c <= p.scrap);
+      const c = ui.h.onPrice(it), b = it.sold ? el('price no', '<b>SOLD</b>') : priceBtn(c, p.scrap, 'BUY', c <= p.scrap);
       if (!it.sold) ui._on(b, () => act(ui, c > p.scrap ? { ok: false, reason: `${c - p.scrap} scrap short` } : ui.h.onBuy && ui.h.onBuy(it.id))); card(it, b, it.sold);
     }
   } else {
     if (!free.length) g.appendChild(el('empty-note', 'Nothing spare to sell.'));
     for (const it of free.sort((a, b) => b.rarity - a.rarity || b.value - a.value)) {
-      const sure = S.sellSure === it.id, b = el('price' + (sure ? ' sure' : ''), `<b>${sure ? 'SURE?' : 'SELL'}</b><span>${icon('scrap')}+${it.value || 10}</span>`);
+      const sure = S.sellSure === it.id, b = el('price' + (sure ? ' sure' : ''), `<b>${sure ? 'SURE?' : 'SELL'}</b><span>${icon('scrap')}+${ui.h.onWorth(it).val}</span>`);
       ui._on(b, () => { if (!sure) { S.sellSure = it.id; ui._renderMenu(); return; } S.sellSure = null; S.svcMsg = ''; sfx('loot', 0.5); ui._call('onSell', it.id); }); card(it, b);
     }
   }
@@ -207,7 +212,7 @@ function renderGarage(ui, W0) {
   const list = p.stash.filter(canUpgrade).map(it => [it, on(it)]).sort((a, b) => rank(a[1]) - rank(b[1]) || b[0].rarity - a[0].rarity);
   if (!list.length) g.appendChild(el('empty-note', 'No gear yet.'));
   for (const [it, own] of list) {
-    const r = RARITY[it.rarity], lv = it.lvl | 0, max = lv >= GEAR_UP_MAX, cost = gearUpCost(it), cp = JSON.parse(JSON.stringify(it)); if (!max) upgradeGear(cp);
+    const r = RARITY[it.rarity], lv = it.lvl | 0, max = lv >= GEAR_UP_MAX, cost = ui.h.garCost(gearUpCost(it)), cp = JSON.parse(JSON.stringify(it)); if (!max) upgradeGear(cp);
     const label = (s) => s.replace(/^\S+ /, ''), was = new Map(statLines(it.stats, it.base).map(s => [label(s), s.split(' ')[0]]));
     const diff = max ? statLines(it.stats, it.base).map(s => `<span>${s}</span>`) : statLines(cp.stats, cp.base).filter(s => was.get(label(s)) !== s.split(' ')[0]).map(s => `<span><small>${label(s)}</small> ${was.get(label(s)) || 0} <em>\u2192 ${s.split(' ')[0]}</em></span>`);
     const ic = it.type === 'weapon' || it.type === 'system' ? it.base : it.type === 'shield' ? 'shieldgen' : it.type;
@@ -241,7 +246,7 @@ export function renderCampaignResult(ui, res) {
   const loot = (res.loot || []).slice().sort((a, b) => b.rarity - a.rarity), got = res.type === 'extracted' || win, list = got && loot.length > 0;
   R.classList.remove('hidden');
   const n = (i, v, l) => `<div>${icon(i)}<em data-n="${v | 0}">0</em><small>${l}</small></div>`;
-  const sub = { escaped: res.ejector ? 'Your ejection seat fired.' : '1 in 10. You made it.', aborted: over ? 'No mech left.' : 'You live. The mech does not.', victory: res.unlocked ? `Difficulty ${ROMAN[res.unlocked - 1]} is open.` : 'The fortress has fallen.', dead: res.fort && !over ? 'The fortress still stands.' : res.ejectRoll ? 'Eject failed.' : '' }[res.type] || '';
+  const sub = { escaped: res.ejector ? 'Your ejection seat fired.' : 'You made it out.', aborted: over ? 'No mech left.' : 'You live. The mech does not.', victory: res.unlocked ? `Difficulty ${ROMAN[res.unlocked - 1]} is open.` : 'The fortress has fallen.', dead: res.fort && !over ? 'The fortress still stands.' : res.ejectRoll ? 'Eject failed.' : '' }[res.type] || '';
   const mechs = [res.mech && `<div class="mcard gain">${icon('mechport')}<small>CLAIMED</small>${mechTag(res.mech.cid, res.mech)}${res.mech.sk ? `<span class="skn">+${res.mech.sk.length}<i> skills</i></span>` : ''}</div>`, ...(res.lostMechs || []).slice(0, 5).map(l => `<div class="mcard lost">${icon('mechs')}<small>LOST</small>${mechTag(l.cid, l)}</div>`)].filter(Boolean).join('');
   const done = camp.acts.reduce((a, x) => a + x.nodes.filter(q => q.done).length, 0);
   R.innerHTML = `<div class="cres ${cls}${list ? ' two' : ''}${over && !win ? ' over' : ''}"><div class="cmain"><div class="cic">${icon(ic)}</div><h2>${over && !win ? 'RUN OVER' : title}</h2>

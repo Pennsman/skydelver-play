@@ -2115,7 +2115,7 @@ export class Combat {
       if (p.alive && k.age > 0.9 && d < 1.8 + p.radius * 0.5) {   // long enough to see it fall
         if (k.type === 'coolant') { const a = k.amount <= 1 ? k.amount * p.maxHeat : k.amount; p.heat = Math.max(0, p.heat - a); }
         else if (k.type === 'repair') { const a = k.amount <= 1 ? k.amount * p.maxHp : k.amount; p.hp = Math.min(p.maxHp, p.hp + a); this.spawnFx('heal', p.pos.x, p.pos.z, { count: 3 }); }
-        else if (k.type === 'scrap') this.scrap += k.amount;
+        else if (k.type === 'scrap') { k.amount *= this.scrapK || 1; this.scrap += k.amount; }
         ev.push({ type: 'pickup', kind: k.type, amount: k.amount, item: k.item }); if (!k.item) sfx('pickup', 0.5); if (k.beam) { this.root.remove(k.beam); k.beam.material.dispose(); }
         this.addParts.emit(p.pos.x, 2.2, p.pos.z, 0, 0, 0, 0.18, 1.5, 0.3, PICK_COL[k.type] || (k.color ? parseInt(k.color.slice(1), 16) : 0xffffff), 0.45);
         k.got = true; this.pickups.splice(i, 1);

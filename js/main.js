@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { CHASSIS, DUNGEONS, ENEMY_KINDS, MECH_WT, isGun, SAVE_KEY, OLD_SAVE_KEYS, fixPlates, computeStats, makeRng, DEFAULT_SYSTEMS, newProfile, migrateProfile, enabledItems, enabledOn, weaponLoc, toggleItem, equipWeapon, equipItem, unequipItem, weaponItems, superItem, sanitizeWeapons, syncGroups, ensureWeapons, CLASS_LABEL, MODELS, SUPER_MODELS, makeComponent, makeSuper, COMP_ORDER, RARITY, enabledIds, chassisFor, mechOf, mechRarity, MECH_BASE_RARITY, GEAR_UP_MAX, gearUpCost, upgradeGear } from './data.js';
 import { fixMech, growTree, headStart, taken, pathTo, pathCost, takeNode, treeOf } from './skilltree.js';
-import { newCampaign, curAct, nodeById, reachable, jump, actBossDown, services, completeNode, missionFor, siegeMission, rollMech, storeStock, buyPrice, EJECT_CHANCE } from './campaign.js';
+import { newCampaign, curAct, nodeById, reachable, jump, actBossDown, services, completeNode, missionFor, siegeMission, rollMech, storeStock, restock, canRestock, buyPrice, EJECT_CHANCE } from './campaign.js';
 import { createDungeon } from './world.js';
-import { loadMeta, saveMeta, rarCap, fits, buyUp, cargo, schemOf, SIZES, HOLD } from './shuttle.js';
+import { loadMeta, saveMeta, rarCap, fits, buyUp, perks, cargo, schemOf, SIZES, HOLD } from './shuttle.js';
 import { Combat } from './combat.js';
 import { rollLoot, prewarmEnemy, prewarmFoes } from './enemies.js';
 import { Input } from './input.js';
@@ -77,8 +77,10 @@ function addMech(p, cid, minimal) {
   if (!minimal) for (const t of COMP_ORDER) if (lo[t]) out[t] = lo[t].slice();
 }
 function makeRogueProfile(cid, diff = 1) {
-  const p = { v: 5, rogue: true, scrap: 0, stash: [], loadouts: {}, lastChassis: cid, lastDungeon: 'outpost', runs: 0, extractions: 0, owned: [], mechs: {}, camp: newCampaign(diff) };
-  grantMech(p, cid, MECH_BASE_RARITY[cid] || 0); return p;
+  const K = perks(meta), p = { v: 5, rogue: true, scrap: K.cash, stash: [], loadouts: {}, lastChassis: cid, lastDungeon: 'outpost', runs: 0, extractions: 0, owned: [], mechs: {}, camp: newCampaign(diff) };
+  grantMech(p, cid, MECH_BASE_RARITY[cid] || 0); p.mechs[cid].pts = K.skills;
+  for (let i = 0; i < K.kit; i++) for (let k = 0; k < 40; k++) { const it = rollLoot(2, Math.random, { minRarity: 1, maxRarity: rarCap(meta) }); if (k < 39 && it.weight > 6) continue; if (cargo(meta, { owned: p.owned, stash: [...p.stash, it], camp: p.camp }).over > 0) continue; it.isNew = true; p.stash.push(it); break; }   // spare parts, never too heavy to lift off
+  return p;
 }
 // a claimed mech joins the roster; a better version of an owned one replaces its frame (loadout and skills stay, the found one's skills are added)
 function grantMech(p, cid, rarity, sk = []) {
@@ -93,8 +95,10 @@ function loseMech(p, cid) {
   p.owned = p.owned.filter(x => x !== cid); if (p.owned.length) p.lastChassis = p.owned[0];
   p.camp.lost++; return lost;
 }
-// gear is sold at a store for its full value; anywhere else it is scrapped for half
-const atStore = () => !!(profile.camp && services(profile.camp).store), worth = (it) => (atStore() ? it.value || 10 : Math.max(1, Math.floor((it.value || 10) / 2)));
+// gear is sold at a store for its full value; anywhere else it is scrapped for half. The shuttle's upgrades improve both, in the campaign only
+const atStore = () => !!(profile.camp && services(profile.camp).store), worth = (it) => { const v = it.value || 10; return !profile.camp ? Math.max(1, Math.floor(v / 2)) : atStore() ? perks(meta).sell(v) : perks(meta).scrap(v); };
+const priceOf = (it) => perks(meta).buy(buyPrice(it)), garCost = (c) => (profile.camp ? perks(meta).garage(c) : c), stockNow = (look) => storeStock(profile.camp, roll, perks(meta), look);
+const portOffer = (mission) => rollMech(profile, mission.act, makeRng((mission.seed ^ 0x51ed) >>> 0), c => fits(meta, c), rarCap(meta));   // the mech in a site's port
 function partWith(id) { if (enabledOn(profile, id) || weaponLoc(profile, id)) return false; const i = profile.stash.findIndex(x => x.id === id); if (i < 0) return false; profile.scrap += worth(profile.stash[i]); profile.stash.splice(i, 1); save(); return true; }
 const gearWorth = (cid) => { const on = new Set(enabledIds(profile, cid)); return profile.stash.reduce((a, it) => a + (on.has(it.id) ? worth(it) : 0), 0); };
 const othersWaiting = () => !!(rogue && profile.owned.some(c => !(run ? run.team : [profile.lastChassis]).includes(c)));
@@ -145,30 +149,34 @@ const handlers = {
   meta: () => meta,
   onCargo: () => cargo(meta, profile),
   onBuyUp: (id) => buyUp(meta, id),
+  perks: () => perks(meta), onPrice: priceOf, garCost,
+  onScout: (id) => { const c = profile.camp, n = c && nodeById(c, id), m = n && missionFor(c, id); return n ? { m, port: n.features.includes('mechport') ? portOffer(m) : null, stock: n.features.includes('store') ? stockNow(id) : null } : null; },
+  canRestock: () => !!profile.camp && services(profile.camp).store && perks(meta).fresh && canRestock(profile.camp),
+  onRestock: () => { if (!handlers.canRestock()) return false; restock(profile.camp); stockNow(); save(); return true; },
   onWorth: (it) => ({ shop: atStore(), val: worth(it) }), gearWorth,
   onJettison: partWith,
   onLeaveMech: (cid) => { if (!profile.camp || profile.owned.length < 2 || !profile.owned.includes(cid)) return false; profile.scrap += gearWorth(cid); loseMech(profile, cid); profile.camp.lost--; save(); return true; },
   onJump: () => { const ok = !!profile.camp && (!overHold() || actBossDown(profile.camp)) && jump(profile.camp); if (ok) save(); return ok; },
-  onStore: () => { if (!profile.camp || !services(profile.camp).store) return []; const st = storeStock(profile.camp, roll); save(); return st; },
+  onStore: () => { if (!profile.camp || !services(profile.camp).store) return []; const st = stockNow(); save(); return st; },
   onBuy: (itemId) => {
-    const it = profile.camp && services(profile.camp).store && storeStock(profile.camp, roll).find(x => x.id === itemId);
-    if (!it || it.sold) return { ok: false, reason: 'Sold' }; if (!pay(buyPrice(it))) return NO_SCRAP;
+    const it = profile.camp && services(profile.camp).store && stockNow().find(x => x.id === itemId);
+    if (!it || it.sold) return { ok: false, reason: 'Sold' }; if (!pay(priceOf(it))) return NO_SCRAP;
     const own = JSON.parse(JSON.stringify(it)); own.isNew = true; it.sold = true; profile.stash.push(own); save(); return { ok: true };
   },
   onUpgradeMech: (cid, id) => {
     if (!profile.camp || !services(profile.camp).garage || !profile.owned.includes(cid) || !treeOf(cid, mechRarity(cid, mechOf(profile, cid))).by[id]) return { ok: false, reason: 'No garage here' };
     const m = profile.mechs[cid] || (profile.mechs[cid] = { rarity: mechRarity(cid) }), way = pathTo(cid, fixMech(m, cid), id);
-    if (!way.length) return { ok: false, reason: 'Unlocked already' }; if (!pay(pathCost(cid, m, way))) return NO_SCRAP;
+    if (!way.length) return { ok: false, reason: 'Unlocked already' }; if (!pay(garCost(pathCost(cid, m, way)))) return NO_SCRAP;
     for (const n of way) takeNode(cid, m, n); save(); return { ok: true };
   },
   onUpgradeGear: (itemId) => {
     const it = profile.stash.find(x => x.id === itemId); if (!it || !profile.camp || !services(profile.camp).garage) return { ok: false, reason: 'No garage here' };
-    if ((it.lvl | 0) >= GEAR_UP_MAX) return { ok: false, reason: 'Fully upgraded' }; if (!pay(gearUpCost(it))) return NO_SCRAP;
+    if ((it.lvl | 0) >= GEAR_UP_MAX) return { ok: false, reason: 'Fully upgraded' }; if (!pay(garCost(gearUpCost(it)))) return NO_SCRAP;
     upgradeGear(it); save(); return { ok: true };
   },
   onModeSelect: () => { if (rogue) save(); rogue = null; profile = armory; ui.showModeSelect(); },
   onRogueInfo: () => ({ saved: !!localStorage.getItem(ROGUE_KEY) }),
-  onRogueNew: () => { const L = Object.keys(CHASSIS).filter(c => !MECH_BASE_RARITY[c] && fits(meta, c)).sort(() => Math.random() - 0.5), out = L.slice(0, 3); if (!out.some(c => CHASSIS[c].size === 'light')) out[2] = L.find(c => CHASSIS[c].size === 'light'); return out; },
+  onRogueNew: () => { const L = Object.keys(CHASSIS).filter(c => !MECH_BASE_RARITY[c] && fits(meta, c)).sort(() => Math.random() - 0.5), n = perks(meta).picks, out = L.slice(0, n); if (!out.some(c => CHASSIS[c].size === 'light')) out[out.length - 1] = L.find(c => CHASSIS[c].size === 'light'); return out; },
   onRoguePick: (cid, diff = 1) => { rogue = { dead: false }; profile = makeRogueProfile(cid, Math.max(1, Math.min(3, meta.best + 1, diff | 0))); save(); return profile; },
   onRogueContinue: () => { try { const p = JSON.parse(localStorage.getItem(ROGUE_KEY) || 'null'); if (p && p.rogue) {
     if (!p.camp || !(p.camp.v >= 1)) p.camp = newCampaign();   // runs saved before the star map keep their mechs and gear
@@ -251,14 +259,14 @@ function startRun(chassisId, dungeonId, mission, squad = []) {
   const allyIds = others.sort(() => rng() - 0.5).slice(0, Math.max(0, Math.min(2, settings.allies | 0)));   // no allies unless the debug setting asks for them
   const { L, wst, unfit } = loadoutFor(chassisId), loadout = Object.assign(L, { allyIds, squad: squad.map(c => loadoutFor(c).L) });
   if (unfit.length) setTimeout(() => run && ui.toast(unfit.map(w => w.name).join(', ') + ' unequipped: not mountable', 'warn', 3500), 3000);
-  const combat = new Combat(scene, dungeon, loadout, rng);
+  const combat = new Combat(scene, dungeon, loadout, rng); combat.scrapK = mission ? perks(meta).field : 1;
   combat.player.pos.x = dungeon.spawn.x; combat.player.pos.z = dungeon.spawn.z;
   combat.player.mesh && combat.player.mesh.position.set(dungeon.spawn.x, 0, dungeon.spawn.z);
   if (!squad.length) allyIds.forEach((_, i) => { const a = combat.allies[i]; if (a) { a.pos.x = dungeon.spawn.x + (i ? 4 : -4); a.pos.z = dungeon.spawn.z + 3; a.mesh && a.mesh.position.set(a.pos.x, 0, a.pos.z); } });
   run = { def, dungeon, combat, rng, loot: [], scrap: 0, extract: 0, time: 0, camPos: new THREE.Vector3(dungeon.spawn.x, 0, dungeon.spawn.z), left: false, zoom: -0.12, drop: { st: 0, t: 0 }, dropIn: null, over: false, kills: 0, lowHpWarn: 0, fights: new Set(), nextAmbush: 28, ambushN: 0,
     cid: chassisId, team: [chassisId, ...squad], fallen: [], schem: 0, mission: mission || null, pool: mission ? Math.max(0, mission.mechs - (dungeon.placed | 0)) : Infinity, down: 0, mechsLeft: mission && mission.roster ? mission.roster.reduce((a, b) => a + b, 0) : 0, fuel: 0, mech: null, port: null, padT: 0 };
   if (mission && dungeon.mechPort) {   // the dormant mech waiting in the port
-    const offer = rollMech(profile, mission.act, makeRng((mission.seed ^ 0x51ed) >>> 0), c => fits(meta, c), rarCap(meta)), mp = dungeon.mechPort;
+    const offer = portOffer(mission), mp = dungeon.mechPort;
     if (offer) { offer.sk = growTree(offer.cid, headStart(mission.act, offer.rarity, Math.max(0, ...profile.owned.map(c => taken(c, mechOf(profile, c)).length))), makeRng((mission.seed ^ 0x7a11) >>> 0), offer.rarity); run.port = { offer, model: null }; try { const m = run.port.model = Mechs.buildPortMech(offer.cid, chassisFor(offer.cid, { rarity: offer.rarity })); m.root.position.set(mp.x, m.root.position.y, mp.z); m.root.rotation.y = mp.yaw || 0; scene.add(m.root); } catch (e) { console.warn('port mech', e); } }
   }
   camera.position.set(dungeon.spawn.x, 26, dungeon.spawn.z + 16);
@@ -290,10 +298,10 @@ function endRun(type) {
   } else if (camp) {
     const spare = othersWaiting(), seat = r.combat.sys.has('ejector'); let saved = type === 'aborted' && spare;
     if (type === 'dead' && spare && m && m.fort) saved = true;   // whoever stayed on the shuttle fights on
-    else if (type === 'dead' && spare) { info.ejectRoll = true; info.ejector = seat; saved = seat || Math.random() < EJECT_CHANCE; if (saved) { info.type = 'escaped'; bailOut(r); } }
+    else if (type === 'dead' && spare) { info.ejectRoll = true; info.ejector = seat; saved = seat || Math.random() < EJECT_CHANCE + perks(meta).eject; if (saved) { info.type = 'escaped'; bailOut(r); } }
     info.lostMechs = r.team.filter(c => profile.owned.includes(c)).map(c => loseMech(profile, c)); info.runOver = !saved;
   } else { info.scrap = Math.floor(r.scrap / 2); if (type === 'dead' && r.combat.sys.has('ejector')) { info.type = 'escaped'; info.ejector = true; info.scrap = r.scrap; bailOut(r); } }
-  info.schem = r.schem; profile.scrap += info.scrap;
+  info.schem = r.schem; info.scrap = Math.round(info.scrap); profile.scrap += info.scrap;
   if (info.runOver) { rogue.dead = true; clearRogueSave(); } else save();
   input.setEnabled(false);
   sfx(won ? 'loot' : 'death');
@@ -641,7 +649,7 @@ function updateRun(dt) {
           r.loot.push(item);
           ui.lootToast(item);
         }
-        const sc = 15 + tier * 10 + Math.floor(r.rng() * 20);
+        const sc = (15 + tier * 10 + Math.floor(r.rng() * 20)) * (combat.scrapK || 1);
         r.scrap += sc; buzz([12, 40, 24]); combat.lootFx(n.x, n.z);
         sfx('loot');
         if (r.rng() < 0.4 && r.fights.size === 0 && spawnAmbush(r, P, 2 + tier)) ui.toast('Loot beacon! Hostiles inbound', 'warn', 2000);

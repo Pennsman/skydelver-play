@@ -68,7 +68,7 @@ export class Hangar {
       }
       this.shadow.begin(); this.shadow.add(0, 0, this.r * 1.5); this.shadow.end();
     }
-    if (m && this.inT >= 1) { if (!this.man.pt) { this.man.front = this.offTo < -0.3; this.man.attach(this.holder, m); } this.holder.updateMatrixWorld(); this.man.front = this.offTo < -0.3; this.man.update(dt, t); } this.sparks.update(dt);
+    if (m) { if (!this.man.pt) { this.man.front = this.offTo < -0.3; this.man.attach(this.holder, m, this.cid); } this.holder.updateMatrixWorld(); this.man.front = this.offTo < -0.3; this.man.update(dt, t); } this.sparks.update(dt);
     if (this.foe) {
       this.inT = Math.min(1, this.inT + dt * 2.6); const k = 1 - Math.pow(1 - this.inT, 3); this.holder.rotation.y = this.yaw; this.holder.position.y = (1 - k) * -0.9;
       poseFoe(this.foe, dt); this.shadow.begin(); this.shadow.add(0, 0, this.r * 1.5); this.shadow.end();

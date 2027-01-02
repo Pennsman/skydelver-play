@@ -1,6 +1,6 @@
 // Campaign: the roguelite star map. Three acts; each act is one place (planet, station, asteroid belt, twin moons...) crossed node by node.
 // Pure logic + data (no three.js, no DOM). State lives in profile.camp and is saved with the roguelite profile.
-import { makeRng, CHASSIS, MECH_BASE_RARITY, RARITY, ENEMY_KINDS } from './data.js';
+import { makeRng, CHASSIS, MECH_BASE_RARITY, RARITY, ENEMY_KINDS, MECH_WT } from './data.js';
 import { fortMission } from './fortress.js';
 
 export const FUEL_NEED = 3;          // fuel cells to jump to the next act
@@ -146,6 +146,17 @@ export function mechRoster(m) {
   return out;
 }
 
+// which mechs those are, heaviest first. Fixed by the seed too: world.js places exactly these, and the best scan grade lists them
+export function mechKinds(m) {
+  const r = makeRng(((m.seed || 1) ^ 0x51c0d3) >>> 0), f = m.faction === 'beast' ? 'bioid' : m.faction, R = m.roster || mechRoster(m), out = [];
+  for (const c of [3, 2, 1]) { const L = Object.keys(MECH_WT).filter((k) => MECH_WT[k] === c && ENEMY_KINDS[k].faction === f); for (let i = 0; i < R[c - 1]; i++) out.push(L[Math.floor(r() * L.length)]); } return out;
+}
+// the foes a site is mostly made of: a few trial drafts with the site's own rules
+export function likelyFoes(m, n = 4) {
+  const r = makeRng(((m.seed || 1) ^ 0x2b7e1) >>> 0), c = {}; for (let i = 0; i < 8; i++) for (const k of draftUnits(r, m, 14, diffAt(m, i / 7))) if (ENEMY_KINDS[k].faction === m.faction || (m.faction === 'machine' && !ENEMY_KINDS[k].faction)) c[k] = (c[k] || 0) + 1;
+  return Object.keys(c).sort((a, b) => c[b] - c[a]).slice(0, n);
+}
+
 // conditions: something extra going on at about a third of the sites. Also worked out from the seed
 export const CONDITIONS = {
   meteors:  { id: 'meteors', name: 'Meteor shower', desc: 'Rocks fall near you. They hit foes too', ic: 'meteor' },
@@ -194,7 +205,7 @@ export const lootTierOf = (n) => 1 + Math.round(n.difficulty / 16);
 export function missionFor(c, id) {
   const n = nodeById(c, id), A = curAct(c), env = ENVS[A.env]; if (!n) return null;
   const m = { mission: true, id: n.id, name: n.name, kind: env.kind, env: env.id, faction: n.faction || 'machine', fac: facMix(n.faction || 'machine', env.fac), act: c.act, length: n.length, mechs: mechsOf(n), force: forceOf(n), cond: condOf(n, A.env), difficulty: n.difficulty, features: n.features.slice(), boss: n.boss || null, actBoss: !!n.actBoss, seed: n.seed, lootTierBase: lootTierOf(n) };
-  m.roster = mechRoster(m); return m;
+  m.roster = mechRoster(m); m.mechKinds = mechKinds(m); return m;
 }
 
 // mostly one faction per site, with the odd stray from whoever else lives on this world
@@ -215,12 +226,15 @@ export function rollMech(profile, act, r = Math.random, ok = () => true, maxRari
   return { cid: opts[0][0], rarity: opts[0][1] };
 }
 // ---- economy
-export const STORE_SIZE = 6;
 export const buyPrice = (it) => Math.round((it.value || 10) * 6 / 5) * 5;
-// stock is rolled once per dock and kept; roll(tier, rng, {minRarity}) = rollLoot
-export function storeStock(c, roll) {
-  const k = dockKey(c); if (c.stock[k]) return c.stock[k];
-  const n = c.pos && nodeById(c, c.pos), tier = n ? lootTierOf(n) : 1 + Math.round(actDiff(c)[c.act][0] / 16), r = makeRng((c.seed ^ (c.act * 7717 + (n ? n.seed : 3))) >>> 0), out = [];
-  for (let i = 0; i < STORE_SIZE; i++) out.push(roll(tier + 1, r, { minRarity: i === 0 ? 2 : i < 3 ? 1 : 0 }));
-  return (c.stock[k] = out);
+// stock is rolled once per dock and kept; roll(tier, rng, {minRarity}) = rollLoot. o = the shuttle's perks: slots, good (extra good items). look = a site the ship has not reached: only a glimpse, nothing is kept
+export function storeStock(c, roll, o = { slots: 6, good: 0 }, look) {
+  const k = look ? c.act + ':' + look : dockKey(c), old = c.stock[k]; if (old && old.length >= o.slots) return old;
+  const at = look || c.pos, n = at && nodeById(c, at), salt = c.fresh && c.fresh[k] ? 0x3d1f : 0, tier = n ? lootTierOf(n) : 1 + Math.round(actDiff(c)[c.act][0] / 16), r = makeRng((c.seed ^ (c.act * 7717 + (n ? n.seed : 3)) ^ salt) >>> 0), out = [];
+  for (let i = 0; i < o.slots; i++) out.push(roll(tier + 1, r, { minRarity: i <= o.good ? 2 : i < 3 + o.good ? 1 : 0 }));
+  if (old) out.splice(0, old.length, ...old);   // shelves bought since: what was there stays
+  return look ? out : (c.stock[k] = out);
 }
+// a new delivery: every shelf filled again, once per store
+export const canRestock = (c) => !(c.fresh && c.fresh[dockKey(c)]);
+export function restock(c) { if (!canRestock(c)) return false; const k = dockKey(c); (c.fresh = c.fresh || {})[k] = 1; delete c.stock[k]; return true; }

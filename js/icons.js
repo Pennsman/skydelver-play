@@ -1,5 +1,9 @@
 // One line-icon set for the whole UI (replaces emoji, which look different on every phone). 24x24, stroke = currentColor.
 const P = {
+  // shuttle upgrades
+  tag: 'M3 12V3h9l9 9-9 9zM7.500 7.500v0', coins: 'M4 7a5 3 0 1010 0 5 3 0 10-10 0M4 7v5c0 1.700 2.200 3 5 3s5-1.300 5-3V7M10 17c1 1.500 3 2 5 2 3 0 5-1.300 5-3v-5c0-1.500-1.500-2.500-4-3',
+  recycle: 'M4 12a8 8 0 0114-5M18 3v4h-4M20 12a8 8 0 01-14 5M6 21v-4h4', magnet: 'M5 3v9a7 7 0 0014 0V3h-4v9a3 3 0 01-6 0V3zM5 7h4M15 7h4',
+  wrench: 'M14 8a4.500 4.500 0 016-5l-3 3 1 2 2 1 2-3a4.500 4.500 0 01-6 5.500L8 20a2.100 2.100 0 01-3-3z',
   // weapons
   autocannon: 'M3 9h8v6H3zM11 10.5h10M11 13.5h10M18 9v6M5 15l-1 4',
   missiles: 'M5 19l3-3M9 15l7-7c2-2 4-3 5-3 0 1-1 3-3 5l-7 7zM9 15l-3-1 3-3M9 15l1 3 3-3M4 6h5M3 10h3',
